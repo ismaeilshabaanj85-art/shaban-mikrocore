@@ -20,6 +20,7 @@ import {
   Route,
   SatelliteDish,
   Server,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -71,6 +72,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
   const mikrotikItems: NavItem[] = [
     { id: 'noc', label: t.navNoc, icon: <Activity className="h-4 w-4 shrink-0" /> },
+    { id: 'topology', label: t.navTopology, icon: <Share2 className="h-4 w-4 shrink-0" /> },
     { id: 'connection', label: t.navConnection, icon: <Server className="h-4 w-4 shrink-0" /> },
     { id: 'wizard', label: t.navWizard, icon: <Wand2 className="h-4 w-4 shrink-0" /> },
     { id: 'radius', label: t.navRadius, icon: <Ticket className="h-4 w-4 shrink-0" /> },

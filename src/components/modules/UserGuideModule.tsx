@@ -279,6 +279,23 @@ const GUIDE_CARDS: GuideCard[] = [
       'Generate mls qos class-map/policy-map templates prioritizing Gaming UDP & VoIP flows.',
     ],
   },
+  {
+    moduleId: 'topology',
+    titleAr: '16. خريطة الشبكة الحية التفاعلية (Live Network Topology) 🗺️',
+    titleEn: '16. Interactive Live Network Topology Map 🗺️',
+    summaryAr: 'رسم هرمي تفاعلي ثلاثي الطبقات يكتشف جميع منافذ أي راوتر مايكروتك (v6 و v7) تلقائياً ويعرض خطوط WAN والأطباق والراوترات الفرعية المرتبطة بكل منفذ.',
+    summaryEn: 'Universal 3-tier visual network map that dynamically scans any MikroTik model (v6 & v7) to chart WAN uplinks, physical ports, and connected dishes/sub-routers.',
+    stepsAr: [
+      'افتح قسم "خريطة الشبكة الحية" من قائمة مايكروتك واضغط "مسح ورسم طوبولوجيا الشبكة الآن 🗺️" لقراءة المنافذ و /ip neighbor و /ip arp تلقائياً دون أي إعداد مسبق.',
+      'شاهد خطوط الإنترنت WAN في الأعلى، والراوتر المركزي بالمنتصف، وكل منفذ فيزيائي والأطباق/السيكتورات المرتبطة به في الأسفل مع حالة الاتصال الخضراء أو الحمراء.',
+      'انقر على أي طبق أو راوتر فرعي لفتح بطاقة الفحص والتحكم: نسخ IP، فحص البنق (Ping Dish 📡)، أو إعادة تشغيل الطبق (Reboot Dish 🔄).',
+    ],
+    stepsEn: [
+      'Open "Live Network Topology" under MikroTik and click "Scan & Draw Network Topology Now 🗺️" to discover all router ports, /ip neighbor, and /ip arp entries dynamically.',
+      'Inspect Tier 1 WAN uplinks, Tier 2 Core Router health, and Tier 3 physical ports branching to attached Ubiquiti, Mimosa, Cambium, and MikroTik devices.',
+      'Click any node to open the Inspector Card for 1-click Copy IP, Ping Dish 📡, and PoE/Interface Reboot Dish 🔄.',
+    ],
+  },
 ];
 
 const FAQS = [

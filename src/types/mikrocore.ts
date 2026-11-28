@@ -15,6 +15,7 @@ export type ModuleId =
   | 'loop_protect'
   | 'maintenance_mode'
   | 'daily_report'
+  | 'topology'
   | 'cisco'
   | 'cisco_vlans'
   | 'cisco_l2'
@@ -407,4 +408,59 @@ export interface DailyTrafficSample {
   hourlyBytes: Record<string, { down: number; up: number }>;
   lastSampleMs: number;
 }
+
+export type TopologyVendor = 'ubiquiti' | 'mikrotik' | 'mimosa' | 'cambium' | 'subrouter';
+
+export interface TopologyInterface {
+  name: string;
+  type: string;
+  running: boolean;
+  disabled: boolean;
+  rxByte: number;
+  txByte: number;
+}
+
+export interface TopologyNeighbor {
+  id: string;
+  identity: string;
+  address: string;
+  mac: string;
+  interface: string;
+  rawInterface?: string;
+  platform: string;
+  board?: string;
+  vendor: TopologyVendor;
+  online: boolean;
+  source: 'neighbor' | 'arp' | 'merged';
+}
+
+export interface TopologyWanUplink {
+  id: string;
+  name: string;
+  interfaceName: string;
+  kind: 'pppoe' | 'dhcp' | 'static' | 'lte';
+  gateway?: string;
+  running: boolean;
+  rxByte: number;
+  txByte: number;
+}
+
+export interface TopologyRouterSummary {
+  board: string;
+  version: string;
+  cpu: number;
+  freeMem: number;
+  totalMem: number;
+  temp: number | null;
+  volt: number | null;
+}
+
+export interface RouterTopologyData {
+  routerInfo?: TopologyRouterSummary;
+  interfaces: TopologyInterface[];
+  neighbors: TopologyNeighbor[];
+  wanUplinks: TopologyWanUplink[];
+  timestamp: number;
+}
+
 

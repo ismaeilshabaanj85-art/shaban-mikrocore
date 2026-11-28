@@ -7,7 +7,12 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
-    base: '/shaban-mikrocore/',
+    base: '/',
+    server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -15,7 +20,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: '/shaban-mikrocore/',
+          id: '/',
           name: 'Shaban MikroCore | شعبان مايكروكور',
           short_name: 'MikroCore',
           description: 'Enterprise Cyber-NOC Engineering Platform for MikroTik RouterOS v6/v7, RADIUS Vouchers, Multi-WAN PCC, Starlink, and Cisco IOS.',
@@ -23,25 +28,25 @@ export default defineConfig(() => {
           background_color: '#050A18',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/shaban-mikrocore/',
-          scope: '/shaban-mikrocore/',
+          start_url: '/',
+          scope: '/',
           dir: 'rtl',
           lang: 'ar',
           icons: [
             {
-              src: '/shaban-mikrocore/pwa-192x192.png',
+              src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/shaban-mikrocore/pwa-512x512.png',
+              src: '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/shaban-mikrocore/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

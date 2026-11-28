@@ -825,4 +825,35 @@ export async function cloudFetchRouterPublicInfo(
   }
 }
 
+export async function cloudFetchRouterTopology(
+  tenantUuid: string,
+  routerId: string
+): Promise<{
+  ok: boolean;
+  raw: Record<string, unknown> | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getRouterCloudBase(tenantUuid, routerId)}/topology.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!res.ok) {
+      return { ok: false, raw: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, raw: null };
+    }
+    return { ok: true, raw };
+  } catch (err) {
+    return {
+      ok: false,
+      raw: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+
 

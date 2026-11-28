@@ -4,6 +4,7 @@ import {
   FIREBASE_RTDB_URL,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
+  cloudFetchRouterTopology,
   cloudFetchSystemBroadcast,
   cloudPublishSystemBroadcast,
   cloudRequestInventorySync,
@@ -323,3 +324,32 @@ test('cloudFetchRouterInventory, cloudRequestInventorySync, and system broadcast
     globalThis.fetch = originalFetch;
   }
 });
+
+test('cloudFetchRouterTopology fetches structured topology.json cleanly', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/topology.json')) {
+      return new Response(
+        JSON.stringify({
+          routerInfo: { board: 'RB4011', version: '7.16', cpu: 20, freeMem: 500000, totalMem: 1000000 },
+          interfaces: [{ name: 'ether1', type: 'ether', running: true, disabled: false, rxByte: 100, txByte: 50 }],
+          neighbors: [],
+          timestamp: 1700000000000,
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const res = await cloudFetchRouterTopology('tenant-topo', 'r1');
+    assert.equal(res.ok, true);
+    assert.ok(res.raw);
+    assert.equal((res.raw?.routerInfo as { board: string }).board, 'RB4011');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

@@ -58,8 +58,23 @@
   }
 }
 
+@keyframes topologyFlowDash {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.topology-flow-line {
+  stroke-dasharray: 8 10;
+  animation: topologyFlowDash 1.4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cyber-grid-bg {
+  .cyber-grid-bg,
+  .topology-flow-line {
     animation: none;
   }
 }

@@ -88,6 +88,7 @@ import {
   EnterpriseMikroTikModuleId,
   MikroTikEnterpriseModules,
 } from './components/modules/MikroTikEnterpriseModules';
+import { LiveTopologyModule } from './components/modules/LiveTopologyModule';
 
 function createEmptyDailyTraffic(dateYmd: string = new Date().toISOString().slice(0, 10)): DailyTrafficSample {
   return {
@@ -267,7 +268,13 @@ export default function App() {
   // Poll Firebase Cloud Agent telemetry (and evaluate Smart NOC alerts)
   useEffect(() => {
     if (!user || !activeRouter) return;
-    if (activeModule !== 'noc' && activeModule !== 'connection' && mode !== 'live') return;
+    if (
+      activeModule !== 'noc' &&
+      activeModule !== 'topology' &&
+      activeModule !== 'connection' &&
+      mode !== 'live'
+    )
+      return;
 
     let cancelled = false;
 
@@ -711,6 +718,16 @@ export default function App() {
                 nocAlerts={mode === 'live' ? nocAlerts : []}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
                 onQuickBackup={handleQuickBackup}
+              />
+            )}
+
+            {activeModule === 'topology' && (
+              <LiveTopologyModule
+                lang={lang}
+                mode={mode}
+                activeRouter={activeRouter}
+                tenantUuid={user.tenantUuid}
+                liveTelemetry={liveTelemetry}
               />
             )}
 
