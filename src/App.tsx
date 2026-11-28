@@ -12,6 +12,7 @@ import {
   ModuleId,
   NocAlertItem,
   PppoeSubscriber,
+  RadiusModuleTabId,
   ResellerAccount,
   RouterProfile,
   RouterPublicInfo,
@@ -74,7 +75,7 @@ import { FloatingAssistant } from './components/FloatingAssistant';
 import { ServerConnectionModule } from './components/modules/ServerConnectionModule';
 import { LiveNocDashboard } from './components/modules/LiveNocDashboard';
 import { ZeroTouchWizardModule } from './components/modules/ZeroTouchWizardModule';
-import { RadiusVouchersModule } from './components/modules/RadiusVouchersModule';
+import { CloudRadiusModule } from './components/modules/CloudRadiusModule';
 import { PccStarlinkSecurityModule } from './components/modules/PccStarlinkSecurityModule';
 import { CiscoProModule } from './components/modules/CiscoProModule';
 import { TroubleshooterTerminalModule } from './components/modules/TroubleshooterTerminalModule';
@@ -439,9 +440,15 @@ export default function App() {
     telegram.lowVoltageThreshold,
   ]);
 
-  // Fetch cached Heavy Inventory when viewing NOC in Live mode
+  // Fetch cached Heavy Inventory when viewing NOC or Cloud RADIUS PPPoE in Live mode
   useEffect(() => {
-    if (!user || !activeRouter || activeModule !== 'noc' || mode !== 'live') return;
+    if (
+      !user ||
+      !activeRouter ||
+      (activeModule !== 'noc' && activeModule !== 'radius_pppoe') ||
+      mode !== 'live'
+    )
+      return;
     let cancelled = false;
     (async () => {
       const invRes = await cloudFetchRouterInventory(user.tenantUuid, activeRouter.id);
@@ -675,7 +682,7 @@ export default function App() {
           user={user}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 pb-8 overflow-x-hidden">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 pb-24 overflow-x-hidden">
           <div className="mx-auto max-w-6xl space-y-4">
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
@@ -759,18 +766,22 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'radius' && (
-              <RadiusVouchersModule
+            {(activeModule === 'radius_setup' ||
+              activeModule === 'radius_profiles' ||
+              activeModule === 'radius_vouchers' ||
+              activeModule === 'radius_pppoe' ||
+              activeModule === 'radius_resellers' ||
+              activeModule === 'radius_reports') && (
+              <CloudRadiusModule
+                activeTab={activeModule as RadiusModuleTabId}
+                onSelectTab={setActiveModule}
                 lang={lang}
                 mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
                 portalNetworkName={portal.networkTitle}
                 portalSupportPhone={portal.supportPhone1}
-                customProfiles={customProfiles}
-                onSaveCustomProfiles={handleSaveCustomProfiles}
-                vouchers={vouchers}
-                onSaveVouchers={handleSaveVouchers}
+                liveInventory={liveInventory}
                 onSaveToVault={handleSaveToVault}
               />
             )}

@@ -167,9 +167,9 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
       'يمكنك توليد بطاقات 1M–100M ودفعها مباشرة إلى `/ip hotspot user` بضغطة "إرسال للسيرفر مباشرة 🚀" وطباعة صفحات A4 احترافية (24/32 بطاقة مع QR) من استوديو الطباعة.',
     enText:
       'Generate 1M–100M vouchers, push directly to `/ip hotspot user`, and print 24/32-card A4 PDF grids with instant-login QR codes.',
-    suggestedModule: 'radius',
-    arLabel: 'فتح مركز البطاقات',
-    enLabel: 'Open RADIUS & Vouchers',
+    suggestedModule: 'radius_vouchers',
+    arLabel: 'فتح راديوس والبطاقات',
+    enLabel: 'Open Cloud RADIUS & Vouchers',
   },
   {
     keywords: ['cisco', 'سيسكو', 'vlan', 'ospf', 'bgp', 'lacp', 'trunk', 'nat', 'dai', 'snooping'],

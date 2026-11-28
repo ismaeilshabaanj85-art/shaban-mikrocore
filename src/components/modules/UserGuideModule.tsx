@@ -59,7 +59,7 @@ const GUIDE_CARDS: GuideCard[] = [
     ],
   },
   {
-    moduleId: 'radius',
+    moduleId: 'radius_vouchers',
     titleAr: '3. مصنع البطاقات واستوديو طباعة A4 الاحترافي (24 / 32 بطاقة + QR)',
     titleEn: '3. Pro Voucher Factory & A4 Print Studio (24/32 Cards + QR)',
     summaryAr: 'دفع البطاقات مباشرة إلى /ip hotspot user وطباعة صفحات A4 احترافية مقسمة للقص مع رمز QR واسم الشبكة ورقم الدعم.',

@@ -6,7 +6,6 @@ export type ModuleId =
   | 'noc'
   | 'connection'
   | 'wizard'
-  | 'radius'
   | 'pcc_security'
   | 'public_ip'
   | 'vpn_l2tp'
@@ -16,6 +15,12 @@ export type ModuleId =
   | 'maintenance_mode'
   | 'daily_report'
   | 'topology'
+  | 'radius_setup'
+  | 'radius_profiles'
+  | 'radius_vouchers'
+  | 'radius_pppoe'
+  | 'radius_resellers'
+  | 'radius_reports'
   | 'cisco'
   | 'cisco_vlans'
   | 'cisco_l2'
@@ -462,5 +467,188 @@ export interface RouterTopologyData {
   wanUplinks: TopologyWanUplink[];
   timestamp: number;
 }
+
+// === Shaban Cloud RADIUS Types ===
+
+export type RadiusModuleTabId =
+  | 'radius_setup'
+  | 'radius_profiles'
+  | 'radius_vouchers'
+  | 'radius_pppoe'
+  | 'radius_resellers'
+  | 'radius_reports';
+
+export interface SystemRadiusSettings {
+  serverIp: string;
+  sharedSecret: string;
+  coaPort: number;
+  updatedAt?: number;
+}
+
+export type RadiusServiceMode = 'hotspot' | 'pppoe' | 'both';
+export type RadiusValidityMode = 'calendar' | 'uptime';
+export type RadiusDurationUnit = 'hours' | 'days' | 'months';
+
+export interface RadiusPlan {
+  id: string;
+  name: string;
+  serviceMode: RadiusServiceMode;
+  downloadMbps: number;
+  uploadMbps: number;
+  burstDownMbps?: number;
+  burstUpMbps?: number;
+  validityMode: RadiusValidityMode;
+  durationValue: number;
+  durationUnit: RadiusDurationUnit;
+  durationSeconds: number;
+  dataQuotaGb: number; // 0 = Unlimited
+  sharedUsers: number;
+  price: number;
+  currency: CurrencyCode;
+  // Collapsible optional advanced features (all MUST default to false)
+  nightBoostEnabled: boolean;
+  nightBoostDownMbps?: number;
+  nightBoostUpMbps?: number;
+  macLockEnabled: boolean;
+  fupEnabled: boolean;
+  fupDownMbps?: number;
+  fupUpMbps?: number;
+  rolloverEnabled: boolean;
+  createdAt: string;
+}
+
+export type RadiusVoucherStatus = 'new' | 'active' | 'expired' | 'blocked';
+
+export interface RadiusVoucher {
+  id: string;
+  code: string;
+  password: string;
+  usernameOnly: boolean;
+  planId: string;
+  planName: string;
+  serviceMode: RadiusServiceMode;
+  speedLabel: string;
+  validityMode: RadiusValidityMode;
+  durationLabelAr: string;
+  durationLabelEn: string;
+  durationSeconds: number;
+  dataQuotaGb: number;
+  price: number;
+  currency: CurrencyCode;
+  paymentType: 'cash' | 'debt';
+  resellerId?: string;
+  resellerName?: string;
+  status: RadiusVoucherStatus;
+  usedBytes: number;
+  uptimeSeconds: number;
+  firstLoginAt?: string;
+  expiresAt?: string;
+  createdAt: string;
+}
+
+export interface RadiusPppoeSubscriber {
+  id: string;
+  clientName: string;
+  username: string;
+  password: string;
+  phone: string;
+  planId: string;
+  planName: string;
+  speedLabel: string;
+  price: number;
+  currency: CurrencyCode;
+  paymentType: 'cash' | 'debt';
+  resellerId?: string;
+  expiryDate: string; // YYYY-MM-DD
+  graceUntil?: string; // ISO timestamp for 24h emergency grace extension
+  macAddress?: string;
+  macLocked: boolean;
+  isOnline: boolean;
+  disabled: boolean;
+  usedBytes: number;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface RadiusReseller {
+  id: string;
+  name: string;
+  shopName: string;
+  phone: string;
+  creditBalanceUsd: number;
+  debtUsd: number;
+  maxDebtUsd: number;
+  commissionPercent: number;
+  vouchersAllocated: number;
+  vouchersSold: number;
+  currency: CurrencyCode;
+  createdAt: string;
+}
+
+export interface RadiusSessionLog {
+  id: string;
+  username: string;
+  service: 'hotspot' | 'pppoe';
+  ipAddress: string;
+  macAddress: string;
+  nasIdentifier: string;
+  startTime: string;
+  endTime?: string;
+  durationSeconds: number;
+  rxBytes: number;
+  txBytes: number;
+  status: 'online' | 'closed';
+  terminateCause?: string;
+}
+
+export interface RadiusSetupState {
+  linked: boolean;
+  linkedRouterId?: string;
+  linkedAt?: string;
+  bruteForceShield: boolean; // MUST default to false
+}
+
+export interface RadiusOverlayPosition {
+  x: number; // percentage 0..90
+  y: number; // percentage 0..90
+}
+
+export type RadiusPrintTemplate =
+  | 'cyber_modern'
+  | 'royal_gold'
+  | 'classic'
+  | 'thermal_58mm'
+  | 'custom_image';
+
+export type RadiusPrintPaperMode = 'a4_24' | 'a4_32' | 'thermal_58' | 'thermal_80';
+
+export interface RadiusCardDesignConfig {
+  template: RadiusPrintTemplate;
+  paperMode: RadiusPrintPaperMode;
+  networkName: string;
+  supportPhone: string;
+  hotspotDns: string;
+  customBgDataUrl?: string;
+  textColor: string;
+  accentColor: string;
+  positions: {
+    creds: RadiusOverlayPosition;
+    speed: RadiusOverlayPosition;
+    validity: RadiusOverlayPosition;
+    price: RadiusOverlayPosition;
+    qr: RadiusOverlayPosition;
+  };
+}
+
+export interface RadiusTenantData {
+  setup: RadiusSetupState;
+  plans: RadiusPlan[];
+  vouchers: RadiusVoucher[];
+  subscribers: RadiusPppoeSubscriber[];
+  resellers: RadiusReseller[];
+  sessions: RadiusSessionLog[];
+  cardDesign: RadiusCardDesignConfig;
+}
+
 
 

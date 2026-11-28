@@ -704,3 +704,89 @@ export function importFullSystemBackup(jsonStr: string): { ok: boolean; count: n
     return { ok: false, count: 0 };
   }
 }
+
+// === Shaban Cloud RADIUS Local Persistence (Tenant-Isolated) ===
+
+const SYSTEM_RADIUS_SETTINGS_KEY = 'mikrocore_sys_radius_settings_v1';
+
+export function loadSystemRadiusSettings(): import('../types/mikrocore').SystemRadiusSettings {
+  const saved = safeParse<Partial<import('../types/mikrocore').SystemRadiusSettings>>(
+    localStorage.getItem(SYSTEM_RADIUS_SETTINGS_KEY),
+    {}
+  );
+  return {
+    serverIp:
+      typeof saved.serverIp === 'string' && saved.serverIp.trim()
+        ? saved.serverIp.trim()
+        : '204.152.220.44',
+    sharedSecret:
+      typeof saved.sharedSecret === 'string' && saved.sharedSecret.trim()
+        ? saved.sharedSecret.trim()
+        : 'ShabanRadius2026',
+    coaPort:
+      typeof saved.coaPort === 'number' && saved.coaPort >= 1024
+        ? saved.coaPort
+        : 3799,
+    updatedAt: saved.updatedAt,
+  };
+}
+
+export function saveSystemRadiusSettings(
+  settings: import('../types/mikrocore').SystemRadiusSettings
+): import('../types/mikrocore').SystemRadiusSettings {
+  const clean: import('../types/mikrocore').SystemRadiusSettings = {
+    serverIp: settings.serverIp.trim() || '204.152.220.44',
+    sharedSecret: settings.sharedSecret.trim() || 'ShabanRadius2026',
+    coaPort: Math.max(1024, Math.min(65535, Number(settings.coaPort) || 3799)),
+    updatedAt: settings.updatedAt || Date.now(),
+  };
+  localStorage.setItem(SYSTEM_RADIUS_SETTINGS_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadTenantRadiusData(
+  tenantUuid: string,
+  seedFactory: () => import('../types/mikrocore').RadiusTenantData
+): import('../types/mikrocore').RadiusTenantData {
+  const key = getTenantStorageKey(tenantUuid, 'cloud_radius_v1');
+  const existing = safeParse<Partial<import('../types/mikrocore').RadiusTenantData> | null>(
+    localStorage.getItem(key),
+    null
+  );
+  const seed = seedFactory();
+  if (!existing) {
+    localStorage.setItem(key, JSON.stringify(seed));
+    return seed;
+  }
+  return {
+    setup: existing.setup
+      ? {
+          linked: Boolean(existing.setup.linked),
+          linkedRouterId: existing.setup.linkedRouterId,
+          linkedAt: existing.setup.linkedAt,
+          bruteForceShield: Boolean(existing.setup.bruteForceShield),
+        }
+      : seed.setup,
+    plans: Array.isArray(existing.plans) ? existing.plans : seed.plans,
+    vouchers: Array.isArray(existing.vouchers) ? existing.vouchers : seed.vouchers,
+    subscribers: Array.isArray(existing.subscribers) ? existing.subscribers : seed.subscribers,
+    resellers: Array.isArray(existing.resellers) ? existing.resellers : seed.resellers,
+    sessions: Array.isArray(existing.sessions) ? existing.sessions : seed.sessions,
+    cardDesign: existing.cardDesign ? { ...seed.cardDesign, ...existing.cardDesign } : seed.cardDesign,
+  };
+}
+
+export function saveTenantRadiusData(
+  tenantUuid: string,
+  data: import('../types/mikrocore').RadiusTenantData
+): void {
+  localStorage.setItem(
+    getTenantStorageKey(tenantUuid, 'cloud_radius_v1'),
+    JSON.stringify({
+      ...data,
+      vouchers: data.vouchers.slice(0, 1000),
+      sessions: data.sessions.slice(0, 500),
+    })
+  );
+}
+

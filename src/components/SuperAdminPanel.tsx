@@ -23,6 +23,7 @@ import {
   CustomerAccount,
   Language,
   SubscriptionSettings,
+  SystemRadiusSettings,
 } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
 import { generateUUID, sanitizeInput, sha256Hex } from '../utils/security';
@@ -30,9 +31,11 @@ import {
   cloudDeleteTenant,
   cloudFetchAllTenants,
   cloudFetchSystemBroadcast,
+  cloudFetchSystemRadiusSettings,
   cloudPatchTenant,
   cloudPublishSystemBroadcast,
   cloudPutTenant,
+  cloudSaveSystemRadiusSettings,
 } from '../utils/firebaseCloud';
 import {
   appendAuditLog,
@@ -41,8 +44,10 @@ import {
   loadAuditLogs,
   loadCustomers,
   loadSubscriptionSettings,
+  loadSystemRadiusSettings,
   saveCustomers,
   saveSubscriptionSettings,
+  saveSystemRadiusSettings,
 } from '../utils/storage';
 
 interface SuperAdminPanelProps {
@@ -57,6 +62,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     loadSubscriptionSettings()
   );
   const [subSavedMsg, setSubSavedMsg] = useState('');
+  const [radiusSettings, setRadiusSettings] = useState<SystemRadiusSettings>(() =>
+    loadSystemRadiusSettings()
+  );
+  const [radiusSaving, setRadiusSaving] = useState(false);
+  const [radiusSavedMsg, setRadiusSavedMsg] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [username, setUsername] = useState('');
@@ -110,9 +120,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
   useEffect(() => {
     let active = true;
     (async () => {
-      const [res, bcRes] = await Promise.all([
+      const [res, bcRes, radRes] = await Promise.all([
         cloudFetchAllTenants(),
         cloudFetchSystemBroadcast(),
+        cloudFetchSystemRadiusSettings(),
       ]);
       if (!active) return;
       if (res.ok) {
@@ -124,6 +135,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
       }
       if (bcRes.ok && bcRes.broadcast) {
         setActiveBroadcast(bcRes.broadcast);
+      }
+      if (radRes.ok) {
+        const saved = saveSystemRadiusSettings(radRes.settings);
+        setRadiusSettings(saved);
       }
     })();
     return () => {
@@ -190,6 +205,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
         : 'Subscription price & WhatsApp updated immediately for the Login Gate.'
     );
     setTimeout(() => setSubSavedMsg(''), 3500);
+  };
+
+  const handleSaveRadiusSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRadiusSaving(true);
+    setRadiusSavedMsg('');
+    const cloudRes = await cloudSaveSystemRadiusSettings(radiusSettings);
+    const saved = saveSystemRadiusSettings(cloudRes.settings);
+    setRadiusSettings(saved);
+    setRadiusSaving(false);
+    setLogs(
+      appendAuditLog({
+        actor: 'ismaeil',
+        tenantUuid: 'system_settings',
+        action: 'CENTRAL_RADIUS_SETTINGS_UPDATED',
+        severity: 'info',
+        details: `Updated VPS RADIUS (${saved.serverIp}:${saved.coaPort}) · ${cloudRes.ok ? 'cloud synced' : 'local cache'}`,
+      })
+    );
+    setRadiusSavedMsg(
+      cloudRes.ok
+        ? lang === 'ar'
+          ? 'تم حفظ إعدادات سيرفر الراديوس المركزي في /system_settings/radius.json بنجاح ✅'
+          : 'Central VPS RADIUS settings saved to /system_settings/radius.json ✅'
+        : lang === 'ar'
+        ? `تم الحفظ محلياً (تعذر الوصول إلى السحابة: ${cloudRes.error || 'خطأ شبكة'}).`
+        : `Saved locally (cloud offline: ${cloudRes.error || 'network error'}).`
+    );
+    setTimeout(() => setRadiusSavedMsg(''), 4500);
   };
 
   const resetForm = () => {
@@ -658,6 +702,109 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
             className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300 cursor-pointer"
           >
             {lang === 'ar' ? 'حفظ إعدادات الاشتراك' : 'Save Subscription Settings'}
+          </button>
+        </div>
+      </form>
+
+      {/* Central VPS RADIUS Settings (Super Admin Only) */}
+      <form
+        onSubmit={handleSaveRadiusSettings}
+        className="noc-glass rounded-2xl p-5 space-y-3 border border-indigo-400/35"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
+            <Shield className="h-4 w-4 text-indigo-300" />
+            <span>
+              {lang === 'ar'
+                ? 'إعدادات سيرفر الراديوس المركزي (VPS RADIUS — حصرياً للسوبر أدمن)'
+                : 'Central VPS RADIUS Server Settings (Super Admin Only)'}
+            </span>
+          </h3>
+          <span className="font-mono text-[11px] text-slate-400" dir="ltr">
+            /system_settings/radius.json
+          </span>
+        </div>
+
+        {radiusSavedMsg && (
+          <div className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-4 py-2 text-xs text-indigo-200">
+            {radiusSavedMsg}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <div>
+            <label
+              htmlFor="admin-radius-ip"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'عنوان IP لسيرفر الراديوس (VPS)' : 'RADIUS Server IP'}
+            </label>
+            <input
+              id="admin-radius-ip"
+              type="text"
+              value={radiusSettings.serverIp}
+              onChange={(e) =>
+                setRadiusSettings({ ...radiusSettings, serverIp: e.target.value })
+              }
+              dir="ltr"
+              placeholder="204.152.220.44"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-radius-secret"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'المفتاح السري المشترك (Shared Secret)' : 'Shared Secret'}
+            </label>
+            <input
+              id="admin-radius-secret"
+              type="text"
+              value={radiusSettings.sharedSecret}
+              onChange={(e) =>
+                setRadiusSettings({ ...radiusSettings, sharedSecret: e.target.value })
+              }
+              dir="ltr"
+              placeholder="ShabanRadius2026"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-radius-coa"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'بورت CoA / Incoming' : 'Incoming CoA Port'}
+            </label>
+            <input
+              id="admin-radius-coa"
+              type="number"
+              min={1024}
+              max={65535}
+              value={radiusSettings.coaPort}
+              onChange={(e) =>
+                setRadiusSettings({ ...radiusSettings, coaPort: Number(e.target.value) })
+              }
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white tabular-nums outline-none focus:border-indigo-400"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={radiusSaving}
+            className="rounded-xl bg-gradient-to-r from-indigo-400 to-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+          >
+            {radiusSaving
+              ? lang === 'ar'
+                ? 'جارٍ الحفظ...'
+                : 'Saving...'
+              : lang === 'ar'
+              ? 'حفظ إعدادات الراديوس المركزي'
+              : 'Save Central RADIUS Settings'}
           </button>
         </div>
       </form>

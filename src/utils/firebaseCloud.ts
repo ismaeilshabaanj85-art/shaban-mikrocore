@@ -855,5 +855,137 @@ export async function cloudFetchRouterTopology(
   }
 }
 
+// === Shaban Cloud RADIUS Firebase RTDB Endpoints ===
+
+export const DEFAULT_RADIUS_SETTINGS: import('../types/mikrocore').SystemRadiusSettings = {
+  serverIp: '204.152.220.44',
+  sharedSecret: 'ShabanRadius2026',
+  coaPort: 3799,
+};
+
+export async function cloudFetchSystemRadiusSettings(): Promise<{
+  ok: boolean;
+  settings: import('../types/mikrocore').SystemRadiusSettings;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/radius.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, settings: { ...DEFAULT_RADIUS_SETTINGS }, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<import('../types/mikrocore').SystemRadiusSettings> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, settings: { ...DEFAULT_RADIUS_SETTINGS } };
+    }
+    return {
+      ok: true,
+      settings: {
+        serverIp: sanitizeInput(String(raw.serverIp || DEFAULT_RADIUS_SETTINGS.serverIp)),
+        sharedSecret: String(raw.sharedSecret || DEFAULT_RADIUS_SETTINGS.sharedSecret).trim(),
+        coaPort: Math.max(1024, Math.min(65535, Number(raw.coaPort) || 3799)),
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      settings: { ...DEFAULT_RADIUS_SETTINGS },
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveSystemRadiusSettings(
+  settings: import('../types/mikrocore').SystemRadiusSettings
+): Promise<{
+  ok: boolean;
+  settings: import('../types/mikrocore').SystemRadiusSettings;
+  error?: string;
+}> {
+  const payload: import('../types/mikrocore').SystemRadiusSettings = {
+    serverIp: sanitizeCliToken(settings.serverIp, DEFAULT_RADIUS_SETTINGS.serverIp),
+    sharedSecret: sanitizeCliToken(settings.sharedSecret, DEFAULT_RADIUS_SETTINGS.sharedSecret),
+    coaPort: Math.max(1024, Math.min(65535, Number(settings.coaPort) || 3799)),
+    updatedAt: Date.now(),
+  };
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/radius.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok ? { ok: true, settings: payload } : { ok: false, settings: payload, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      settings: payload,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export function getRadiusTenantCloudBase(tenantUuid: string): string {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  return `${FIREBASE_RTDB_URL}/radius_data/${encodeURIComponent(safeTenant)}`;
+}
+
+export async function cloudFetchRadiusTenantData(
+  tenantUuid: string
+): Promise<{
+  ok: boolean;
+  data: Partial<import('../types/mikrocore').RadiusTenantData> | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${getRadiusTenantCloudBase(tenantUuid)}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, data: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<import('../types/mikrocore').RadiusTenantData> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, data: null };
+    }
+    return { ok: true, data: raw };
+  } catch (err) {
+    return {
+      ok: false,
+      data: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveRadiusSection<
+  K extends keyof import('../types/mikrocore').RadiusTenantData
+>(
+  tenantUuid: string,
+  section: K,
+  value: import('../types/mikrocore').RadiusTenantData[K]
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getRadiusTenantCloudBase(tenantUuid)}/${encodeURIComponent(String(section))}.json`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+
 
 

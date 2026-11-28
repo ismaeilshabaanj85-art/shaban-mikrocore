@@ -13,10 +13,13 @@ import {
   Gauge,
   Globe,
   KeyRound,
+  Layers,
   LayoutTemplate,
   Link2,
   Network,
+  PlugZap,
   RadioTower,
+  ReceiptText,
   Route,
   SatelliteDish,
   Server,
@@ -24,8 +27,10 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Store,
   TerminalSquare,
   Ticket,
+  Users,
   Wand2,
   X,
 } from 'lucide-react';
@@ -75,14 +80,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     { id: 'topology', label: t.navTopology, icon: <Share2 className="h-4 w-4 shrink-0" /> },
     { id: 'connection', label: t.navConnection, icon: <Server className="h-4 w-4 shrink-0" /> },
     { id: 'wizard', label: t.navWizard, icon: <Wand2 className="h-4 w-4 shrink-0" /> },
-    { id: 'radius', label: t.navRadius, icon: <Ticket className="h-4 w-4 shrink-0" /> },
     { id: 'pcc_security', label: t.navPccSecurity, icon: <Network className="h-4 w-4 shrink-0" /> },
     { id: 'troubleshooter', label: t.navTroubleshooter, icon: <TerminalSquare className="h-4 w-4 shrink-0" /> },
     { id: 'portal', label: t.navPortal, icon: <LayoutTemplate className="h-4 w-4 shrink-0" /> },
     { id: 'finance', label: t.navFinance, icon: <Coins className="h-4 w-4 shrink-0" /> },
     { id: 'vault', label: t.navVault, icon: <Archive className="h-4 w-4 shrink-0" /> },
     { id: 'towers', label: t.navTowers, icon: <RadioTower className="h-4 w-4 shrink-0" /> },
-    // 7 New Enterprise MikroTik Tabs
+    // 7 Enterprise MikroTik Tabs
     { id: 'public_ip', label: t.navPublicIp, icon: <Globe className="h-4 w-4 shrink-0" /> },
     { id: 'vpn_l2tp', label: t.navVpnL2tp, icon: <KeyRound className="h-4 w-4 shrink-0" /> },
     { id: 'starlink_quota', label: t.navStarlinkQuota, icon: <SatelliteDish className="h-4 w-4 shrink-0" /> },
@@ -90,6 +94,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     { id: 'loop_protect', label: t.navLoopProtect, icon: <ShieldAlert className="h-4 w-4 shrink-0" /> },
     { id: 'maintenance_mode', label: t.navMaintenanceMode, icon: <Construction className="h-4 w-4 shrink-0" /> },
     { id: 'daily_report', label: t.navDailyReport, icon: <BarChart3 className="h-4 w-4 shrink-0" /> },
+  ];
+
+  const radiusItems: NavItem[] = [
+    { id: 'radius_setup', label: t.navRadiusSetup, icon: <PlugZap className="h-4 w-4 shrink-0" /> },
+    { id: 'radius_profiles', label: t.navRadiusProfiles, icon: <Layers className="h-4 w-4 shrink-0" /> },
+    { id: 'radius_vouchers', label: t.navRadiusVouchers, icon: <Ticket className="h-4 w-4 shrink-0" /> },
+    { id: 'radius_pppoe', label: t.navRadiusPppoe, icon: <Users className="h-4 w-4 shrink-0" /> },
+    { id: 'radius_resellers', label: t.navRadiusResellers, icon: <Store className="h-4 w-4 shrink-0" /> },
+    { id: 'radius_reports', label: t.navRadiusReports, icon: <ReceiptText className="h-4 w-4 shrink-0" /> },
   ];
 
   const ciscoItems: NavItem[] = [
@@ -120,10 +133,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
   const closedTranslateClass = lang === 'ar' ? 'translate-x-full' : '-translate-x-full';
 
-  const renderGroup = (header: string, items: NavItem[], accent: 'cyan' | 'emerald' | 'slate') => {
+  const renderGroup = (
+    header: string,
+    items: NavItem[],
+    accent: 'cyan' | 'violet' | 'emerald' | 'slate'
+  ) => {
     const headerColor =
       accent === 'emerald'
         ? 'text-emerald-300 border-emerald-500/20'
+        : accent === 'violet'
+        ? 'text-indigo-300 border-indigo-500/25'
         : accent === 'cyan'
         ? 'text-cyan-300 border-cyan-500/20'
         : 'text-slate-400 border-slate-800';
@@ -151,6 +170,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 active
                   ? accent === 'emerald'
                     ? 'border border-emerald-400/45 bg-emerald-500/18 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.14)]'
+                    : accent === 'violet'
+                    ? 'border border-indigo-400/45 bg-indigo-500/20 text-indigo-100 shadow-[0_0_20px_rgba(99,102,241,0.16)]'
                     : 'border border-cyan-400/45 bg-cyan-500/18 text-cyan-100 shadow-[0_0_20px_rgba(0,229,255,0.12)]'
                   : 'border border-transparent text-slate-300 hover:border-cyan-500/20 hover:bg-slate-900/70 hover:text-white'
               } ${collapsed && !mobileOpen ? 'lg:justify-center lg:px-2' : ''}`}
@@ -160,6 +181,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   active
                     ? accent === 'emerald'
                       ? 'text-emerald-300'
+                      : accent === 'violet'
+                      ? 'text-indigo-300'
                       : 'text-cyan-300'
                     : 'text-slate-400'
                 }
@@ -231,6 +254,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         <nav className="flex-1 space-y-3 p-2.5 overflow-y-auto" aria-label="Primary Navigation">
           {renderGroup(t.navSectionMikroTik, mikrotikItems, 'cyan')}
+          {renderGroup(t.navSectionRadius, radiusItems, 'violet')}
           {renderGroup(t.navSectionCisco, ciscoItems, 'emerald')}
           {renderGroup(t.navSectionSystem, systemItems, 'slate')}
         </nav>

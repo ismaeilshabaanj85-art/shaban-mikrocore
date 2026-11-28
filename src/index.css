@@ -125,6 +125,16 @@
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     gap: 6px !important;
   }
+  .print-only-container.thermal-58-print {
+    max-width: 58mm !important;
+    width: 58mm !important;
+    margin: 0 !important;
+  }
+  .print-only-container.thermal-80-print {
+    max-width: 80mm !important;
+    width: 80mm !important;
+    margin: 0 !important;
+  }
   .voucher-card-print {
     break-inside: avoid;
     page-break-inside: avoid;
