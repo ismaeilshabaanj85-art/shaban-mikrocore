@@ -7,6 +7,8 @@ export type ModuleId =
   | 'connection'
   | 'wizard'
   | 'pcc_security'
+  | 'ismaeil_lb'
+  | 'speedtest'
   | 'public_ip'
   | 'vpn_l2tp'
   | 'starlink_quota'
@@ -648,6 +650,35 @@ export interface RadiusTenantData {
   resellers: RadiusReseller[];
   sessions: RadiusSessionLog[];
   cardDesign: RadiusCardDesignConfig;
+}
+
+// === Tenant-Isolated VPN & Ismaeil's Method Load Balancing ===
+
+export interface TenantVpnCredentials {
+  cleanId: string;
+  serverIp: string;
+  routerUser: string;
+  vpnPass: string;
+  clientUser: string;
+  vpnClientPass: string;
+  updatedAt?: number;
+}
+
+export interface IsmaeilLbWan {
+  id: string;
+  label: string;
+  interfaceName: string;
+  gateway: string;
+  weight?: number;
+}
+
+export interface IsmaeilLbConfig {
+  osVersion: RouterOSVersion;
+  lanBridge: string;
+  lanSubnet?: string;
+  wanCount: 2 | 3;
+  wans: IsmaeilLbWan[];
+  prioritizeGamingVoip?: boolean;
 }
 
 

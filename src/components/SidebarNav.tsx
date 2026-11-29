@@ -11,6 +11,7 @@ import {
   Cpu,
   FlaskConical,
   Gauge,
+  GitMerge,
   Globe,
   KeyRound,
   Layers,
@@ -33,6 +34,7 @@ import {
   Users,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { Language, ModuleId, SessionUser } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
@@ -81,6 +83,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     { id: 'connection', label: t.navConnection, icon: <Server className="h-4 w-4 shrink-0" /> },
     { id: 'wizard', label: t.navWizard, icon: <Wand2 className="h-4 w-4 shrink-0" /> },
     { id: 'pcc_security', label: t.navPccSecurity, icon: <Network className="h-4 w-4 shrink-0" /> },
+    { id: 'ismaeil_lb', label: t.navIsmaeilLb, icon: <GitMerge className="h-4 w-4 shrink-0" /> },
+    { id: 'speedtest', label: t.navSpeedTest, icon: <Zap className="h-4 w-4 shrink-0" /> },
     { id: 'troubleshooter', label: t.navTroubleshooter, icon: <TerminalSquare className="h-4 w-4 shrink-0" /> },
     { id: 'portal', label: t.navPortal, icon: <LayoutTemplate className="h-4 w-4 shrink-0" /> },
     { id: 'finance', label: t.navFinance, icon: <Coins className="h-4 w-4 shrink-0" /> },

@@ -1,4 +1,4 @@
-import { CiscoConfig, RouterOSVersion, RouterPublicInfo } from '../types/mikrocore';
+import { CiscoConfig, IsmaeilLbConfig, RouterOSVersion, RouterPublicInfo } from '../types/mikrocore';
 import { RouterInjectedAccount } from '../utils/firebaseCloud';
 import { sanitizeCliToken } from '../utils/security';
 import { getRouterCloudBase } from '../utils/firebaseCloud';
@@ -695,3 +695,245 @@ export function generateCiscoAutoQosCli(cfg: CiscoAutoQosConfig): string {
     `write memory`,
   ].join('\n');
 }
+
+// === 9. Tenant-Isolated L2TP Client VPN (Router -> VPS 204.152.220.44) ===
+
+export const VPN_VPS_SERVER_IP = '204.152.220.44';
+
+export interface TenantVpnIdentity {
+  cleanId: string;
+  routerUser: string;
+  clientUser: string;
+}
+
+export function deriveTenantVpnIdentity(tenantUuid: string): TenantVpnIdentity {
+  const alnum = (tenantUuid || '').replace(/[^a-zA-Z0-9]/g, '');
+  const cleanId = (alnum.slice(0, 12) || 'mikrocore001').toLowerCase();
+  return {
+    cleanId,
+    routerUser: `rtr_${cleanId}`,
+    clientUser: `usr_${cleanId}`,
+  };
+}
+
+export function generateVpnPassword(length: number = 14): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const targetLen = Math.max(10, Math.min(24, Math.floor(length)));
+  let out = '';
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(targetLen);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < targetLen; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < targetLen; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export interface TenantL2tpClientConfig {
+  osVersion: RouterOSVersion;
+  routerUser: string;
+  vpnPass: string;
+  serverIp?: string;
+}
+
+/**
+ * Generates v6 & v7 compatible MikroTik L2TP client tunnel ("MikroCore-VPN")
+ * connecting outward to VPS 204.152.220.44 without touching existing WAN gateways,
+ * existing VPN tunnels, or RADIUS settings.
+ */
+export function buildTenantL2tpClientEnableCommand(cfg: TenantL2tpClientConfig): string {
+  const user = sanitizeCliToken(cfg.routerUser, 'rtr_mikrocore001');
+  const pass = (cfg.vpnPass || '').replace(/["\r\n\\$]/g, '') || 'MikroCoreVpn2026';
+  const server = sanitizeCliToken(cfg.serverIp || VPN_VPS_SERVER_IP, VPN_VPS_SERVER_IP);
+
+  return [
+    `# Shaban MikroCore | Tenant-Isolated L2TP VPN Client (${cfg.osVersion.toUpperCase()})`,
+    `:do { /interface l2tp-client remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /interface l2tp-client remove [find name="MikroCore-VPN"] } on-error={}`,
+    `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `/interface l2tp-client add name="MikroCore-VPN" connect-to=${server} user="${user}" password="${pass}" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"`,
+    `/ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN"`,
+    `/ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN"`,
+    `:do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}`,
+    `:do { /ip firewall filter add chain=input in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}`,
+    `:log info "MikroCore_VPN client tunnel MikroCore-VPN enabled for ${user}"`,
+  ].join('\n');
+}
+
+/**
+ * Safely removes ONLY MikroCore_VPN resources without touching pre-existing tunnels or routes.
+ */
+export function buildTenantL2tpClientDisableCommand(): string {
+  return [
+    `# Shaban MikroCore | Safe Rollback L2TP VPN (MikroCore_VPN Only)`,
+    `:do { /interface l2tp-client remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:log info "MikroCore_VPN client tunnel and rules removed safely"`,
+  ].join('\n');
+}
+
+// === 10. Ismaeil's Method Load Balancing (PCC + Auto-Failover, Tag: Ismaeil_LB) ===
+
+export function buildIsmaeilLbEnableCommand(cfg: IsmaeilLbConfig): string {
+  const isV7 = cfg.osVersion === 'v7';
+  const lanBridge = sanitizeCliToken(cfg.lanBridge, 'bridge-LAN');
+  const lanSubnet = sanitizeCliToken(cfg.lanSubnet || '192.168.88.0/24', '192.168.88.0/24');
+  const activeWans = (cfg.wans || []).slice(0, cfg.wanCount === 3 ? 3 : 2);
+  const wans =
+    activeWans.length >= 2
+      ? activeWans
+      : [
+          { id: 'wan1', label: 'WAN 1', interfaceName: 'ether1', gateway: '192.168.1.1', weight: 1 },
+          { id: 'wan2', label: 'WAN 2', interfaceName: 'ether2', gateway: '192.168.2.1', weight: 1 },
+        ];
+
+  const streams: Array<{ wanIdx: number; ifName: string; gw: string }> = [];
+  wans.forEach((wan, idx) => {
+    const w = Math.max(1, Math.min(4, Math.floor(wan.weight || 1)));
+    const ifName = sanitizeCliToken(wan.interfaceName, `ether${idx + 1}`);
+    const gw = sanitizeCliToken(wan.gateway, `192.168.${idx + 1}.1`);
+    for (let k = 0; k < w; k++) {
+      streams.push({ wanIdx: idx, ifName, gw });
+    }
+  });
+
+  const lines: string[] = [
+    `# =========================================================================`,
+    `# Shaban MikroCore | Ismaeil's Method PCC Load Balancing (${cfg.osVersion.toUpperCase()})`,
+    `# Tag: Ismaeil_LB (Safe Apply & Clean Rollback)`,
+    `# =========================================================================`,
+    `:do { /ip firewall mangle remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /ip firewall nat remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /ip route remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /routing table remove [find comment="Ismaeil_LB"] } on-error={}`,
+  ];
+
+  if (isV7) {
+    lines.push(`# 1. RouterOS v7 FIB Routing Tables`);
+    wans.forEach((_, idx) => {
+      lines.push(
+        `:do { /routing table add name="Ismaeil_WAN${idx + 1}" fib comment="Ismaeil_LB" } on-error={}`
+      );
+    });
+  } else {
+    lines.push(`# 1. RouterOS v6 implicit routing-mark mode`);
+  }
+
+  lines.push(
+    ``,
+    `# 2. Local LAN Bypass & Gaming/VoIP Low-Ping Priority`,
+    `/ip firewall mangle add chain=prerouting in-interface="${lanBridge}" src-address=${lanSubnet} dst-address=${lanSubnet} action=accept comment="Ismaeil_LB"`,
+    `/ip firewall mangle add chain=prerouting in-interface="${lanBridge}" dst-address-type=local action=accept comment="Ismaeil_LB"`
+  );
+
+  if (cfg.prioritizeGamingVoip !== false) {
+    lines.push(
+      `/ip firewall mangle add chain=prerouting in-interface="${lanBridge}" protocol=udp dst-port=3000-35000,5060,3478-3481 action=mark-packet new-packet-mark="Ismaeil_Gaming_Prio" passthrough=yes comment="Ismaeil_LB"`
+    );
+  }
+
+  lines.push(``, `# 3. Incoming WAN Connection Tracking`);
+  wans.forEach((wan, idx) => {
+    const ifName = sanitizeCliToken(wan.interfaceName, `ether${idx + 1}`);
+    lines.push(
+      `/ip firewall mangle add chain=prerouting in-interface="${ifName}" connection-mark=no-mark action=mark-connection new-connection-mark="Ismaeil_WAN${idx + 1}_conn" passthrough=yes comment="Ismaeil_LB"`
+    );
+  });
+
+  lines.push(
+    ``,
+    `# 4. Sticky PCC Classifier (both-addresses-and-ports) across ${streams.length} streams`
+  );
+  streams.forEach((st, streamIdx) => {
+    lines.push(
+      `/ip firewall mangle add chain=prerouting in-interface="${lanBridge}" connection-mark=no-mark dst-address-type=!local per-connection-classifier=both-addresses-and-ports:${streams.length}/${streamIdx} action=mark-connection new-connection-mark="Ismaeil_WAN${st.wanIdx + 1}_conn" passthrough=yes comment="Ismaeil_LB"`
+    );
+  });
+
+  lines.push(``, `# 5. Mark Routing & NAT Masquerade`);
+  wans.forEach((wan, idx) => {
+    const ifName = sanitizeCliToken(wan.interfaceName, `ether${idx + 1}`);
+    lines.push(
+      `/ip firewall mangle add chain=prerouting in-interface="${lanBridge}" connection-mark="Ismaeil_WAN${idx + 1}_conn" action=mark-routing new-routing-mark="Ismaeil_WAN${idx + 1}" passthrough=yes comment="Ismaeil_LB"`,
+      `/ip firewall mangle add chain=output connection-mark="Ismaeil_WAN${idx + 1}_conn" action=mark-routing new-routing-mark="Ismaeil_WAN${idx + 1}" passthrough=yes comment="Ismaeil_LB"`,
+      `/ip firewall nat add chain=srcnat out-interface="${ifName}" action=masquerade comment="Ismaeil_LB"`
+    );
+  });
+
+  lines.push(``, `# 6. Auto-Failover Check-Gateway Routes (${cfg.osVersion.toUpperCase()})`);
+  wans.forEach((wan, idx) => {
+    const gw = sanitizeCliToken(wan.gateway, `192.168.${idx + 1}.1`);
+    if (isV7) {
+      lines.push(
+        `/ip route add dst-address=0.0.0.0/0 gateway=${gw} routing-table="Ismaeil_WAN${idx + 1}" check-gateway=ping distance=1 comment="Ismaeil_LB"`,
+        `/ip route add dst-address=0.0.0.0/0 gateway=${gw} check-gateway=ping distance=${idx + 1} comment="Ismaeil_LB"`
+      );
+    } else {
+      lines.push(
+        `/ip route add dst-address=0.0.0.0/0 gateway=${gw} routing-mark="Ismaeil_WAN${idx + 1}" check-gateway=ping distance=1 comment="Ismaeil_LB"`,
+        `/ip route add dst-address=0.0.0.0/0 gateway=${gw} check-gateway=ping distance=${idx + 1} comment="Ismaeil_LB"`
+      );
+    }
+  });
+
+  lines.push(`:log info "Ismaeil_LB PCC Load Balancing applied across ${wans.length} WAN lines"`);
+  return lines.join('\n');
+}
+
+export function buildIsmaeilLbDisableCommand(): string {
+  return [
+    `# Shaban MikroCore | Safe Rollback Ismaeil's Method Load Balancing (Ismaeil_LB Only)`,
+    `:do { /ip firewall mangle remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /ip firewall nat remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /ip route remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:do { /routing table remove [find comment="Ismaeil_LB"] } on-error={}`,
+    `:log info "Ismaeil_LB rules and routes removed safely"`,
+  ].join('\n');
+}
+
+// === 11. SpeedTest Pro Pure Math & Router Probe ===
+
+export const SPEEDTEST_VPS_BASE_URL = 'http://204.152.220.44:8080';
+
+export function computePingAndJitter(samplesMs: number[]): { pingMs: number; jitterMs: number } {
+  const valid = samplesMs.filter((n) => Number.isFinite(n) && n >= 0);
+  if (valid.length === 0) return { pingMs: 0, jitterMs: 0 };
+  const sum = valid.reduce((acc, v) => acc + v, 0);
+  const pingMs = Math.round((sum / valid.length) * 10) / 10;
+  if (valid.length < 2) return { pingMs, jitterMs: 0 };
+  let diffSum = 0;
+  for (let i = 1; i < valid.length; i++) {
+    diffSum += Math.abs(valid[i] - valid[i - 1]);
+  }
+  const jitterMs = Math.round((diffSum / (valid.length - 1)) * 10) / 10;
+  return { pingMs, jitterMs };
+}
+
+export function calculateThroughputMbps(bytes: number, elapsedMs: number): number {
+  if (!Number.isFinite(bytes) || bytes <= 0 || !Number.isFinite(elapsedMs) || elapsedMs <= 0) {
+    return 0;
+  }
+  const bits = bytes * 8;
+  const seconds = elapsedMs / 1000;
+  const mbps = bits / seconds / 1_000_000;
+  return Math.round(mbps * 100) / 100;
+}
+
+export function buildRouterSpeedProbeCommand(wanInterface: string): string {
+  const safeIf = sanitizeCliToken(wanInterface, 'ether1');
+  return [
+    `# Shaban MikroCore | Router WAN SpeedTest Probe (${safeIf})`,
+    `:do { /tool ping address=204.152.220.44 count=4 interface="${safeIf}" } on-error={ :do { /tool ping address=204.152.220.44 count=4 } on-error={} }`,
+    `:do { /tool fetch url="${SPEEDTEST_VPS_BASE_URL}/download" mode=http output=none } on-error={}`,
+  ].join('\n');
+}
+

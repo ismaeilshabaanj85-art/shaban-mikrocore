@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   analyzeRouterPublicInfo,
   buildFetchPublicIpCommand,
+  buildIsmaeilLbDisableCommand,
+  buildIsmaeilLbEnableCommand,
   buildL2tpVpnDisableCommand,
   buildL2tpVpnEnableCommand,
   buildLoopProtectDisableCommand,
@@ -13,11 +15,18 @@ import {
   buildQuotaGuardDisableCommand,
   buildQuotaGuardEnableCommand,
   buildRebootDishCommand,
+  buildRouterSpeedProbeCommand,
   buildStarlinkPeakSaverDisableCommand,
   buildStarlinkPeakSaverEnableCommand,
+  buildTenantL2tpClientDisableCommand,
+  buildTenantL2tpClientEnableCommand,
+  calculateThroughputMbps,
   classifyPublicIpStatus,
+  computePingAndJitter,
+  deriveTenantVpnIdentity,
   generateCiscoAutoQosCli,
   generateCiscoRoutingEnterpriseCli,
+  generateVpnPassword,
   isPublicRoutableIpv4,
   normalizeRouterPublicInfo,
   resolvePrimaryWinboxVpnHost,
@@ -232,3 +241,89 @@ test('Cisco Routing (OSPF MD5 & BGP Prefix-Lists) and Auto-QoS generators output
   assert.match(qosCli, /priority percent 20/);
   assert.match(qosCli, /bandwidth percent 35/);
 });
+
+test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroCore_VPN isolation across v6 & v7', () => {
+  const id = deriveTenantVpnIdentity('AbC12-3456-7890-xyz');
+  assert.equal(id.cleanId, 'abc123456789');
+  assert.equal(id.routerUser, 'rtr_abc123456789');
+  assert.equal(id.clientUser, 'usr_abc123456789');
+
+  const pw = generateVpnPassword(14);
+  assert.equal(pw.length, 14);
+  assert.doesNotMatch(pw, /["\\$\s]/);
+
+  for (const osVersion of ['v6', 'v7'] as const) {
+    const cmd = buildTenantL2tpClientEnableCommand({
+      osVersion,
+      routerUser: id.routerUser,
+      vpnPass: 'Pass1234567890',
+    });
+    assert.match(cmd, /\/interface l2tp-client add name="MikroCore-VPN"/);
+    assert.match(cmd, /connect-to=204\.152\.220\.44/);
+    assert.match(cmd, /user="rtr_abc123456789"/);
+    assert.match(cmd, /password="Pass1234567890"/);
+    assert.match(cmd, /add-default-route=no/);
+    assert.match(cmd, /allow=mschap2/);
+    assert.match(cmd, /disabled=no/);
+    assert.match(cmd, /comment="MikroCore_VPN"/);
+    assert.match(cmd, /action=masquerade comment="MikroCore_VPN"/);
+  }
+
+  const rollback = buildTenantL2tpClientDisableCommand();
+  assert.match(rollback, /\/interface l2tp-client remove \[find comment="MikroCore_VPN"\]/);
+  assert.match(rollback, /\/ip firewall nat remove \[find comment="MikroCore_VPN"\]/);
+  assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
+});
+
+test("Ismaeil's Method PCC Load Balancing & Rollback support 2/3 WANs on v6 & v7 tagged Ismaeil_LB", () => {
+  const v7Cmd = buildIsmaeilLbEnableCommand({
+    osVersion: 'v7',
+    lanBridge: 'bridge-LAN',
+    lanSubnet: '192.168.88.0/24',
+    wanCount: 3,
+    wans: [
+      { id: 'w1', label: 'WAN 1', interfaceName: 'ether1', gateway: '192.168.1.1', weight: 1 },
+      { id: 'w2', label: 'WAN 2', interfaceName: 'ether2', gateway: '192.168.2.1', weight: 1 },
+      { id: 'w3', label: 'WAN 3', interfaceName: 'ether3', gateway: '192.168.3.1', weight: 1 },
+    ],
+    prioritizeGamingVoip: true,
+  });
+  assert.match(v7Cmd, /\/routing table add name="Ismaeil_WAN3" fib comment="Ismaeil_LB"/);
+  assert.match(v7Cmd, /per-connection-classifier=both-addresses-and-ports:3\/2/);
+  assert.match(v7Cmd, /routing-table="Ismaeil_WAN1" check-gateway=ping distance=1 comment="Ismaeil_LB"/);
+  assert.match(v7Cmd, /new-packet-mark="Ismaeil_Gaming_Prio"/);
+  assert.match(v7Cmd, /out-interface="ether3" action=masquerade comment="Ismaeil_LB"/);
+
+  const v6Cmd = buildIsmaeilLbEnableCommand({
+    osVersion: 'v6',
+    lanBridge: 'bridge-LAN',
+    wanCount: 2,
+    wans: [
+      { id: 'w1', label: 'WAN 1', interfaceName: 'ether1', gateway: '192.168.1.1', weight: 1 },
+      { id: 'w2', label: 'WAN 2', interfaceName: 'ether2', gateway: '192.168.2.1', weight: 1 },
+    ],
+  });
+  assert.doesNotMatch(v6Cmd, /\/routing table add/);
+  assert.match(v6Cmd, /routing-mark="Ismaeil_WAN2" check-gateway=ping/);
+  assert.match(v6Cmd, /per-connection-classifier=both-addresses-and-ports:2\/1/);
+
+  const rollback = buildIsmaeilLbDisableCommand();
+  assert.match(rollback, /\/ip firewall mangle remove \[find comment="Ismaeil_LB"\]/);
+  assert.match(rollback, /\/ip firewall nat remove \[find comment="Ismaeil_LB"\]/);
+  assert.match(rollback, /\/ip route remove \[find comment="Ismaeil_LB"\]/);
+  assert.match(rollback, /\/routing table remove \[find comment="Ismaeil_LB"\]/);
+});
+
+test('SpeedTest Pro math helpers compute Ping, Jitter, Mbps, and Router probe cleanly', () => {
+  const stats = computePingAndJitter([20, 24, 22, 26]);
+  assert.equal(stats.pingMs, 23);
+  assert.equal(stats.jitterMs, 3.3);
+
+  assert.equal(calculateThroughputMbps(12_500_000, 1000), 100);
+  assert.equal(calculateThroughputMbps(0, 1000), 0);
+
+  const probe = buildRouterSpeedProbeCommand('ether1-Starlink');
+  assert.match(probe, /interface="ether1-Starlink"/);
+  assert.match(probe, /204\.152\.220\.44:8080\/download/);
+});
+

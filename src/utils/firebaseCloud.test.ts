@@ -6,13 +6,16 @@ import {
   cloudFetchRouterTelemetry,
   cloudFetchRouterTopology,
   cloudFetchSystemBroadcast,
+  cloudFetchTenantVpnRecord,
   cloudPublishSystemBroadcast,
   cloudRequestInventorySync,
+  cloudSaveTenantVpnRecord,
   cloudSendAndAwaitRouterCommand,
   detectIpConflicts,
   evaluateRouterAlerts,
   fromCloudTenantRecord,
   getRouterCloudBase,
+  getTenantUserCloudUrl,
   isTelemetryFresh,
   parseRouterOsPingMs,
   parseTelemetryNumber,
@@ -352,4 +355,46 @@ test('cloudFetchRouterTopology fetches structured topology.json cleanly', async 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('cloudFetchTenantVpnRecord and cloudSaveTenantVpnRecord persist vpnPass and vpnClientPass under /users/{tenantUuid}', async () => {
+  const originalFetch = globalThis.fetch;
+  let storedUserRecord: Record<string, unknown> | null = null;
+
+  assert.equal(
+    getTenantUserCloudUrl('tenant-abc-123'),
+    `${FIREBASE_RTDB_URL}/users/tenant-abc-123.json`
+  );
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    if (url.endsWith('/users/tenant-abc-123.json') && method === 'PATCH') {
+      storedUserRecord = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify(storedUserRecord), { status: 200 });
+    }
+    if (url.endsWith('/users/tenant-abc-123.json') && method === 'GET') {
+      return new Response(JSON.stringify(storedUserRecord), { status: 200 });
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const saveRes = await cloudSaveTenantVpnRecord('tenant-abc-123', {
+      vpnPass: 'RtrPass999',
+      vpnClientPass: 'CliPass888',
+      routerUser: 'rtr_tenantabc123',
+      clientUser: 'usr_tenantabc123',
+      cleanId: 'tenantabc123',
+    });
+    assert.equal(saveRes.ok, true);
+
+    const fetchRes = await cloudFetchTenantVpnRecord('tenant-abc-123');
+    assert.equal(fetchRes.ok, true);
+    assert.equal(fetchRes.vpnPass, 'RtrPass999');
+    assert.equal(fetchRes.vpnClientPass, 'CliPass888');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 

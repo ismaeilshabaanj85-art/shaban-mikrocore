@@ -90,6 +90,8 @@ import {
   MikroTikEnterpriseModules,
 } from './components/modules/MikroTikEnterpriseModules';
 import { LiveTopologyModule } from './components/modules/LiveTopologyModule';
+import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
+import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
 
 function createEmptyDailyTraffic(dateYmd: string = new Date().toISOString().slice(0, 10)): DailyTrafficSample {
   return {
@@ -793,6 +795,26 @@ export default function App() {
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
                 onSaveToVault={handleSaveToVault}
+              />
+            )}
+
+            {activeModule === 'ismaeil_lb' && (
+              <IsmaeilLoadBalancingModule
+                lang={lang}
+                mode={mode}
+                activeRouter={activeRouter}
+                tenantUuid={user.tenantUuid}
+                onSaveToVault={handleSaveToVault}
+              />
+            )}
+
+            {activeModule === 'speedtest' && (
+              <SpeedTestProModule
+                lang={lang}
+                mode={mode}
+                activeRouter={activeRouter}
+                tenantUuid={user.tenantUuid}
+                liveTelemetry={liveTelemetry}
               />
             )}
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -10,10 +10,13 @@ import {
   Construction,
   Copy,
   Download,
+  ExternalLink,
   Gauge,
   Globe,
   KeyRound,
   Play,
+  Plus,
+  RadioTower,
   RefreshCw,
   RotateCcw,
   SatelliteDish,
@@ -21,6 +24,7 @@ import {
   ShieldCheck,
   Smartphone,
   Square,
+  Trash2,
 } from 'lucide-react';
 import {
   AppMode,
@@ -32,13 +36,14 @@ import {
 import {
   RouterCloudTelemetry,
   cloudFetchRouterPublicInfo,
+  cloudFetchTenantVpnRecord,
+  cloudSaveTenantVpnRecord,
   cloudSendAndAwaitRouterCommand,
 } from '../../utils/firebaseCloud';
 import {
+  VPN_VPS_SERVER_IP,
   analyzeRouterPublicInfo,
   buildFetchPublicIpCommand,
-  buildL2tpVpnDisableCommand,
-  buildL2tpVpnEnableCommand,
   buildLoopProtectDisableCommand,
   buildLoopProtectEnableCommand,
   buildMaintenanceDisableCommand,
@@ -47,7 +52,10 @@ import {
   buildQuotaGuardEnableCommand,
   buildStarlinkPeakSaverDisableCommand,
   buildStarlinkPeakSaverEnableCommand,
-  resolvePrimaryWinboxVpnHost,
+  buildTenantL2tpClientDisableCommand,
+  buildTenantL2tpClientEnableCommand,
+  deriveTenantVpnIdentity,
+  generateVpnPassword,
 } from '../../engine/enterpriseToolsEngine';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 
@@ -114,11 +122,100 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   // 1. Public IP state
   const [fetchingIp, setFetchingIp] = useState(false);
 
-  // 2. L2TP VPN state
-  const [vpnUser, setVpnUser] = useState('admin-vpn');
-  const [vpnPass, setVpnPass] = useState('Shaban@2026');
-  const [vpnSecret, setVpnSecret] = useState('12345678');
-  const [vpnSubnet, setVpnSubnet] = useState('192.168.1.0/24');
+  // 2. Tenant-Isolated L2TP VPN state (Router -> VPS 204.152.220.44)
+  const vpnIdentity = useMemo(() => deriveTenantVpnIdentity(tenantUuid), [tenantUuid]);
+  const [vpnPass, setVpnPass] = useState<string>('');
+  const [vpnClientPass, setVpnClientPass] = useState<string>('');
+  const [vpnCredsSyncing, setVpnCredsSyncing] = useState<boolean>(false);
+  const [vpnBridgeNotice, setVpnBridgeNotice] = useState<string>('');
+  const [towerBookmarks, setTowerBookmarks] = useState<Array<{ id: string; label: string; ip: string }>>(() => {
+    const defaults = [
+      { id: 'bm_ubnt', label: 'Ubiquiti Dish (AirOS)', ip: '192.168.1.20' },
+      { id: 'bm_mt', label: 'MikroTik Core / AP', ip: '192.168.88.1' },
+      { id: 'bm_mimosa', label: 'Mimosa / Starlink', ip: '192.168.100.1' },
+      { id: 'bm_sector', label: 'Tower Sector', ip: '10.10.10.1' },
+    ];
+    try {
+      const raw = localStorage.getItem(`mikrocore_tower_bookmarks_${tenantUuid}`);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Array<{ id: string; label: string; ip: string }>;
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaults;
+    } catch {
+      return defaults;
+    }
+  });
+  const [newBookmarkLabel, setNewBookmarkLabel] = useState('');
+  const [newBookmarkIp, setNewBookmarkIp] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const cacheKey = `mikrocore_vpn_creds_${tenantUuid}`;
+
+    const hydrateVpnCreds = async () => {
+      setVpnCredsSyncing(true);
+      let cachedPass = '';
+      let cachedClientPass = '';
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { vpnPass?: string; vpnClientPass?: string };
+          cachedPass = parsed.vpnPass || '';
+          cachedClientPass = parsed.vpnClientPass || '';
+        }
+      } catch {
+        // ignore
+      }
+
+      if (cachedPass && cachedClientPass && !cancelled) {
+        setVpnPass(cachedPass);
+        setVpnClientPass(cachedClientPass);
+      }
+
+      const cloudRes = await cloudFetchTenantVpnRecord(tenantUuid);
+      if (cancelled) return;
+
+      let finalRtrPass = cloudRes.vpnPass || cachedPass;
+      let finalCliPass = cloudRes.vpnClientPass || cachedClientPass;
+      let needsSave = false;
+
+      if (!finalRtrPass) {
+        finalRtrPass = generateVpnPassword(14);
+        needsSave = true;
+      }
+      if (!finalCliPass) {
+        finalCliPass = generateVpnPassword(14);
+        needsSave = true;
+      }
+
+      setVpnPass(finalRtrPass);
+      setVpnClientPass(finalCliPass);
+
+      try {
+        localStorage.setItem(
+          cacheKey,
+          JSON.stringify({ vpnPass: finalRtrPass, vpnClientPass: finalCliPass })
+        );
+      } catch {
+        // ignore
+      }
+
+      if (needsSave || !cloudRes.vpnPass || !cloudRes.vpnClientPass) {
+        await cloudSaveTenantVpnRecord(tenantUuid, {
+          vpnPass: finalRtrPass,
+          vpnClientPass: finalCliPass,
+          routerUser: vpnIdentity.routerUser,
+          clientUser: vpnIdentity.clientUser,
+          cleanId: vpnIdentity.cleanId,
+        });
+      }
+      if (!cancelled) setVpnCredsSyncing(false);
+    };
+
+    hydrateVpnCreds();
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantUuid, vpnIdentity.cleanId, vpnIdentity.clientUser, vpnIdentity.routerUser]);
 
   // 3. Starlink Quota Saver state
   const [slLanIf, setSlLanIf] = useState('bridge-LAN');
@@ -481,101 +578,213 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   }
 
   // =========================================================
-  // 2. MIKROTIK L2TP/IPSec VPN
+  // 2. MIKROTIK TENANT-ISOLATED L2TP VPN (Router -> VPS)
   // =========================================================
   if (activeModule === 'vpn_l2tp') {
-    const enableCmd = buildL2tpVpnEnableCommand({
+    const safeRtrPass = vpnPass || 'MikroCoreVpn2026';
+    const safeCliPass = vpnClientPass || 'ClientVpn2026';
+    const enableCmd = buildTenantL2tpClientEnableCommand({
       osVersion: activeRouter.osVersion,
-      username: vpnUser,
-      password: vpnPass,
-      ipsecSecret: vpnSecret,
-      dishesSubnet: vpnSubnet,
+      routerUser: vpnIdentity.routerUser,
+      vpnPass: safeRtrPass,
+      serverIp: VPN_VPS_SERVER_IP,
     });
-    const disableCmd = buildL2tpVpnDisableCommand();
-    const vpnHost = resolvePrimaryWinboxVpnHost(publicInfo, activeRouter.host);
+    const disableCmd = buildTenantL2tpClientDisableCommand();
+
+    const saveBookmarks = (next: Array<{ id: string; label: string; ip: string }>) => {
+      setTowerBookmarks(next);
+      try {
+        localStorage.setItem(`mikrocore_tower_bookmarks_${tenantUuid}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleAddBookmark = (e: React.FormEvent) => {
+      e.preventDefault();
+      const cleanIp = newBookmarkIp.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      if (!cleanIp) return;
+      const cleanLabel = newBookmarkLabel.trim() || cleanIp;
+      saveBookmarks([
+        ...towerBookmarks,
+        { id: `bm_${Date.now()}`, label: cleanLabel, ip: cleanIp },
+      ]);
+      setNewBookmarkLabel('');
+      setNewBookmarkIp('');
+    };
+
+    const handleRotateCredentials = async () => {
+      setVpnCredsSyncing(true);
+      const nextRtr = generateVpnPassword(14);
+      const nextCli = generateVpnPassword(14);
+      setVpnPass(nextRtr);
+      setVpnClientPass(nextCli);
+      try {
+        localStorage.setItem(
+          `mikrocore_vpn_creds_${tenantUuid}`,
+          JSON.stringify({ vpnPass: nextRtr, vpnClientPass: nextCli })
+        );
+      } catch {
+        // ignore
+      }
+      const res = await cloudSaveTenantVpnRecord(tenantUuid, {
+        vpnPass: nextRtr,
+        vpnClientPass: nextCli,
+        routerUser: vpnIdentity.routerUser,
+        clientUser: vpnIdentity.clientUser,
+        cleanId: vpnIdentity.cleanId,
+      });
+      setVpnCredsSyncing(false);
+      setFeedback({
+        ok: res.ok,
+        text: res.ok
+          ? lang === 'ar'
+            ? 'تم توليد وحفظ بيانات VPN المعزولة الجديدة في السحابة (/users) ✅'
+            : 'Rotated & saved tenant-isolated VPN credentials to /users ✅'
+          : lang === 'ar'
+          ? 'تم توليد بيانات جديدة محلياً (تعذر المزامنة السحابية حالياً)'
+          : 'Credentials rotated locally (cloud sync pending)',
+      });
+    };
+
+    const handleDirectVpnConnect = async () => {
+      const w = window as unknown as {
+        AndroidVpnBridge?: {
+          connectL2tp?: (server: string, user: string, pass: string) => void;
+        };
+        Capacitor?: {
+          Plugins?: {
+            VpnBridge?: {
+              connect?: (opts: { server: string; username: string; password: string }) => Promise<void>;
+            };
+          };
+        };
+      };
+
+      const bundle = `Server: ${VPN_VPS_SERVER_IP}\nUser: ${vpnIdentity.clientUser}\nPass: ${safeCliPass}`;
+      await copyText('vpn_all', bundle);
+
+      if (w.AndroidVpnBridge?.connectL2tp) {
+        try {
+          w.AndroidVpnBridge.connectL2tp(VPN_VPS_SERVER_IP, vpnIdentity.clientUser, safeCliPass);
+          setVpnBridgeNotice(
+            lang === 'ar'
+              ? 'تم إرسال طلب الاتصال المباشر إلى جسر Android VPN بنجاح 🟢'
+              : 'Triggered native Android VPN bridge connection 🟢'
+          );
+          return;
+        } catch {
+          // fallback below
+        }
+      }
+
+      if (w.Capacitor?.Plugins?.VpnBridge?.connect) {
+        try {
+          await w.Capacitor.Plugins.VpnBridge.connect({
+            server: VPN_VPS_SERVER_IP,
+            username: vpnIdentity.clientUser,
+            password: safeCliPass,
+          });
+          setVpnBridgeNotice(
+            lang === 'ar'
+              ? 'تم تفعيل نفق VPN عبر Capacitor Android Bridge 🟢'
+              : 'Connected via Capacitor VPN Bridge 🟢'
+          );
+          return;
+        } catch {
+          // fallback below
+        }
+      }
+
+      setVpnBridgeNotice(
+        lang === 'ar'
+          ? `تم نسخ بيانات الاتصال (${vpnIdentity.clientUser}) جاهزة للربط الفوري! شغّل اتصال L2TP على هاتفك/جهازك ثم افتح أي IP صحن بالأسفل 🟢`
+          : `Client credentials (${vpnIdentity.clientUser}) copied! Connect L2TP on your device and open any tower IP below 🟢`
+      );
+    };
 
     return (
       <div className="space-y-5">
-        <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
-            <KeyRound className="h-5 w-5 text-cyan-400" />
-            <span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
+              <KeyRound className="h-5 w-5 text-cyan-400" />
+              <span>
+                {lang === 'ar'
+                  ? 'ربط VPN لميكروتك والوصول للصحون والأبراج'
+                  : 'MikroTik Tenant-Isolated L2TP VPN & Dish Access'}
+              </span>
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
               {lang === 'ar'
-                ? 'ربط VPN لميكروتك (L2TP / IPSec PSK للصحون والأبراج)'
-                : 'MikroTik L2TP/IPSec VPN Server'}
-            </span>
-          </h2>
-          <p className="mt-1 text-xs text-slate-400">
-            {lang === 'ar'
-              ? 'الوصول الآمن من جوالك إلى صحون 192.168.x.x و 10.x.x.x بدون إبطاء سرعة المشتركين.'
-              : 'Secure mobile/laptop tunnel to reach internal sector dishes without affecting subscriber throughput.'}
-          </p>
+                ? 'نفق معزول لكل مشترك (MikroCore-VPN) يربط راوترك بخادم السحابة للوصول إلى 192.168.x.x و 10.x.x.x دون التأثير على أي نفق VPN أو بوابة أو RADIUS حالي.'
+                : 'Tenant-isolated MikroCore-VPN L2TP tunnel for reaching internal 192.168.x.x / 10.x.x.x radios without touching existing VPNs, WAN gateways, or RADIUS.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRotateCredentials}
+            disabled={vpnCredsSyncing}
+            className="flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${vpnCredsSyncing ? 'animate-spin' : ''}`} />
+            <span>{lang === 'ar' ? 'تحديث كلمات المرور' : 'Rotate Keys'}</span>
+          </button>
         </div>
 
         <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-xs text-cyan-100 leading-relaxed space-y-1">
           <p className="font-extrabold text-cyan-300">
             {lang === 'ar'
-              ? 'لماذا نستخدم L2TP/IPSec PSK لإدارة الشبكة؟'
-              : 'Why L2TP/IPSec PSK for WISP Management?'}
+              ? 'ربط آمن ومعزول 100% على RouterOS v6 و v7'
+              : '100% Isolated & Non-Destructive for RouterOS v6 & v7'}
           </p>
           <p>
             {lang === 'ar'
-              ? 'يعمل بروتوكول L2TP/IPSec PSK أصلياً على RouterOS v6 و v7 وعلى هواتف Android و iOS و Windows بدون الحاجة لتثبيت تطبيقات إضافية، ويتيح لك فتح واجهات الصحون الداخلية (192.168.x.x / 10.x.x.x) أو WinBox من أي مكان دون تمرير أو إبطاء ترافيك المشتركين.'
-              : 'L2TP/IPSec PSK runs natively on both RouterOS v6/v7 and Android/iOS/Windows, letting you manage local 192.168.x.x/10.x.x.x radios remotely without routing subscriber traffic.'}
+              ? 'ينشئ النظام واجهة عميل L2TP مستقلة باسم MikroCore-VPN مع add-default-route=no وقواعد NAT موسوومة بـ comment="MikroCore_VPN" فقط، مما يسمح بفتح صحون UBNT و Mimosa و MikroTik من هاتفك أو حاسوبك مع بقاء ترافيك المشتركين والأنفاق السابقة دون أي تغيير.'
+              : 'Creates a dedicated MikroCore-VPN L2TP client interface with add-default-route=no and NAT masquerade tagged comment="MikroCore_VPN" so your subscriber routing, existing tunnels, and RADIUS remain completely untouched.'}
           </p>
         </div>
 
         {feedbackBanner}
 
+        {/* Router L2TP Tunnel Setup & Primary Actions */}
         <div className="noc-glass rounded-2xl p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {lang === 'ar' ? 'اسم المستخدم (VPN User)' : 'VPN Username'}
-              </label>
-              <input
-                type="text"
-                value={vpnUser}
-                onChange={(e) => setVpnUser(e.target.value)}
-                dir="ltr"
-                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
-              />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-extrabold text-white">
+              {lang === 'ar'
+                ? '1. إعداد نفق الراوتر (Tenant-Isolated L2TP Client)'
+                : '1. Router L2TP Client Tunnel Configuration'}
+            </p>
+            <span className="font-mono text-[11px] text-cyan-300 tabular-nums" dir="ltr">
+              {activeRouter.name} · RouterOS {activeRouter.osVersion.toUpperCase()} · ID: {vpnIdentity.cleanId}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+              <p className="text-[10px] text-slate-400">
+                {lang === 'ar' ? 'خادم النفق السحابي (VPS)' : 'Cloud VPN Server'}
+              </p>
+              <p className="mt-1 font-mono text-xs font-bold text-cyan-300 tabular-nums" dir="ltr">
+                {VPN_VPS_SERVER_IP}
+              </p>
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {lang === 'ar' ? 'كلمة المرور' : 'VPN Password'}
-              </label>
-              <input
-                type="text"
-                value={vpnPass}
-                onChange={(e) => setVpnPass(e.target.value)}
-                dir="ltr"
-                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
-              />
+            <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+              <p className="text-[10px] text-slate-400">
+                {lang === 'ar' ? 'اسم مستخدم الراوتر' : 'Router Tunnel User'}
+              </p>
+              <p className="mt-1 font-mono text-xs font-bold text-white" dir="ltr">
+                {vpnIdentity.routerUser}
+              </p>
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {lang === 'ar' ? 'مفتاح IPSec Secret' : 'IPSec Pre-Shared Key'}
-              </label>
-              <input
-                type="text"
-                value={vpnSecret}
-                onChange={(e) => setVpnSecret(e.target.value)}
-                dir="ltr"
-                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-cyan-300"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {lang === 'ar' ? 'شبكة الصحون والأبراج' : 'Dishes Subnet'}
-              </label>
-              <input
-                type="text"
-                value={vpnSubnet}
-                onChange={(e) => setVpnSubnet(e.target.value)}
-                dir="ltr"
-                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
-              />
+            <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+              <p className="text-[10px] text-slate-400">
+                {lang === 'ar' ? 'كلمة مرور الراوتر (vpnPass)' : 'Router Password (vpnPass)'}
+              </p>
+              <p className="mt-1 font-mono text-xs font-bold text-emerald-300 truncate" dir="ltr">
+                {safeRtrPass}
+              </p>
             </div>
           </div>
 
@@ -587,14 +796,16 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 pushRouterCommand(
                   'vpn_on',
                   enableCmd,
-                  'تم تفعيل سيرفر L2TP/IPSec VPN',
-                  'Enabled L2TP/IPSec VPN Server'
+                  'تم ربط نفق MikroCore-VPN وتفعيل الوصول للصحون',
+                  'Connected MikroCore-VPN tunnel for internal tower access'
                 )
               }
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-xs font-extrabold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
-              <Play className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'تفعيل سيرفر الـ VPN 🚀' : 'Enable VPN Server 🚀'}</span>
+              <Play className="h-4 w-4" />
+              <span>
+                {lang === 'ar' ? 'ربط VPN والوصول للصحون 🚀' : 'Connect VPN & Access Dishes 🚀'}
+              </span>
             </button>
 
             <button
@@ -604,105 +815,184 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 pushRouterCommand(
                   'vpn_off',
                   disableCmd,
-                  'تم إيقاف سيرفر الـ VPN وحذف قواعد MikroCore_VPN فقط',
-                  'Disabled VPN server and removed MikroCore_VPN rules'
+                  'تم التراجع وحذف عناصر MikroCore_VPN فقط بأمان',
+                  'Rolled back and removed ONLY MikroCore_VPN items safely'
                 )
               }
-              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-5 py-3 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
-              <Square className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'إيقاف الـ VPN 🛑' : 'Disable VPN 🛑'}</span>
+              <Square className="h-4 w-4" />
+              <span>
+                {lang === 'ar' ? 'تراجع / إلغاء ربط VPN 🛑' : 'Rollback / Disconnect VPN 🛑'}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Ready-to-Use Phone Connection Card */}
+        {/* Client Access Panel (Capacitor Android Bridge + 1-Click Copy + Tower Bookmarks) */}
         <div className="noc-glass rounded-2xl p-5 space-y-4 border border-emerald-500/25">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
-              <Smartphone className="h-4 w-4" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
+                <Smartphone className="h-4 w-4" />
+                <span>
+                  {lang === 'ar'
+                    ? '2. لوحة اتصال الهاتف والحاسوب (Client Access Panel)'
+                    : '2. Mobile & Laptop Client Access Panel'}
+                </span>
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {lang === 'ar'
+                  ? 'بيانات العميل المعزولة للاتصال من جوالك أو جهازك والوصول المباشر لأي طبق أو سيكتور داخلي'
+                  : 'Dedicated client L2TP credentials for Android, iOS, Windows, and Capacitor native VPN bridge'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDirectVpnConnect}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-green-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:brightness-110 cursor-pointer whitespace-nowrap"
+            >
               <span>
                 {lang === 'ar'
-                  ? 'بطاقة إعداد اتصال الهاتف الجاهزة (L2TP/IPSec PSK)'
-                  : 'Ready-to-Use Mobile Connection Card'}
+                  ? 'اتصال مباشر بالشبكة والصحون 🟢'
+                  : 'Direct Connect to Network & Dishes 🟢'}
               </span>
-            </h3>
-            <span className="text-[11px] font-mono text-slate-400">
-              {publicInfo?.directIp
-                ? lang === 'ar'
-                  ? 'معبأة تلقائياً بالآيبي المباشر على المنفذ ✅'
-                  : 'Auto-filled from Direct Interface Public IP ✅'
-                : publicInfo?.cloudDns || publicInfo?.publicIp
-                ? lang === 'ar'
-                  ? 'معبأة تلقائياً من الآيبي العالمي ✅'
-                  : 'Auto-filled from Public IP ✅'
-                : lang === 'ar'
-                ? 'استخدم تبويب الآيبي العالمي لتعبئة النطاق تلقائياً'
-                : 'Fetch Public IP first to auto-fill DDNS'}
-            </span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {vpnBridgeNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-2.5 text-xs font-semibold text-emerald-200"
+            >
+              {vpnBridgeNotice}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { key: 'host', label: lang === 'ar' ? 'عنوان الخادم (Server)' : 'Server Address', val: vpnHost },
-              { key: 'user', label: lang === 'ar' ? 'اسم المستخدم' : 'Username', val: vpnUser },
-              { key: 'pass', label: lang === 'ar' ? 'كلمة المرور' : 'Password', val: vpnPass },
-              { key: 'psk', label: lang === 'ar' ? 'مفتاح IPSec PSK' : 'IPSec Secret', val: vpnSecret },
+              { key: 'host', label: 'Server (L2TP)', val: VPN_VPS_SERVER_IP },
+              { key: 'user', label: 'User', val: vpnIdentity.clientUser },
+              { key: 'pass', label: 'Pass (vpnClientPass)', val: safeCliPass },
             ].map((row) => (
               <div
                 key={row.key}
-                className="rounded-xl border border-slate-800 bg-[#050A18]/80 p-3 flex items-center justify-between gap-2"
+                className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3 flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <p className="text-[10px] text-slate-400">{row.label}</p>
-                  <p className="truncate font-mono text-xs font-bold text-white" dir="ltr">
+                  <p className="truncate font-mono text-xs font-bold text-white tabular-nums" dir="ltr">
                     {row.val}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => copyText(`vpn_${row.key}`, row.val)}
-                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-1.5 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer shrink-0"
-                  title={lang === 'ar' ? 'نسخ' : 'Copy'}
+                  aria-label={`Copy ${row.label}`}
+                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer flex items-center gap-1 shrink-0"
                 >
                   {copiedKey === `vpn_${row.key}` ? (
                     <Check className="h-3.5 w-3.5 text-emerald-300" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
+                  <span>{copiedKey === `vpn_${row.key}` ? (lang === 'ar' ? 'نُسخ' : 'Copied') : lang === 'ar' ? 'نسخ' : 'Copy'}</span>
                 </button>
               </div>
             ))}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs text-slate-300 space-y-1.5">
-            <p className="font-bold text-cyan-300">
-              {lang === 'ar' ? 'دليل الاتصال السريع (3 خطوات):' : '3-Step Quick Phone Setup:'}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+              <RadioTower className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'ar'
+                  ? 'روابط الفتح السريع لأجهزة الصحون والأبراج الداخلية'
+                  : 'Quick-Open Bookmarks for Local Tower & Dish IPs'}
+              </span>
             </p>
-            <ol className="list-decimal list-inside space-y-1">
-              <li>
-                {lang === 'ar'
-                  ? 'افتح إعدادات الهاتف -> الشبكة والإنترنت -> VPN -> إضافة ملف تعريف جديد من نوع L2TP/IPSec PSK.'
-                  : 'Open Settings -> Network -> VPN -> Add profile of type L2TP/IPSec PSK.'}
-              </li>
-              <li>
-                {lang === 'ar'
-                  ? `أدخل عنوان الخادم (${vpnHost}) ومفتاح IPSec المشترك (${vpnSecret}) ثم احفظ.`
-                  : `Enter Server Address (${vpnHost}) and IPSec Pre-Shared Key (${vpnSecret}).`}
-              </li>
-              <li>
-                {lang === 'ar'
-                  ? `اضغط اتصال وأدخل (${vpnUser} / كلمة المرور)، ثم افتح متصفحك على أي IP صحن داخل ${vpnSubnet}.`
-                  : `Connect with (${vpnUser} / password) and browse any dish IP inside ${vpnSubnet}.`}
-              </li>
-            </ol>
+            <button
+              type="button"
+              onClick={() =>
+                copyText(
+                  'vpn_all',
+                  `Server: ${VPN_VPS_SERVER_IP}\nUser: ${vpnIdentity.clientUser}\nPass: ${safeCliPass}`
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+            >
+              {copiedKey === 'vpn_all' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              <span>{copiedKey === 'vpn_all' ? (lang === 'ar' ? 'تم نسخ الكل' : 'Copied All') : lang === 'ar' ? 'نسخ جميع البيانات' : 'Copy All Credentials'}</span>
+            </button>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {towerBookmarks.map((bm) => (
+              <div
+                key={bm.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#050A18]/75 px-3 py-2.5"
+              >
+                <a
+                  href={`http://${bm.ip}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-w-0 flex-1 group"
+                >
+                  <p className="truncate text-xs font-bold text-slate-200 group-hover:text-cyan-300 transition-colors">
+                    {bm.label}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-cyan-400 tabular-nums flex items-center gap-1" dir="ltr">
+                    <span>{bm.ip}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </p>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => saveBookmarks(towerBookmarks.filter((item) => item.id !== bm.id))}
+                  aria-label={`Remove ${bm.label}`}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleAddBookmark} className="flex flex-wrap items-center gap-2 pt-1">
+            <input
+              type="text"
+              value={newBookmarkLabel}
+              onChange={(e) => setNewBookmarkLabel(e.target.value)}
+              placeholder={lang === 'ar' ? 'اسم الجهاز (مثال: طبق الشمال)' : 'Device Label (e.g. North Dish)'}
+              className="flex-1 min-w-[150px] rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white placeholder-slate-500"
+            />
+            <input
+              type="text"
+              value={newBookmarkIp}
+              onChange={(e) => setNewBookmarkIp(e.target.value)}
+              placeholder="192.168.1.25"
+              dir="ltr"
+              className="w-40 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-cyan-300 placeholder-slate-500"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{lang === 'ar' ? 'إضافة رابط' : 'Add Bookmark'}</span>
+            </button>
+          </form>
         </div>
 
         <CodeTerminalBox
-          title={lang === 'ar' ? 'سكريبت تفعيل L2TP/IPSec VPN (v6 & v7)' : 'L2TP/IPSec Enable Script'}
+          title={
+            lang === 'ar'
+              ? 'سكريبت نفق MikroCore-VPN (RouterOS v6 & v7)'
+              : 'MikroCore-VPN Client Script (RouterOS v6 & v7)'
+          }
           code={enableCmd}
-          filename="mikrocore_vpn_l2tp.rsc"
+          filename="mikrocore_vpn_client.rsc"
           lang={lang}
           mode={mode}
           activeRouter={activeRouter}

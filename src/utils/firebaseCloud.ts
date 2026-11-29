@@ -986,6 +986,79 @@ export async function cloudSaveRadiusSection<
   }
 }
 
+// === Tenant-Isolated VPN Credentials (/users/{tenantUuid}) ===
+
+export function getTenantUserCloudUrl(tenantUuid: string): string {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  return `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}.json`;
+}
+
+export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<{
+  ok: boolean;
+  vpnPass?: string;
+  vpnClientPass?: string;
+  updatedAt?: number;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(getTenantUserCloudUrl(tenantUuid), {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true };
+    }
+    const vpnPass = typeof raw.vpnPass === 'string' && raw.vpnPass.trim() ? raw.vpnPass.trim() : undefined;
+    const vpnClientPass =
+      typeof raw.vpnClientPass === 'string' && raw.vpnClientPass.trim()
+        ? raw.vpnClientPass.trim()
+        : undefined;
+    return {
+      ok: true,
+      vpnPass,
+      vpnClientPass,
+      updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveTenantVpnRecord(
+  tenantUuid: string,
+  payload: {
+    vpnPass: string;
+    vpnClientPass: string;
+    routerUser: string;
+    clientUser: string;
+    cleanId: string;
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(getTenantUserCloudUrl(tenantUuid), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        updatedAt: Date.now(),
+      }),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
 
 
 
