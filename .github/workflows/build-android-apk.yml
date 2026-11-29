@@ -52,9 +52,11 @@ jobs:
           from pathlib import Path
           import re
 
-          # 1. Patch AndroidManifest.xml with BIND_VPN_SERVICE, permissions, and GoBackend$VpnService
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           manifest = manifest_path.read_text(encoding="utf-8")
+
+          if 'xmlns:tools=' not in manifest:
+              manifest = manifest.replace('<manifest ', '<manifest xmlns:tools="http://android.com" ', 1)
 
           perms = [
               '<uses-permission android:name="android.permission.INTERNET" />',
@@ -70,22 +72,8 @@ jobs:
           if 'android:usesCleartextTraffic' not in manifest:
               manifest = manifest.replace("<application", '<application\n        android:usesCleartextTraffic="true"', 1)
 
-          service_block = '''
-          <service
-              android:name="com.wireguard.android.backend.GoBackend$VpnService"
-              android:permission="android.permission.BIND_VPN_SERVICE"
-              android:exported="true">
-              <intent-filter>
-                  <action android:name="android.net.VpnService" />
-              </intent-filter>
-          </service>
-          '''
-          if 'GoBackend$VpnService' not in manifest:
-              manifest = manifest.replace("</application>", f"{service_block}\n    </application>", 1)
-
           manifest_path.write_text(manifest, encoding="utf-8")
 
-          # 2. Patch android/app/build.gradle with versionCode 203, versionName 2.0.3, desugaring, and WireGuard tunnel SDK
           gradle_path = Path("android/app/build.gradle")
           gradle = gradle_path.read_text(encoding="utf-8")
 
@@ -104,16 +92,13 @@ jobs:
 
           if 'com.wireguard.android:tunnel' not in gradle:
               wg_deps = """
-              implementation 'com.wireguard.android:tunnel:1.0.20260102'
+              implementation 'com.wireguard.android:tunnel:1.0.20230706'
               coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
               """
               gradle = gradle.replace("dependencies {", f"dependencies {{\n{wg_deps}", 1)
 
           gradle_path.write_text(gradle, encoding="utf-8")
           EOF
-
-          grep -E "versionCode|versionName|wireguard" android/app/build.gradle
-          grep -E "GoBackend|BIND_VPN_SERVICE" android/app/src/main/AndroidManifest.xml
 
       - name: Build Android Debug APK
         run: |
