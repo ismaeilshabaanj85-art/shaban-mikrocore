@@ -937,3 +937,267 @@ export function buildRouterSpeedProbeCommand(wanInterface: string): string {
   ].join('\n');
 }
 
+// === 12. App Version & Circular VPN Bridge Helpers ===
+
+export const APP_VERSION = 'v2.0.3';
+
+export function formatDurationHms(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+export const WG_ENDPOINT = '204.152.220.44:51820';
+export const WG_SERVER_PUBLIC_KEY = 'PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=';
+export const WG_ALLOWED_IPS = '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += chars[(triple >> 18) & 63];
+    out += chars[(triple >> 12) & 63];
+    out += i + 1 < bytes.length ? chars[(triple >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? chars[triple & 63] : '=';
+  }
+  return out;
+}
+
+function base64ToBytes(b64: string): Uint8Array | null {
+  const clean = (b64 || '').trim();
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(clean) && !/^[A-Za-z0-9+/]{42}==$/.test(clean) && !/^[A-Za-z0-9+/]{44}$/.test(clean)) {
+    return null;
+  }
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = chars.indexOf(clean[i]);
+    const c1 = chars.indexOf(clean[i + 1]);
+    const c2 = clean[i + 2] === '=' ? 0 : chars.indexOf(clean[i + 2]);
+    const c3 = clean[i + 3] === '=' ? 0 : chars.indexOf(clean[i + 3]);
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null;
+    const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    out.push((triple >> 16) & 0xff);
+    if (clean[i + 2] !== '=') out.push((triple >> 8) & 0xff);
+    if (clean[i + 3] !== '=') out.push(triple & 0xff);
+  }
+  return out.length === 32 ? new Uint8Array(out) : null;
+}
+
+const X25519_P = (1n << 255n) - 19n;
+const X25519_A24 = 121665n;
+
+function modP(a: bigint): bigint {
+  const r = a % X25519_P;
+  return r >= 0n ? r : r + X25519_P;
+}
+
+function invP(a: bigint): bigint {
+  // a^(p-2) mod p via binary exponentiation
+  let base = modP(a);
+  let exp = X25519_P - 2n;
+  let res = 1n;
+  while (exp > 0n) {
+    if (exp & 1n) res = modP(res * base);
+    base = modP(base * base);
+    exp >>= 1n;
+  }
+  return res;
+}
+
+/**
+ * Derives the Curve25519 WireGuard PublicKey (44-char Base64) from a 32-byte PrivateKey
+ * per RFC 7748 X25519 basepoint=9 scalar multiplication.
+ */
+export function deriveWireGuardPublicKeyBase64(privateKeyBase64: string): string {
+  const priv = base64ToBytes(privateKeyBase64);
+  if (!priv) return '';
+
+  const k = new Uint8Array(priv);
+  k[0] &= 248;
+  k[31] &= 127;
+  k[31] |= 64;
+
+  let scalar = 0n;
+  for (let i = 31; i >= 0; i--) {
+    scalar = (scalar << 8n) | BigInt(k[i]);
+  }
+
+  const u = 9n;
+  let x1 = u;
+  let x2 = 1n;
+  let z2 = 0n;
+  let x3 = u;
+  let z3 = 1n;
+  let swap = 0n;
+
+  for (let t = 254n; t >= 0n; t--) {
+    const kt = (scalar >> t) & 1n;
+    swap ^= kt;
+    if (swap === 1n) {
+      [x2, x3] = [x3, x2];
+      [z2, z3] = [z3, z2];
+    }
+    swap = kt;
+
+    const A = modP(x2 + z2);
+    const AA = modP(A * A);
+    const B = modP(x2 - z2);
+    const BB = modP(B * B);
+    const E = modP(AA - BB);
+    const C = modP(x3 + z3);
+    const D = modP(x3 - z3);
+    const DA = modP(D * A);
+    const CB = modP(C * B);
+    const sumDaCb = modP(DA + CB);
+    const diffDaCb = modP(DA - CB);
+    x3 = modP(sumDaCb * sumDaCb);
+    z3 = modP(x1 * modP(diffDaCb * diffDaCb));
+    x2 = modP(AA * BB);
+    z2 = modP(E * modP(AA + modP(X25519_A24 * E)));
+  }
+
+  if (swap === 1n) {
+    [x2, x3] = [x3, x2];
+    [z2, z3] = [z3, z2];
+  }
+
+  const outNum = modP(x2 * invP(z2));
+  const outBytes = new Uint8Array(32);
+  let tmp = outNum;
+  for (let i = 0; i < 32; i++) {
+    outBytes[i] = Number(tmp & 0xffn);
+    tmp >>= 8n;
+  }
+  return bytesToBase64(outBytes);
+}
+
+/**
+ * Deterministically maps a tenant UUID into an isolated subnet octet (1..254)
+ * matching `10.201.{subnet}.2/32`.
+ */
+export function deriveTenantWireGuardSubnet(tenantUuid: string): number {
+  const { cleanId } = deriveTenantVpnIdentity(tenantUuid);
+  let hash = 2166136261;
+  for (let i = 0; i < cleanId.length; i++) {
+    hash ^= cleanId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return (hash % 254) + 1;
+}
+
+export function buildTenantWireGuardAddress(
+  tenantUuid: string,
+  customSubnetOctet?: number
+): string {
+  const octet =
+    typeof customSubnetOctet === 'number' &&
+    Number.isFinite(customSubnetOctet) &&
+    customSubnetOctet >= 1 &&
+    customSubnetOctet <= 254
+      ? Math.floor(customSubnetOctet)
+      : deriveTenantWireGuardSubnet(tenantUuid);
+  return `10.201.${octet}.2/32`;
+}
+
+/**
+ * Generates a Curve25519-clamped 32-byte WireGuard PrivateKey encoded as 44-char Base64.
+ */
+export function generateWireGuardPrivateKeyBase64(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 32; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[0] &= 248;
+  bytes[31] &= 127;
+  bytes[31] |= 64;
+  return bytesToBase64(bytes);
+}
+
+export interface WireGuardQuickConfigInput {
+  privateKey: string;
+  address: string;
+  serverPublicKey?: string;
+  endpoint?: string;
+  allowedIps?: string;
+  dns?: string;
+}
+
+export function buildWireGuardQuickConfig(cfg: WireGuardQuickConfigInput): string {
+  const priv = (cfg.privateKey || '').trim() || '<TENANT_PRIVATE_KEY>';
+  const addr = (cfg.address || '').trim() || '10.201.1.2/32';
+  const srvPub = (cfg.serverPublicKey || '').trim() || WG_SERVER_PUBLIC_KEY;
+  const endpoint = (cfg.endpoint || '').trim() || WG_ENDPOINT;
+  const allowed = (cfg.allowedIps || '').trim() || WG_ALLOWED_IPS;
+  const dns = (cfg.dns || '').trim() || '1.1.1.1';
+
+  return [
+    '[Interface]',
+    `PrivateKey = ${priv}`,
+    `Address = ${addr}`,
+    `DNS = ${dns}`,
+    '',
+    '[Peer]',
+    `PublicKey = ${srvPub}`,
+    `Endpoint = ${endpoint}`,
+    `AllowedIPs = ${allowed}`,
+    'PersistentKeepalive = 25',
+  ].join('\n');
+}
+
+export interface NativeVpnBridgeLike {
+  AndroidVpnBridge?: {
+    connectL2tp?: (server: string, user: string, pass: string) => void;
+    disconnectL2tp?: () => void;
+  };
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      WireGuardVpn?: {
+        connect?: (opts: {
+          privateKey?: string;
+          address: string;
+          serverPublicKey: string;
+          endpoint: string;
+          allowedIps: string;
+          dns?: string;
+        }) => Promise<unknown>;
+        disconnect?: () => Promise<unknown>;
+      };
+      VpnBridge?: {
+        connect?: (opts: { server: string; username: string; password: string }) => Promise<void>;
+        disconnect?: () => Promise<void>;
+      };
+    };
+  };
+}
+
+export function detectNativeVpnBridge(
+  win: NativeVpnBridgeLike | undefined
+): 'capacitor_wireguard' | 'android_bridge' | 'capacitor_plugin' | 'web' {
+  if (!win) return 'web';
+  if (win.Capacitor?.isNativePlatform?.() === true && win.Capacitor?.getPlatform?.() === 'android') {
+    return 'capacitor_wireguard';
+  }
+  if (typeof win.AndroidVpnBridge?.connectL2tp === 'function') return 'android_bridge';
+  if (
+    win.Capacitor?.isNativePlatform?.() !== false &&
+    typeof win.Capacitor?.Plugins?.VpnBridge?.connect === 'function'
+  ) {
+    return 'capacitor_plugin';
+  }
+  return 'web';
+}
+
+

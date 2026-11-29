@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { Language, ModuleId, SessionUser } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
+import { APP_VERSION } from '../engine/enterpriseToolsEngine';
 
 interface SidebarNavProps {
   lang: Language;
@@ -268,9 +269,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             collapsed ? 'lg:hidden' : ''
           }`}
         >
-          <p className="font-semibold text-slate-300">
-            {lang === 'ar' ? 'الحد المسموح للراوترات' : 'Router Quota'}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-semibold text-slate-300">
+              {lang === 'ar' ? 'الحد المسموح للراوترات' : 'Router Quota'}
+            </p>
+            <span
+              dir="ltr"
+              className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-300 tabular-nums whitespace-nowrap shrink-0"
+            >
+              {APP_VERSION}
+            </span>
+          </div>
           <p className="mt-0.5 font-mono text-cyan-300 tabular-nums">
             {user.maxRouters} {lang === 'ar' ? 'أجهزة' : 'Devices'}
           </p>

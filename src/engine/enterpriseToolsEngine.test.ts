@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  APP_VERSION,
+  WG_ALLOWED_IPS,
+  WG_ENDPOINT,
+  WG_SERVER_PUBLIC_KEY,
   analyzeRouterPublicInfo,
   buildFetchPublicIpCommand,
   buildIsmaeilLbDisableCommand,
   buildIsmaeilLbEnableCommand,
   buildL2tpVpnDisableCommand,
   buildL2tpVpnEnableCommand,
+  buildTenantWireGuardAddress,
+  buildWireGuardQuickConfig,
+  deriveTenantWireGuardSubnet,
+  deriveWireGuardPublicKeyBase64,
+  detectNativeVpnBridge,
+  formatDurationHms,
   buildLoopProtectDisableCommand,
   buildLoopProtectEnableCommand,
   buildMaintenanceDisableCommand,
@@ -27,6 +37,7 @@ import {
   generateCiscoAutoQosCli,
   generateCiscoRoutingEnterpriseCli,
   generateVpnPassword,
+  generateWireGuardPrivateKeyBase64,
   isPublicRoutableIpv4,
   normalizeRouterPublicInfo,
   resolvePrimaryWinboxVpnHost,
@@ -326,4 +337,85 @@ test('SpeedTest Pro math helpers compute Ping, Jitter, Mbps, and Router probe cl
   assert.match(probe, /interface="ether1-Starlink"/);
   assert.match(probe, /204\.152\.220\.44:8080\/download/);
 });
+
+test('APP_VERSION is v2.0.3, formatDurationHms formats HH:MM:SS, and detectNativeVpnBridge detects bridge vs web', () => {
+  assert.equal(APP_VERSION, 'v2.0.3');
+  assert.equal(formatDurationHms(0), '00:00:00');
+  assert.equal(formatDurationHms(65), '00:01:05');
+  assert.equal(formatDurationHms(3723), '01:02:03');
+  assert.equal(formatDurationHms(-10), '00:00:00');
+
+  assert.equal(detectNativeVpnBridge(undefined), 'web');
+  assert.equal(detectNativeVpnBridge({}), 'web');
+  assert.equal(
+    detectNativeVpnBridge({ AndroidVpnBridge: { connectL2tp: () => {} } }),
+    'android_bridge'
+  );
+  assert.equal(
+    detectNativeVpnBridge({
+      Capacitor: { Plugins: { VpnBridge: { connect: async () => {} } } },
+    }),
+    'capacitor_plugin'
+  );
+  assert.equal(
+    detectNativeVpnBridge({
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+      },
+    }),
+    'capacitor_wireguard'
+  );
+  assert.equal(
+    detectNativeVpnBridge({
+      Capacitor: {
+        isNativePlatform: () => false,
+        getPlatform: () => 'web',
+        Plugins: {
+          WireGuardVpn: {
+            connect: async () => ({}),
+          },
+        },
+      },
+    }),
+    'web'
+  );
+});
+
+test('WireGuard tenant subnet, 10.201 address, RFC 7748 keypair derivation, and quick config builder', () => {
+  assert.equal(WG_SERVER_PUBLIC_KEY, 'PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=');
+
+  const s1 = deriveTenantWireGuardSubnet('tenant-alpha-01');
+  const s2 = deriveTenantWireGuardSubnet('tenant-alpha-01');
+  assert.equal(s1, s2);
+  assert.ok(s1 >= 1 && s1 <= 254);
+
+  assert.equal(buildTenantWireGuardAddress('tenant-alpha-01'), `10.201.${s1}.2/32`);
+  assert.equal(buildTenantWireGuardAddress('tenant-alpha-01', 42), '10.201.42.2/32');
+
+  // RFC 7748 Section 6.1 X25519 basepoint test vector:
+  // Alice private (hex): 77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a -> dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=
+  // Alice public  (hex): 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a -> hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=
+  const rfcPub = deriveWireGuardPublicKeyBase64('dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=');
+  assert.equal(rfcPub, 'hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=');
+
+  const privKey = generateWireGuardPrivateKeyBase64();
+  assert.equal(privKey.length, 44);
+  assert.match(privKey, /^[A-Za-z0-9+/]{43}=$/);
+  const derivedPub = deriveWireGuardPublicKeyBase64(privKey);
+  assert.equal(derivedPub.length, 44);
+  assert.match(derivedPub, /^[A-Za-z0-9+/]{43}=$/);
+
+  const conf = buildWireGuardQuickConfig({
+    privateKey: privKey,
+    address: '10.201.42.2/32',
+  });
+  assert.match(conf, /\[Interface\]/);
+  assert.match(conf, /Address = 10\.201\.42\.2\/32/);
+  assert.match(conf, /PublicKey = PCc4kmHhuN3geEvc3n9dQOPnF1\+dvp\+BP06kvYwOinI=/);
+  assert.match(conf, new RegExp(`Endpoint = ${WG_ENDPOINT.replace(/\./g, '\\.')}`));
+  assert.match(conf, /AllowedIPs = 192\.168\.0\.0\/16, 10\.0\.0\.0\/8, 172\.16\.0\.0\/12/);
+  assert.equal(WG_ALLOWED_IPS, '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12');
+});
+
 

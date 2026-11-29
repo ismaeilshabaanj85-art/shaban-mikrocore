@@ -184,14 +184,14 @@ const GUIDE_CARDS: GuideCard[] = [
     summaryAr: 'ربط نفق MikroCore-VPN معزول لكل مشترك على RouterOS v6/v7 (بيانات rtr_ و usr_ محفوظة في السحابة) للوصول الآمن لصحون 192.168.x.x و 10.x.x.x بدون التأثير على أي أنفاق أو بوابات حالية.',
     summaryEn: 'Tenant-isolated MikroCore-VPN L2TP client tunnel (rtr_ & usr_ credentials) for reaching internal 192.168.x.x / 10.x.x.x towers on v6/v7 with safe rollback.',
     stepsAr: [
-      'اضغط "ربط VPN والوصول للصحون 🚀" لإنشاء واجهة MikroCore-VPN وقاعدة NAT Masquerade موسوومة بـ MikroCore_VPN فقط دون المساس بالراوتر.',
-      'من لوحة اتصال الهاتف والحاسوب انسخ بيانات L2TP الخاصة بك (Server: 204.152.220.44 و User: usr_...) أو اضغط "اتصال مباشر بالشبكة والصحون 🟢" وافتح أي IP صحن من الاختصارات السريعة.',
-      'للتراجع النظيف وإزالة النفق وقواعده فقط دون لمس بقية إعداداتك اضغط "تراجع / إلغاء ربط VPN 🛑".',
+      'اضغط "ربط VPN والوصول للصحون 🚀" لإنشاء واجهة MikroCore-VPN (L2TP) وقاعدة NAT Masquerade موسوومة بـ MikroCore_VPN فقط على RouterOS v6 و v7.',
+      'من الزر الدائري الكبير داخل لوحة الهاتف والحاسوب: في تطبيق الأندرويد يبدأ نفق WireGuard مباشرة بضغطة واحدة (10.201.{subnet}.2/32 ← 204.152.220.44:51820)، وفي المتصفح يجهّز ملف WireGuard وبيانات L2TP مع فتح أي IP صحن.',
+      'للتراجع النظيف وإزالة نفق MikroCore_VPN وقواعده من الراوتر دون لمس بقية إعداداتك اضغط "تراجع / إلغاء ربط VPN 🛑".',
     ],
     stepsEn: [
-      'Click "Connect VPN & Access Dishes 🚀" to deploy the isolated MikroCore-VPN L2TP client interface and NAT masquerade tagged MikroCore_VPN.',
-      'Copy your tenant L2TP client credentials (204.152.220.44 / usr_...) or click "Direct Connect 🟢" and open any saved tower IP bookmark.',
-      'Click "Rollback / Disconnect VPN 🛑" anytime to remove only MikroCore_VPN items safely.',
+      'Click "Connect VPN & Access Dishes 🚀" to deploy the isolated MikroCore-VPN L2TP client interface and NAT masquerade tagged MikroCore_VPN (RouterOS v6 & v7).',
+      'Tap the circular power button in the Client Access Panel: inside the Android APK it activates a 1-tap native WireGuard tunnel (10.201.{subnet}.2/32 -> 204.152.220.44:51820); on web it prepares WireGuard .conf & L2TP credentials.',
+      'Click "Rollback / Disconnect VPN 🛑" anytime to remove only MikroCore_VPN items from the router safely.',
     ],
   },
   {

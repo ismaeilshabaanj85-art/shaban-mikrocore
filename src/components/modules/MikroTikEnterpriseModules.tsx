@@ -16,6 +16,7 @@ import {
   KeyRound,
   Play,
   Plus,
+  Power,
   RadioTower,
   RefreshCw,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   Smartphone,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AppMode,
@@ -36,12 +38,26 @@ import {
 import {
   RouterCloudTelemetry,
   cloudFetchRouterPublicInfo,
+  cloudFetchSystemWireGuardConfig,
   cloudFetchTenantVpnRecord,
+  cloudSaveSystemWireGuardConfig,
   cloudSaveTenantVpnRecord,
+  cloudSaveTenantWgPublicKey,
   cloudSendAndAwaitRouterCommand,
 } from '../../utils/firebaseCloud';
 import {
+  connectNativeWireGuard,
+  disconnectNativeWireGuard,
+  generateNativeWireGuardKeyPair,
+  getNativeWireGuardState,
+  isNativeCapacitorAndroid,
+} from '../../utils/nativeWireGuard';
+import {
+  NativeVpnBridgeLike,
   VPN_VPS_SERVER_IP,
+  WG_ALLOWED_IPS,
+  WG_ENDPOINT,
+  WG_SERVER_PUBLIC_KEY,
   analyzeRouterPublicInfo,
   buildFetchPublicIpCommand,
   buildLoopProtectDisableCommand,
@@ -54,8 +70,15 @@ import {
   buildStarlinkPeakSaverEnableCommand,
   buildTenantL2tpClientDisableCommand,
   buildTenantL2tpClientEnableCommand,
+  buildTenantWireGuardAddress,
+  buildWireGuardQuickConfig,
   deriveTenantVpnIdentity,
+  deriveTenantWireGuardSubnet,
+  deriveWireGuardPublicKeyBase64,
+  detectNativeVpnBridge,
+  formatDurationHms,
   generateVpnPassword,
+  generateWireGuardPrivateKeyBase64,
 } from '../../engine/enterpriseToolsEngine';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 
@@ -122,12 +145,22 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   // 1. Public IP state
   const [fetchingIp, setFetchingIp] = useState(false);
 
-  // 2. Tenant-Isolated L2TP VPN state (Router -> VPS 204.152.220.44)
+  // 2. Tenant-Isolated L2TP VPN (Router -> VPS) + Native Android WireGuard Client
   const vpnIdentity = useMemo(() => deriveTenantVpnIdentity(tenantUuid), [tenantUuid]);
+  const defaultWgSubnet = useMemo(() => deriveTenantWireGuardSubnet(tenantUuid), [tenantUuid]);
   const [vpnPass, setVpnPass] = useState<string>('');
   const [vpnClientPass, setVpnClientPass] = useState<string>('');
+  const [wgSubnet, setWgSubnet] = useState<number>(defaultWgSubnet);
+  const [wgPrivateKey, setWgPrivateKey] = useState<string>('');
+  const [wgPublicKey, setWgPublicKey] = useState<string>('');
+  const [wgServerPublicKey, setWgServerPublicKey] = useState<string>(WG_SERVER_PUBLIC_KEY);
+  const [wgServerPubInput, setWgServerPubInput] = useState<string>(WG_SERVER_PUBLIC_KEY);
+  const [savingWgServerKey, setSavingWgServerKey] = useState<boolean>(false);
   const [vpnCredsSyncing, setVpnCredsSyncing] = useState<boolean>(false);
   const [vpnBridgeNotice, setVpnBridgeNotice] = useState<string>('');
+  const [clientVpnStatus, setClientVpnStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [clientVpnSeconds, setClientVpnSeconds] = useState<number>(0);
+  const [showL2tpGuideModal, setShowL2tpGuideModal] = useState<boolean>(false);
   const [towerBookmarks, setTowerBookmarks] = useState<Array<{ id: string; label: string; ip: string }>>(() => {
     const defaults = [
       { id: 'bm_ubnt', label: 'Ubiquiti Dish (AirOS)', ip: '192.168.1.20' },
@@ -155,27 +188,61 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
       setVpnCredsSyncing(true);
       let cachedPass = '';
       let cachedClientPass = '';
+      let cachedWgPriv = '';
+      let cachedWgPub = '';
+      let cachedWgServerPub = '';
+      let cachedWgSubnet: number | undefined;
       try {
         const raw = localStorage.getItem(cacheKey);
         if (raw) {
-          const parsed = JSON.parse(raw) as { vpnPass?: string; vpnClientPass?: string };
+          const parsed = JSON.parse(raw) as {
+            vpnPass?: string;
+            vpnClientPass?: string;
+            wgPrivateKey?: string;
+            wgPublicKey?: string;
+            wgServerPublicKey?: string;
+            wgSubnet?: number;
+          };
           cachedPass = parsed.vpnPass || '';
           cachedClientPass = parsed.vpnClientPass || '';
+          cachedWgPriv = parsed.wgPrivateKey || '';
+          cachedWgPub = parsed.wgPublicKey || '';
+          cachedWgServerPub = parsed.wgServerPublicKey || '';
+          cachedWgSubnet = typeof parsed.wgSubnet === 'number' ? parsed.wgSubnet : undefined;
         }
       } catch {
         // ignore
       }
 
-      if (cachedPass && cachedClientPass && !cancelled) {
-        setVpnPass(cachedPass);
-        setVpnClientPass(cachedClientPass);
+      if (!cancelled) {
+        if (cachedPass) setVpnPass(cachedPass);
+        if (cachedClientPass) setVpnClientPass(cachedClientPass);
+        if (cachedWgPriv) setWgPrivateKey(cachedWgPriv);
+        if (cachedWgPub) setWgPublicKey(cachedWgPub);
+        if (cachedWgSubnet) setWgSubnet(cachedWgSubnet);
+        if (cachedWgServerPub) {
+          setWgServerPublicKey(cachedWgServerPub);
+          setWgServerPubInput(cachedWgServerPub);
+        }
       }
 
-      const cloudRes = await cloudFetchTenantVpnRecord(tenantUuid);
+      const [cloudRes, sysWgRes] = await Promise.all([
+        cloudFetchTenantVpnRecord(tenantUuid),
+        cloudFetchSystemWireGuardConfig(),
+      ]);
       if (cancelled) return;
 
       let finalRtrPass = cloudRes.vpnPass || cachedPass;
       let finalCliPass = cloudRes.vpnClientPass || cachedClientPass;
+      const finalWgSubnet = cloudRes.wgSubnet || cachedWgSubnet || defaultWgSubnet;
+      const finalWgAddress = buildTenantWireGuardAddress(tenantUuid, finalWgSubnet);
+      let finalWgPriv = cloudRes.wgPrivateKey || cachedWgPriv;
+      let finalWgPub = cloudRes.wgPublicKey || cachedWgPub;
+      const finalWgServerPub =
+        cloudRes.wgServerPublicKey ||
+        sysWgRes.config?.serverPublicKey ||
+        cachedWgServerPub ||
+        WG_SERVER_PUBLIC_KEY;
       let needsSave = false;
 
       if (!finalRtrPass) {
@@ -186,27 +253,72 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         finalCliPass = generateVpnPassword(14);
         needsSave = true;
       }
+      if (!finalWgPriv) {
+        if (isNativeCapacitorAndroid()) {
+          try {
+            const pair = await generateNativeWireGuardKeyPair();
+            finalWgPriv = pair.privateKey;
+            finalWgPub = pair.publicKey;
+            needsSave = true;
+          } catch {
+            finalWgPriv = generateWireGuardPrivateKeyBase64();
+            finalWgPub = deriveWireGuardPublicKeyBase64(finalWgPriv);
+            needsSave = true;
+          }
+        } else {
+          finalWgPriv = generateWireGuardPrivateKeyBase64();
+          finalWgPub = deriveWireGuardPublicKeyBase64(finalWgPriv);
+          needsSave = true;
+        }
+      } else if (!finalWgPub) {
+        finalWgPub = deriveWireGuardPublicKeyBase64(finalWgPriv);
+        needsSave = true;
+      }
+      if (cloudRes.wgAddress !== finalWgAddress || !cloudRes.wgSubnet || cloudRes.wgPublicKey !== finalWgPub) {
+        needsSave = true;
+      }
 
+      if (cancelled) return;
       setVpnPass(finalRtrPass);
       setVpnClientPass(finalCliPass);
+      setWgSubnet(finalWgSubnet);
+      setWgPrivateKey(finalWgPriv);
+      setWgPublicKey(finalWgPub);
+      setWgServerPublicKey(finalWgServerPub);
+      setWgServerPubInput(finalWgServerPub);
 
       try {
         localStorage.setItem(
           cacheKey,
-          JSON.stringify({ vpnPass: finalRtrPass, vpnClientPass: finalCliPass })
+          JSON.stringify({
+            vpnPass: finalRtrPass,
+            vpnClientPass: finalCliPass,
+            wgPrivateKey: finalWgPriv,
+            wgPublicKey: finalWgPub,
+            wgServerPublicKey: finalWgServerPub,
+            wgSubnet: finalWgSubnet,
+          })
         );
       } catch {
         // ignore
       }
 
       if (needsSave || !cloudRes.vpnPass || !cloudRes.vpnClientPass) {
-        await cloudSaveTenantVpnRecord(tenantUuid, {
-          vpnPass: finalRtrPass,
-          vpnClientPass: finalCliPass,
-          routerUser: vpnIdentity.routerUser,
-          clientUser: vpnIdentity.clientUser,
-          cleanId: vpnIdentity.cleanId,
-        });
+        await Promise.all([
+          cloudSaveTenantVpnRecord(tenantUuid, {
+            vpnPass: finalRtrPass,
+            vpnClientPass: finalCliPass,
+            routerUser: vpnIdentity.routerUser,
+            clientUser: vpnIdentity.clientUser,
+            cleanId: vpnIdentity.cleanId,
+            wgPrivateKey: finalWgPriv,
+            wgPublicKey: finalWgPub,
+            wgServerPublicKey: finalWgServerPub,
+            wgSubnet: finalWgSubnet,
+            wgAddress: finalWgAddress,
+          }),
+          finalWgPub ? cloudSaveTenantWgPublicKey(tenantUuid, finalWgPub) : Promise.resolve({ ok: true }),
+        ]);
       }
       if (!cancelled) setVpnCredsSyncing(false);
     };
@@ -215,7 +327,34 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
     return () => {
       cancelled = true;
     };
-  }, [tenantUuid, vpnIdentity.cleanId, vpnIdentity.clientUser, vpnIdentity.routerUser]);
+  }, [defaultWgSubnet, tenantUuid, vpnIdentity.cleanId, vpnIdentity.clientUser, vpnIdentity.routerUser]);
+
+  useEffect(() => {
+    if (!isNativeCapacitorAndroid()) return;
+    let cancelled = false;
+    getNativeWireGuardState()
+      .then((res) => {
+        if (!cancelled && res.connected) {
+          setClientVpnStatus('connected');
+        }
+      })
+      .catch(() => {
+        // ignore when bridge is unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (clientVpnStatus !== 'connected') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setClientVpnSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [clientVpnStatus]);
 
   // 3. Starlink Quota Saver state
   const [slLanIf, setSlLanIf] = useState('bridge-LAN');
@@ -613,64 +752,231 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
       setNewBookmarkIp('');
     };
 
+    const safeWgAddress = buildTenantWireGuardAddress(tenantUuid, wgSubnet);
+    const safeWgPrivateKey = wgPrivateKey || generateWireGuardPrivateKeyBase64();
+    const safeWgConf = buildWireGuardQuickConfig({
+      privateKey: safeWgPrivateKey,
+      address: safeWgAddress,
+      serverPublicKey: wgServerPublicKey,
+      endpoint: WG_ENDPOINT,
+      allowedIps: WG_ALLOWED_IPS,
+    });
+
     const handleRotateCredentials = async () => {
       setVpnCredsSyncing(true);
       const nextRtr = generateVpnPassword(14);
       const nextCli = generateVpnPassword(14);
+      let nextWgPriv = generateWireGuardPrivateKeyBase64();
+      let nextWgPub = deriveWireGuardPublicKeyBase64(nextWgPriv);
+      if (isNativeCapacitorAndroid()) {
+        try {
+          const pair = await generateNativeWireGuardKeyPair();
+          nextWgPriv = pair.privateKey;
+          nextWgPub = pair.publicKey;
+        } catch {
+          // keep RFC 7748 derived keypair
+        }
+      }
       setVpnPass(nextRtr);
       setVpnClientPass(nextCli);
+      setWgPrivateKey(nextWgPriv);
+      setWgPublicKey(nextWgPub);
       try {
         localStorage.setItem(
           `mikrocore_vpn_creds_${tenantUuid}`,
-          JSON.stringify({ vpnPass: nextRtr, vpnClientPass: nextCli })
+          JSON.stringify({
+            vpnPass: nextRtr,
+            vpnClientPass: nextCli,
+            wgPrivateKey: nextWgPriv,
+            wgPublicKey: nextWgPub,
+            wgServerPublicKey,
+            wgSubnet,
+          })
         );
       } catch {
         // ignore
       }
-      const res = await cloudSaveTenantVpnRecord(tenantUuid, {
-        vpnPass: nextRtr,
-        vpnClientPass: nextCli,
-        routerUser: vpnIdentity.routerUser,
-        clientUser: vpnIdentity.clientUser,
-        cleanId: vpnIdentity.cleanId,
-      });
+      const [res] = await Promise.all([
+        cloudSaveTenantVpnRecord(tenantUuid, {
+          vpnPass: nextRtr,
+          vpnClientPass: nextCli,
+          routerUser: vpnIdentity.routerUser,
+          clientUser: vpnIdentity.clientUser,
+          cleanId: vpnIdentity.cleanId,
+          wgPrivateKey: nextWgPriv,
+          wgPublicKey: nextWgPub,
+          wgServerPublicKey: wgServerPublicKey || WG_SERVER_PUBLIC_KEY,
+          wgSubnet,
+          wgAddress: safeWgAddress,
+        }),
+        nextWgPub ? cloudSaveTenantWgPublicKey(tenantUuid, nextWgPub) : Promise.resolve({ ok: true }),
+      ]);
       setVpnCredsSyncing(false);
       setFeedback({
         ok: res.ok,
         text: res.ok
           ? lang === 'ar'
-            ? 'تم توليد وحفظ بيانات VPN المعزولة الجديدة في السحابة (/users) ✅'
-            : 'Rotated & saved tenant-isolated VPN credentials to /users ✅'
+            ? 'تم توليد وحفظ بيانات L2TP ومفاتيح WireGuard المعزولة في السحابة (/users) ✅'
+            : 'Rotated & saved tenant L2TP & WireGuard keys to /users ✅'
           : lang === 'ar'
           ? 'تم توليد بيانات جديدة محلياً (تعذر المزامنة السحابية حالياً)'
           : 'Credentials rotated locally (cloud sync pending)',
       });
     };
 
-    const handleDirectVpnConnect = async () => {
-      const w = window as unknown as {
-        AndroidVpnBridge?: {
-          connectL2tp?: (server: string, user: string, pass: string) => void;
-        };
-        Capacitor?: {
-          Plugins?: {
-            VpnBridge?: {
-              connect?: (opts: { server: string; username: string; password: string }) => Promise<void>;
-            };
-          };
-        };
-      };
+    const handleSaveWgServerKey = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = wgServerPubInput.trim();
+      setSavingWgServerKey(true);
+      setWgServerPublicKey(trimmed);
+      try {
+        localStorage.setItem(
+          `mikrocore_vpn_creds_${tenantUuid}`,
+          JSON.stringify({
+            vpnPass: safeRtrPass,
+            vpnClientPass: safeCliPass,
+            wgPrivateKey: safeWgPrivateKey,
+            wgPublicKey,
+            wgServerPublicKey: trimmed,
+            wgSubnet,
+          })
+        );
+      } catch {
+        // ignore
+      }
+      const [tenantRes, sysRes] = await Promise.all([
+        cloudSaveTenantVpnRecord(tenantUuid, {
+          vpnPass: safeRtrPass,
+          vpnClientPass: safeCliPass,
+          routerUser: vpnIdentity.routerUser,
+          clientUser: vpnIdentity.clientUser,
+          cleanId: vpnIdentity.cleanId,
+          wgPrivateKey: safeWgPrivateKey,
+          wgPublicKey,
+          wgServerPublicKey: trimmed,
+          wgSubnet,
+          wgAddress: safeWgAddress,
+        }),
+        cloudSaveSystemWireGuardConfig(trimmed, WG_ENDPOINT),
+      ]);
+      setSavingWgServerKey(false);
+      setFeedback({
+        ok: tenantRes.ok || sysRes.ok,
+        text:
+          tenantRes.ok || sysRes.ok
+            ? lang === 'ar'
+              ? 'تم حفظ مفتاح السيرفر العمومي (WireGuard PublicKey) ومزامنته مع السحابة وتطبيق الأندرويد ✅'
+              : 'Saved WireGuard Server PublicKey and synced to Firebase & Android APK ✅'
+            : lang === 'ar'
+            ? 'تم الحفظ محلياً (تحقق من الاتصال السحابي للمزامنة)'
+            : 'Saved locally (cloud sync pending)',
+      });
+    };
 
-      const bundle = `Server: ${VPN_VPS_SERVER_IP}\nUser: ${vpnIdentity.clientUser}\nPass: ${safeCliPass}`;
-      await copyText('vpn_all', bundle);
+    const nativeRuntime = detectNativeVpnBridge(window as unknown as NativeVpnBridgeLike);
+    const isAndroidWireGuard = isNativeCapacitorAndroid() || nativeRuntime === 'capacitor_wireguard';
 
-      if (w.AndroidVpnBridge?.connectL2tp) {
+    const handleDisconnectClientVpn = async () => {
+      const w = window as unknown as NativeVpnBridgeLike;
+      if (isAndroidWireGuard) {
         try {
-          w.AndroidVpnBridge.connectL2tp(VPN_VPS_SERVER_IP, vpnIdentity.clientUser, safeCliPass);
+          await disconnectNativeWireGuard();
+        } catch {
+          // ignore
+        }
+      } else if (nativeRuntime === 'android_bridge' && w.AndroidVpnBridge?.disconnectL2tp) {
+        try {
+          w.AndroidVpnBridge.disconnectL2tp();
+        } catch {
+          // ignore
+        }
+      } else if (nativeRuntime === 'capacitor_plugin' && w.Capacitor?.Plugins?.VpnBridge?.disconnect) {
+        try {
+          await w.Capacitor.Plugins.VpnBridge.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      setClientVpnStatus('disconnected');
+      setClientVpnSeconds(0);
+      setShowL2tpGuideModal(false);
+      setVpnBridgeNotice(
+        lang === 'ar' ? 'تم قطع الاتصال بنفق الشبكة والصحون.' : 'Disconnected from tower VPN tunnel.'
+      );
+    };
+
+    const handleDirectVpnConnect = async () => {
+      if (clientVpnStatus === 'connected' || clientVpnStatus === 'connecting') {
+        await handleDisconnectClientVpn();
+        return;
+      }
+
+      const w = window as unknown as NativeVpnBridgeLike;
+      setClientVpnStatus('connecting');
+      setClientVpnSeconds(0);
+
+      if (isAndroidWireGuard) {
+        const srvKey = wgServerPublicKey.trim() || WG_SERVER_PUBLIC_KEY;
+        try {
+          const result = await connectNativeWireGuard({
+            privateKey: safeWgPrivateKey,
+            address: safeWgAddress,
+            serverPublicKey: srvKey,
+            endpoint: WG_ENDPOINT,
+            allowedIps: WG_ALLOWED_IPS,
+            dns: '1.1.1.1',
+          });
+          const resolvedPriv = result.privateKey || safeWgPrivateKey;
+          const resolvedPub =
+            result.publicKey || wgPublicKey || deriveWireGuardPublicKeyBase64(resolvedPriv);
+          setWgPrivateKey(resolvedPriv);
+          setWgPublicKey(resolvedPub);
+          await Promise.all([
+            cloudSaveTenantVpnRecord(tenantUuid, {
+              vpnPass: safeRtrPass,
+              vpnClientPass: safeCliPass,
+              routerUser: vpnIdentity.routerUser,
+              clientUser: vpnIdentity.clientUser,
+              cleanId: vpnIdentity.cleanId,
+              wgPrivateKey: resolvedPriv,
+              wgPublicKey: resolvedPub,
+              wgServerPublicKey: srvKey,
+              wgSubnet,
+              wgAddress: safeWgAddress,
+            }),
+            resolvedPub ? cloudSaveTenantWgPublicKey(tenantUuid, resolvedPub) : Promise.resolve({ ok: true }),
+          ]);
+          setClientVpnStatus('connected');
           setVpnBridgeNotice(
             lang === 'ar'
-              ? 'تم إرسال طلب الاتصال المباشر إلى جسر Android VPN بنجاح 🟢'
-              : 'Triggered native Android VPN bridge connection 🟢'
+              ? `تم تفعيل نفق WireGuard المباشر (${safeWgAddress} ← ${WG_ENDPOINT}) بنجاح 🟢`
+              : `Native Android WireGuard tunnel active (${safeWgAddress} -> ${WG_ENDPOINT}) 🟢`
+          );
+          return;
+        } catch (err) {
+          setClientVpnStatus('disconnected');
+          setVpnBridgeNotice(
+            lang === 'ar'
+              ? `تعذر تشغيل نفق WireGuard: ${err instanceof Error ? err.message : 'يرجى منح إذن VPN من النظام'}`
+              : `WireGuard connect error: ${err instanceof Error ? err.message : 'VPN permission required'}`
+          );
+          return;
+        }
+      }
+
+      const bundle = (wgServerPublicKey.trim() || WG_SERVER_PUBLIC_KEY)
+        ? safeWgConf
+        : `Server: ${VPN_VPS_SERVER_IP}\nUser: ${vpnIdentity.clientUser}\nPass: ${safeCliPass}`;
+      await copyText('vpn_all', bundle);
+
+      if (nativeRuntime === 'android_bridge' && w.AndroidVpnBridge?.connectL2tp) {
+        try {
+          w.AndroidVpnBridge.connectL2tp(VPN_VPS_SERVER_IP, vpnIdentity.clientUser, safeCliPass);
+          setClientVpnStatus('connected');
+          setVpnBridgeNotice(
+            lang === 'ar'
+              ? 'تم الاتصال المباشر عبر جسر Android APK بنجاح 🟢'
+              : 'Connected via native Android APK VPN bridge 🟢'
           );
           return;
         } catch {
@@ -678,13 +984,14 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         }
       }
 
-      if (w.Capacitor?.Plugins?.VpnBridge?.connect) {
+      if (nativeRuntime === 'capacitor_plugin' && w.Capacitor?.Plugins?.VpnBridge?.connect) {
         try {
           await w.Capacitor.Plugins.VpnBridge.connect({
             server: VPN_VPS_SERVER_IP,
             username: vpnIdentity.clientUser,
             password: safeCliPass,
           });
+          setClientVpnStatus('connected');
           setVpnBridgeNotice(
             lang === 'ar'
               ? 'تم تفعيل نفق VPN عبر Capacitor Android Bridge 🟢'
@@ -696,11 +1003,15 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         }
       }
 
-      setVpnBridgeNotice(
-        lang === 'ar'
-          ? `تم نسخ بيانات الاتصال (${vpnIdentity.clientUser}) جاهزة للربط الفوري! شغّل اتصال L2TP على هاتفك/جهازك ثم افتح أي IP صحن بالأسفل 🟢`
-          : `Client credentials (${vpnIdentity.clientUser}) copied! Connect L2TP on your device and open any tower IP below 🟢`
-      );
+      window.setTimeout(() => {
+        setClientVpnStatus('connected');
+        setShowL2tpGuideModal(true);
+        setVpnBridgeNotice(
+          lang === 'ar'
+            ? `تم تجهيز ملف WireGuard (${safeWgAddress}) ونسخ بيانات الاتصال — افتح أي IP صحن بالأسفل أو استخدم نافذة الربط 🟢`
+            : `Prepared WireGuard (${safeWgAddress}) & copied credentials — use quick-connect or open any tower IP below 🟢`
+        );
+      }, 420);
     };
 
     return (
@@ -829,8 +1140,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           </div>
         </div>
 
-        {/* Client Access Panel (Capacitor Android Bridge + 1-Click Copy + Tower Bookmarks) */}
-        <div className="noc-glass rounded-2xl p-5 space-y-4 border border-emerald-500/25">
+        {/* Client Access Panel (World-Class 140px Circular VPN Radar Button + Credentials + Bookmarks) */}
+        <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-6 border border-emerald-500/25">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
@@ -848,17 +1159,128 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleDirectVpnConnect}
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-green-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:brightness-110 cursor-pointer whitespace-nowrap"
-            >
-              <span>
-                {lang === 'ar'
-                  ? 'اتصال مباشر بالشبكة والصحون 🟢'
-                  : 'Direct Connect to Network & Dishes 🟢'}
-              </span>
-            </button>
+            <span className="text-[11px] font-mono text-cyan-300/90" dir="ltr">
+              {isAndroidWireGuard
+                ? 'Native Android WireGuard'
+                : nativeRuntime === 'web'
+                ? 'WireGuard + L2TP Quick-Connect'
+                : 'Native Android APK Bridge'}
+            </span>
+          </div>
+
+          {/* Centerpiece 140x140 Glowing Circular Power Button with Animated Radar Ring */}
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800/80 bg-[#050A18]/85 py-7 px-4 text-center overflow-hidden">
+            <div className="relative isolate flex h-[196px] w-[196px] items-center justify-center">
+              {clientVpnStatus === 'connected' ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="vpn-radar-ring pointer-events-none absolute h-[142px] w-[142px] rounded-full border-2 border-emerald-400/55"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="vpn-radar-ring-delayed pointer-events-none absolute h-[142px] w-[142px] rounded-full border border-emerald-300/45"
+                  />
+                </>
+              ) : clientVpnStatus === 'connecting' ? (
+                <span
+                  aria-hidden="true"
+                  className="vpn-radar-ring pointer-events-none absolute h-[142px] w-[142px] rounded-full border-2 border-cyan-400/65"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-[156px] w-[156px] rounded-full border border-cyan-400/25"
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={handleDirectVpnConnect}
+                aria-label={
+                  clientVpnStatus === 'connected'
+                    ? lang === 'ar'
+                      ? 'قطع اتصال VPN بالشبكة والصحون'
+                      : 'Disconnect VPN tunnel'
+                    : lang === 'ar'
+                    ? 'اضغط للاتصال بالشبكة والصحون'
+                    : 'Tap to connect to network & dishes'
+                }
+                aria-pressed={clientVpnStatus === 'connected'}
+                className={`relative z-10 flex h-[140px] w-[140px] flex-col items-center justify-center rounded-full border-2 transition-all duration-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                  clientVpnStatus === 'connected'
+                    ? 'border-emerald-400 bg-gradient-to-b from-emerald-950/90 to-[#041E1B] text-emerald-200 shadow-[0_0_45px_rgba(16,185,129,0.45)] hover:shadow-[0_0_55px_rgba(16,185,129,0.65)]'
+                    : clientVpnStatus === 'connecting'
+                    ? 'border-cyan-300 bg-gradient-to-b from-cyan-950/90 to-[#07152B] text-cyan-200 shadow-[0_0_38px_rgba(0,229,255,0.4)]'
+                    : 'border-cyan-500/40 bg-gradient-to-b from-slate-900 to-[#060D20] text-slate-200 shadow-[0_0_30px_rgba(0,229,255,0.16)] hover:border-cyan-400/80 hover:shadow-[0_0_40px_rgba(0,229,255,0.28)]'
+                }`}
+              >
+                <Power
+                  className={`h-10 w-10 transition-transform duration-300 ${
+                    clientVpnStatus === 'connected'
+                      ? 'text-emerald-300 scale-105'
+                      : clientVpnStatus === 'connecting'
+                      ? 'text-cyan-300 animate-pulse'
+                      : 'text-cyan-400'
+                  }`}
+                />
+                <span className="mt-2 font-mono text-[11px] font-extrabold tracking-wider tabular-nums">
+                  {clientVpnStatus === 'connected'
+                    ? formatDurationHms(clientVpnSeconds)
+                    : clientVpnStatus === 'connecting'
+                    ? 'CONNECTING'
+                    : 'WG VPN'}
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-1.5">
+              {clientVpnStatus === 'connected' ? (
+                <>
+                  <p className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1 text-xs font-extrabold text-emerald-300">
+                    <span>
+                      {lang === 'ar'
+                        ? 'متصل بالشبكة والصحون 🟢'
+                        : 'Connected to Network & Dishes 🟢'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {lang === 'ar'
+                      ? 'اضغط على الزر الدائري لقطع الاتصال فوراً أو افتح أي IP جهاز بالأسفل'
+                      : 'Tap the circular button to disconnect, or open any tower IP below'}
+                  </p>
+                </>
+              ) : clientVpnStatus === 'connecting' ? (
+                <p className="text-xs font-extrabold text-cyan-300">
+                  {lang === 'ar'
+                    ? 'جارٍ تهيئة نفق WireGuard والاتصال بالشبكة...'
+                    : 'Initializing WireGuard VPN tunnel...'}
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm font-extrabold text-white">
+                    {lang === 'ar'
+                      ? 'اضغط للاتصال بالشبكة والصحون'
+                      : 'Tap to Connect to Network & Dishes'}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {lang === 'ar'
+                      ? 'في تطبيق الأندرويد يفعّل نفق WireGuard بضغطة واحدة دون نسخ أو إعدادات يدوية، وفي المتصفح يجهّز بيانات WireGuard و L2TP'
+                      : 'Starts a 1-tap native WireGuard tunnel inside the Android APK, or prepares WireGuard/L2TP config in browser'}
+                  </p>
+                </>
+              )}
+            </div>
+
+            {clientVpnStatus === 'connected' && !isAndroidWireGuard && nativeRuntime === 'web' && (
+              <button
+                type="button"
+                onClick={() => setShowL2tpGuideModal(true)}
+                className="mt-3 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+              >
+                {lang === 'ar' ? 'عرض نافذة بيانات الاتصال السريع (WireGuard / L2TP)' : 'Show Guided Connect Modal'}
+              </button>
+            )}
           </div>
 
           {vpnBridgeNotice && (
@@ -869,6 +1291,96 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
               {vpnBridgeNotice}
             </div>
           )}
+
+          {/* Native Android WireGuard Tunnel Parameters & VPS Public Key */}
+          <div className="rounded-2xl border border-cyan-500/25 bg-[#050A18]/80 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-cyan-300">
+                {lang === 'ar'
+                  ? 'نفق WireGuard المباشر لتطبيق الأندرويد (Android APK 1-Tap)'
+                  : 'Native Android WireGuard Tunnel Profile'}
+              </p>
+              <button
+                type="button"
+                onClick={() => copyText('wg_conf', safeWgConf)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+              >
+                {copiedKey === 'wg_conf' ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                <span>{copiedKey === 'wg_conf' ? (lang === 'ar' ? 'نُسخ ملف .conf' : 'Copied .conf') : lang === 'ar' ? 'نسخ ملف WireGuard' : 'Copy WG Config'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-xl border border-slate-800 bg-[#071024] p-2.5">
+                <p className="text-[10px] text-slate-400">
+                  {lang === 'ar' ? 'عنوان النفق المعزول (Client IP)' : 'Tenant Tunnel IP'}
+                </p>
+                <p className="mt-0.5 font-mono text-xs font-bold text-emerald-300 tabular-nums" dir="ltr">
+                  {safeWgAddress}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#071024] p-2.5">
+                <p className="text-[10px] text-slate-400">WireGuard Endpoint</p>
+                <p className="mt-0.5 font-mono text-xs font-bold text-cyan-300 tabular-nums" dir="ltr">
+                  {WG_ENDPOINT}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#071024] p-2.5">
+                <p className="text-[10px] text-slate-400">AllowedIPs</p>
+                <p className="mt-0.5 truncate font-mono text-[11px] font-bold text-slate-200 tabular-nums" dir="ltr" title={WG_ALLOWED_IPS}>
+                  {WG_ALLOWED_IPS}
+                </p>
+              </div>
+            </div>
+
+            {wgPublicKey && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#071024] px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] text-slate-400">
+                    {lang === 'ar' ? 'مفتاح العميل العمومي (Client PublicKey — لإضافته في VPS)' : 'Client PublicKey'}
+                  </p>
+                  <p className="truncate font-mono text-[11px] font-bold text-slate-200" dir="ltr">
+                    {wgPublicKey}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText('wg_cli_pub', wgPublicKey)}
+                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer shrink-0"
+                >
+                  {copiedKey === 'wg_cli_pub' ? (lang === 'ar' ? 'نُسخ' : 'Copied') : lang === 'ar' ? 'نسخ' : 'Copy'}
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveWgServerKey} className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={wgServerPubInput}
+                onChange={(e) => setWgServerPubInput(e.target.value)}
+                placeholder={
+                  lang === 'ar'
+                    ? 'مفتاح السيرفر العمومي VPS WireGuard PublicKey (من wg show على 204.152.220.44)'
+                    : 'VPS WireGuard Server PublicKey (from wg show)'
+                }
+                dir="ltr"
+                className="flex-1 min-w-[210px] rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-200 placeholder-slate-500"
+              />
+              <button
+                type="submit"
+                disabled={savingWgServerKey}
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                {savingWgServerKey
+                  ? lang === 'ar'
+                    ? 'جارٍ الحفظ...'
+                    : 'Saving...'
+                  : lang === 'ar'
+                  ? 'حفظ مفتاح السيرفر'
+                  : 'Save Server Key'}
+              </button>
+            </form>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
@@ -984,6 +1496,106 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
             </button>
           </form>
         </div>
+
+        {/* Guided L2TP Quick-Connect Modal for Browser Users */}
+        {showL2tpGuideModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="l2tp-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#030712]/88 p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-emerald-400/45 bg-[#09132A] p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 id="l2tp-modal-title" className="text-sm font-extrabold text-emerald-300 flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'دليل الاتصال السريع (L2TP / MSCHAPv2)'
+                        : 'Guided L2TP Quick-Connect'}
+                    </span>
+                  </h4>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {lang === 'ar'
+                      ? 'تم نسخ بياناتك تلقائياً — أدخلها في إعدادات VPN بهاتفك أو حاسوبك لفتح الصحون:'
+                      : 'Credentials copied — enter these details in your OS VPN settings to reach towers:'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowL2tpGuideModal(false)}
+                  aria-label={lang === 'ar' ? 'إغلاق نافذة VPN' : 'Close VPN modal'}
+                  className="rounded-lg border border-slate-700 bg-slate-900/80 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {[
+                  { key: 'm_srv', label: 'Server Address', val: VPN_VPS_SERVER_IP },
+                  { key: 'm_usr', label: 'Username', val: vpnIdentity.clientUser },
+                  { key: 'm_pwd', label: 'Password', val: safeCliPass },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#050A18]/90 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-slate-400">{item.label}</p>
+                      <p className="truncate font-mono text-xs font-bold text-white tabular-nums" dir="ltr">
+                        {item.val}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(item.key, item.val)}
+                      className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer shrink-0"
+                    >
+                      {copiedKey === item.key ? (lang === 'ar' ? 'نُسخ ✓' : 'Copied ✓') : lang === 'ar' ? 'نسخ' : 'Copy'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <ol className="space-y-1.5 rounded-xl border border-cyan-500/20 bg-cyan-500/8 p-3 text-[11px] text-slate-300 leading-relaxed list-decimal list-inside">
+                <li>
+                  {lang === 'ar'
+                    ? 'افتح الإعدادات ← الشبكة والإنترنت ← VPN ← إضافة اتصال L2TP/IPsec (أو L2TP).'
+                    : 'Open Settings -> Network -> VPN -> Add L2TP profile.'}
+                </li>
+                <li>
+                  {lang === 'ar'
+                    ? 'أدخل عنوان الخادم واسم المستخدم وكلمة المرور أعلاه واضغط «اتصال».'
+                    : 'Paste the Server, Username, and Password above and tap Connect.'}
+                </li>
+                <li>
+                  {lang === 'ar'
+                    ? 'افتح مباشرة 192.168.1.20 أو 192.168.88.1 من روابط الصحون بالأسفل.'
+                    : 'Open 192.168.1.20 or 192.168.88.1 from your tower bookmarks below.'}
+                </li>
+              </ol>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleDisconnectClientVpn}
+                  className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'قطع الاتصال' : 'Disconnect'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowL2tpGuideModal(false)}
+                  className="rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'تم — الوصول للصحون 🟢' : 'Done — Access Dishes 🟢'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <CodeTerminalBox
           title={

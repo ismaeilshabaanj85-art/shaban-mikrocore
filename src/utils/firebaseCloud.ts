@@ -986,20 +986,27 @@ export async function cloudSaveRadiusSection<
   }
 }
 
-// === Tenant-Isolated VPN Credentials (/users/{tenantUuid}) ===
+// === Tenant-Isolated VPN & WireGuard Credentials (/users/{tenantUuid}) ===
+
+export interface TenantVpnRecord {
+  ok: boolean;
+  vpnPass?: string;
+  vpnClientPass?: string;
+  wgPrivateKey?: string;
+  wgPublicKey?: string;
+  wgServerPublicKey?: string;
+  wgSubnet?: number;
+  wgAddress?: string;
+  updatedAt?: number;
+  error?: string;
+}
 
 export function getTenantUserCloudUrl(tenantUuid: string): string {
   const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
   return `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}.json`;
 }
 
-export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<{
-  ok: boolean;
-  vpnPass?: string;
-  vpnClientPass?: string;
-  updatedAt?: number;
-  error?: string;
-}> {
+export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<TenantVpnRecord> {
   try {
     const res = await fetchWithTimeout(getTenantUserCloudUrl(tenantUuid), {
       method: 'GET',
@@ -1017,10 +1024,28 @@ export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<{
       typeof raw.vpnClientPass === 'string' && raw.vpnClientPass.trim()
         ? raw.vpnClientPass.trim()
         : undefined;
+    const wgPrivateKey =
+      typeof raw.wgPrivateKey === 'string' && raw.wgPrivateKey.trim() ? raw.wgPrivateKey.trim() : undefined;
+    const wgPublicKey =
+      typeof raw.wgPublicKey === 'string' && raw.wgPublicKey.trim() ? raw.wgPublicKey.trim() : undefined;
+    const wgServerPublicKey =
+      typeof raw.wgServerPublicKey === 'string' && raw.wgServerPublicKey.trim()
+        ? raw.wgServerPublicKey.trim()
+        : undefined;
+    const wgSubnet =
+      typeof raw.wgSubnet === 'number' && Number.isFinite(raw.wgSubnet) ? raw.wgSubnet : undefined;
+    const wgAddress =
+      typeof raw.wgAddress === 'string' && raw.wgAddress.trim() ? raw.wgAddress.trim() : undefined;
+
     return {
       ok: true,
       vpnPass,
       vpnClientPass,
+      wgPrivateKey,
+      wgPublicKey,
+      wgServerPublicKey,
+      wgSubnet,
+      wgAddress,
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
     };
   } catch (err) {
@@ -1039,14 +1064,116 @@ export async function cloudSaveTenantVpnRecord(
     routerUser: string;
     clientUser: string;
     cleanId: string;
+    wgPrivateKey?: string;
+    wgPublicKey?: string;
+    wgServerPublicKey?: string;
+    wgSubnet?: number;
+    wgAddress?: string;
   }
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const bodyPayload: Record<string, unknown> = {
+      ...payload,
+      updatedAt: Date.now(),
+    };
+    Object.keys(bodyPayload).forEach((k) => {
+      if (bodyPayload[k] === undefined || bodyPayload[k] === '') {
+        delete bodyPayload[k];
+      }
+    });
     const res = await fetchWithTimeout(getTenantUserCloudUrl(tenantUuid), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bodyPayload),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export interface SystemWireGuardConfig {
+  serverPublicKey: string;
+  endpoint?: string;
+  updatedAt?: number;
+}
+
+export async function cloudFetchSystemWireGuardConfig(): Promise<{
+  ok: boolean;
+  config: SystemWireGuardConfig | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/wireguard.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, config: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, config: null };
+    }
+    const serverPublicKey =
+      typeof raw.serverPublicKey === 'string' ? raw.serverPublicKey.trim() : '';
+    const endpoint = typeof raw.endpoint === 'string' && raw.endpoint.trim() ? raw.endpoint.trim() : undefined;
+    return {
+      ok: true,
+      config: {
+        serverPublicKey,
+        endpoint,
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      config: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveTenantWgPublicKey(
+  tenantUuid: string,
+  wgPublicKey: string
+): Promise<{ ok: boolean; error?: string }> {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const trimmed = (wgPublicKey || '').trim();
+  if (!trimmed) return { ok: false, error: 'Empty wgPublicKey' };
+  try {
+    const res = await fetchWithTimeout(
+      `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}/wgPublicKey.json`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(trimmed),
+      }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveSystemWireGuardConfig(
+  serverPublicKey: string,
+  endpoint: string = '204.152.220.44:51820'
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/wireguard.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...payload,
+        serverPublicKey: serverPublicKey.trim(),
+        endpoint: endpoint.trim(),
         updatedAt: Date.now(),
       }),
     });
@@ -1058,6 +1185,8 @@ export async function cloudSaveTenantVpnRecord(
     };
   }
 }
+
+
 
 
 

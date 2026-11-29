@@ -16,6 +16,7 @@ import {
   SessionUser,
 } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
+import { APP_VERSION } from '../engine/enterpriseToolsEngine';
 import { PWAInstallButton } from './PWAStatus';
 import { BrandLogo } from './BrandLogo';
 
@@ -100,6 +101,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               Shaban MikroCore
             </span>
           </button>
+
+          <span
+            dir="ltr"
+            className="inline-flex items-center rounded-md border border-emerald-400/40 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
+          >
+            {APP_VERSION}
+          </span>
 
           <span className="hidden md:inline-flex items-center rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 shadow-[0_0_18px_rgba(0,229,255,0.22)] whitespace-nowrap shrink-0">
             {t.developedBy}

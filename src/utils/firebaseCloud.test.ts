@@ -6,10 +6,13 @@ import {
   cloudFetchRouterTelemetry,
   cloudFetchRouterTopology,
   cloudFetchSystemBroadcast,
+  cloudFetchSystemWireGuardConfig,
   cloudFetchTenantVpnRecord,
   cloudPublishSystemBroadcast,
   cloudRequestInventorySync,
+  cloudSaveSystemWireGuardConfig,
   cloudSaveTenantVpnRecord,
+  cloudSaveTenantWgPublicKey,
   cloudSendAndAwaitRouterCommand,
   detectIpConflicts,
   evaluateRouterAlerts,
@@ -396,5 +399,72 @@ test('cloudFetchTenantVpnRecord and cloudSaveTenantVpnRecord persist vpnPass and
     globalThis.fetch = originalFetch;
   }
 });
+
+test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPublicKey persist via RTDB', async () => {
+  const originalFetch = globalThis.fetch;
+  let wgSettings: Record<string, unknown> | null = null;
+  let tenantRecord: Record<string, unknown> | null = null;
+  let directWgPublicKey: unknown = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    if (url.endsWith('/system_settings/wireguard.json') && method === 'PUT') {
+      wgSettings = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify(wgSettings), { status: 200 });
+    }
+    if (url.endsWith('/system_settings/wireguard.json') && method === 'GET') {
+      return new Response(JSON.stringify(wgSettings), { status: 200 });
+    }
+    if (url.endsWith('/users/tenant-wg-1/wgPublicKey.json') && method === 'PUT') {
+      directWgPublicKey = JSON.parse(String(init?.body || '""'));
+      return new Response(JSON.stringify(directWgPublicKey), { status: 200 });
+    }
+    if (url.endsWith('/users/tenant-wg-1.json') && method === 'PATCH') {
+      tenantRecord = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify(tenantRecord), { status: 200 });
+    }
+    if (url.endsWith('/users/tenant-wg-1.json') && method === 'GET') {
+      return new Response(JSON.stringify(tenantRecord), { status: 200 });
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const saveSys = await cloudSaveSystemWireGuardConfig('PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=');
+    assert.equal(saveSys.ok, true);
+
+    const fetchSys = await cloudFetchSystemWireGuardConfig();
+    assert.equal(fetchSys.ok, true);
+    assert.equal(fetchSys.config?.serverPublicKey, 'PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=');
+
+    const saveTenant = await cloudSaveTenantVpnRecord('tenant-wg-1', {
+      vpnPass: 'RtrPass',
+      vpnClientPass: 'CliPass',
+      routerUser: 'rtr_tenantwg1',
+      clientUser: 'usr_tenantwg1',
+      cleanId: 'tenantwg1',
+      wgPrivateKey: 'PRIV_KEY_BASE64==',
+      wgPublicKey: 'PUB_KEY_BASE64==',
+      wgSubnet: 18,
+      wgAddress: '10.201.18.2/32',
+    });
+    assert.equal(saveTenant.ok, true);
+
+    const pubSave = await cloudSaveTenantWgPublicKey('tenant-wg-1', 'PUB_KEY_BASE64==');
+    assert.equal(pubSave.ok, true);
+    assert.equal(directWgPublicKey, 'PUB_KEY_BASE64==');
+
+    const fetchTenant = await cloudFetchTenantVpnRecord('tenant-wg-1');
+    assert.equal(fetchTenant.ok, true);
+    assert.equal(fetchTenant.wgSubnet, 18);
+    assert.equal(fetchTenant.wgAddress, '10.201.18.2/32');
+    assert.equal(fetchTenant.wgPrivateKey, 'PRIV_KEY_BASE64==');
+    assert.equal(fetchTenant.wgPublicKey, 'PUB_KEY_BASE64==');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 
 
