@@ -37,6 +37,7 @@ import {
 } from '../../types/mikrocore';
 import {
   RouterCloudTelemetry,
+  cloudFetchAllTenantUidsShallow,
   cloudFetchRouterPublicInfo,
   cloudFetchSystemWireGuardConfig,
   cloudFetchTenantVpnRecord,
@@ -72,6 +73,7 @@ import {
   buildTenantL2tpClientEnableCommand,
   buildTenantWireGuardAddress,
   buildWireGuardQuickConfig,
+  deriveTenantSubnetFromSortedUids,
   deriveTenantVpnIdentity,
   deriveTenantWireGuardSubnet,
   deriveWireGuardPublicKeyBase64,
@@ -155,6 +157,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   const [wgPublicKey, setWgPublicKey] = useState<string>('');
   const [wgServerPublicKey, setWgServerPublicKey] = useState<string>(WG_SERVER_PUBLIC_KEY);
   const [wgServerPubInput, setWgServerPubInput] = useState<string>(WG_SERVER_PUBLIC_KEY);
+  const [wgCloudSynced, setWgCloudSynced] = useState<boolean>(false);
   const [savingWgServerKey, setSavingWgServerKey] = useState<boolean>(false);
   const [vpnCredsSyncing, setVpnCredsSyncing] = useState<boolean>(false);
   const [vpnBridgeNotice, setVpnBridgeNotice] = useState<string>('');
@@ -232,9 +235,31 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
       ]);
       if (cancelled) return;
 
+      let resolvedSubnet =
+        typeof cloudRes.vpnSubnet === 'number' &&
+        cloudRes.vpnSubnet >= 2 &&
+        cloudRes.vpnSubnet <= 241
+          ? Math.floor(cloudRes.vpnSubnet)
+          : typeof cloudRes.wgSubnet === 'number' &&
+            cloudRes.wgSubnet >= 2 &&
+            cloudRes.wgSubnet <= 241
+          ? Math.floor(cloudRes.wgSubnet)
+          : undefined;
+
+      if (resolvedSubnet === undefined) {
+        const allUids = await cloudFetchAllTenantUidsShallow();
+        if (cancelled) return;
+        resolvedSubnet =
+          allUids.length > 0
+            ? deriveTenantSubnetFromSortedUids(tenantUuid, allUids)
+            : cachedWgSubnet && cachedWgSubnet >= 2 && cachedWgSubnet <= 241
+            ? cachedWgSubnet
+            : defaultWgSubnet;
+      }
+
       let finalRtrPass = cloudRes.vpnPass || cachedPass;
       let finalCliPass = cloudRes.vpnClientPass || cachedClientPass;
-      const finalWgSubnet = cloudRes.wgSubnet || cachedWgSubnet || defaultWgSubnet;
+      const finalWgSubnet = resolvedSubnet;
       const finalWgAddress = buildTenantWireGuardAddress(tenantUuid, finalWgSubnet);
       let finalWgPriv = cloudRes.wgPrivateKey || cachedWgPriv;
       let finalWgPub = cloudRes.wgPublicKey || cachedWgPub;
@@ -274,7 +299,11 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         finalWgPub = deriveWireGuardPublicKeyBase64(finalWgPriv);
         needsSave = true;
       }
-      if (cloudRes.wgAddress !== finalWgAddress || !cloudRes.wgSubnet || cloudRes.wgPublicKey !== finalWgPub) {
+      if (
+        cloudRes.wgAddress !== finalWgAddress ||
+        cloudRes.vpnSubnet !== finalWgSubnet ||
+        cloudRes.wgPublicKey !== finalWgPub
+      ) {
         needsSave = true;
       }
 
@@ -304,7 +333,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
       }
 
       if (needsSave || !cloudRes.vpnPass || !cloudRes.vpnClientPass) {
-        await Promise.all([
+        const [saveRec, savePub] = await Promise.all([
           cloudSaveTenantVpnRecord(tenantUuid, {
             vpnPass: finalRtrPass,
             vpnClientPass: finalCliPass,
@@ -314,11 +343,17 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
             wgPrivateKey: finalWgPriv,
             wgPublicKey: finalWgPub,
             wgServerPublicKey: finalWgServerPub,
+            vpnSubnet: finalWgSubnet,
             wgSubnet: finalWgSubnet,
             wgAddress: finalWgAddress,
           }),
           finalWgPub ? cloudSaveTenantWgPublicKey(tenantUuid, finalWgPub) : Promise.resolve({ ok: true }),
         ]);
+        if (!cancelled && saveRec.ok && savePub.ok) {
+          setWgCloudSynced(true);
+        }
+      } else if (!cancelled && cloudRes.wgPublicKey) {
+        setWgCloudSynced(true);
       }
       if (!cancelled) setVpnCredsSyncing(false);
     };
@@ -806,11 +841,13 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           wgPrivateKey: nextWgPriv,
           wgPublicKey: nextWgPub,
           wgServerPublicKey: wgServerPublicKey || WG_SERVER_PUBLIC_KEY,
+          vpnSubnet: wgSubnet,
           wgSubnet,
           wgAddress: safeWgAddress,
         }),
         nextWgPub ? cloudSaveTenantWgPublicKey(tenantUuid, nextWgPub) : Promise.resolve({ ok: true }),
       ]);
+      setWgCloudSynced(res.ok);
       setVpnCredsSyncing(false);
       setFeedback({
         ok: res.ok,
@@ -918,34 +955,80 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
       if (isAndroidWireGuard) {
         const srvKey = wgServerPublicKey.trim() || WG_SERVER_PUBLIC_KEY;
         try {
+          let prePriv = wgPrivateKey;
+          let prePub = wgPublicKey;
+          let isNewlyGenerated = false;
+
+          if (!prePriv) {
+            try {
+              const pair = await generateNativeWireGuardKeyPair();
+              prePriv = pair.privateKey;
+              prePub = pair.publicKey;
+            } catch {
+              prePriv = generateWireGuardPrivateKeyBase64();
+              prePub = deriveWireGuardPublicKeyBase64(prePriv);
+            }
+            isNewlyGenerated = true;
+          } else if (!prePub) {
+            prePub = deriveWireGuardPublicKeyBase64(prePriv);
+            isNewlyGenerated = true;
+          }
+
+          if (isNewlyGenerated || !wgCloudSynced) {
+            setWgPrivateKey(prePriv);
+            setWgPublicKey(prePub);
+            await Promise.all([
+              cloudSaveTenantVpnRecord(tenantUuid, {
+                vpnPass: safeRtrPass,
+                vpnClientPass: safeCliPass,
+                routerUser: vpnIdentity.routerUser,
+                clientUser: vpnIdentity.clientUser,
+                cleanId: vpnIdentity.cleanId,
+                wgPrivateKey: prePriv,
+                wgPublicKey: prePub,
+                wgServerPublicKey: srvKey,
+                vpnSubnet: wgSubnet,
+                wgSubnet,
+                wgAddress: safeWgAddress,
+              }),
+              prePub ? cloudSaveTenantWgPublicKey(tenantUuid, prePub) : Promise.resolve({ ok: true }),
+            ]);
+            setWgCloudSynced(true);
+            // Allow 1.5s for VPS WireGuard daemon to register newly uploaded wgPublicKey peer
+            await new Promise((resolve) => window.setTimeout(resolve, 1500));
+          }
+
           const result = await connectNativeWireGuard({
-            privateKey: safeWgPrivateKey,
+            privateKey: prePriv,
             address: safeWgAddress,
             serverPublicKey: srvKey,
             endpoint: WG_ENDPOINT,
             allowedIps: WG_ALLOWED_IPS,
             dns: '1.1.1.1',
           });
-          const resolvedPriv = result.privateKey || safeWgPrivateKey;
+          const resolvedPriv = result.privateKey || prePriv;
           const resolvedPub =
-            result.publicKey || wgPublicKey || deriveWireGuardPublicKeyBase64(resolvedPriv);
+            result.publicKey || prePub || deriveWireGuardPublicKeyBase64(resolvedPriv);
           setWgPrivateKey(resolvedPriv);
           setWgPublicKey(resolvedPub);
-          await Promise.all([
-            cloudSaveTenantVpnRecord(tenantUuid, {
-              vpnPass: safeRtrPass,
-              vpnClientPass: safeCliPass,
-              routerUser: vpnIdentity.routerUser,
-              clientUser: vpnIdentity.clientUser,
-              cleanId: vpnIdentity.cleanId,
-              wgPrivateKey: resolvedPriv,
-              wgPublicKey: resolvedPub,
-              wgServerPublicKey: srvKey,
-              wgSubnet,
-              wgAddress: safeWgAddress,
-            }),
-            resolvedPub ? cloudSaveTenantWgPublicKey(tenantUuid, resolvedPub) : Promise.resolve({ ok: true }),
-          ]);
+          if (resolvedPub !== prePub) {
+            await Promise.all([
+              cloudSaveTenantVpnRecord(tenantUuid, {
+                vpnPass: safeRtrPass,
+                vpnClientPass: safeCliPass,
+                routerUser: vpnIdentity.routerUser,
+                clientUser: vpnIdentity.clientUser,
+                cleanId: vpnIdentity.cleanId,
+                wgPrivateKey: resolvedPriv,
+                wgPublicKey: resolvedPub,
+                wgServerPublicKey: srvKey,
+                vpnSubnet: wgSubnet,
+                wgSubnet,
+                wgAddress: safeWgAddress,
+              }),
+              cloudSaveTenantWgPublicKey(tenantUuid, resolvedPub),
+            ]);
+          }
           setClientVpnStatus('connected');
           setVpnBridgeNotice(
             lang === 'ar'

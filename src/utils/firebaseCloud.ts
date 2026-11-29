@@ -995,6 +995,7 @@ export interface TenantVpnRecord {
   wgPrivateKey?: string;
   wgPublicKey?: string;
   wgServerPublicKey?: string;
+  vpnSubnet?: number;
   wgSubnet?: number;
   wgAddress?: string;
   updatedAt?: number;
@@ -1004,6 +1005,21 @@ export interface TenantVpnRecord {
 export function getTenantUserCloudUrl(tenantUuid: string): string {
   const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
   return `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}.json`;
+}
+
+export async function cloudFetchAllTenantUidsShallow(): Promise<string[]> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/users.json?shallow=true`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return [];
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return [];
+    return Object.keys(raw).sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
 }
 
 export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<TenantVpnRecord> {
@@ -1032,8 +1048,14 @@ export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<Ten
       typeof raw.wgServerPublicKey === 'string' && raw.wgServerPublicKey.trim()
         ? raw.wgServerPublicKey.trim()
         : undefined;
+    const vpnSubnet =
+      typeof raw.vpnSubnet === 'number' && Number.isFinite(raw.vpnSubnet)
+        ? raw.vpnSubnet
+        : undefined;
     const wgSubnet =
-      typeof raw.wgSubnet === 'number' && Number.isFinite(raw.wgSubnet) ? raw.wgSubnet : undefined;
+      typeof raw.wgSubnet === 'number' && Number.isFinite(raw.wgSubnet)
+        ? raw.wgSubnet
+        : vpnSubnet;
     const wgAddress =
       typeof raw.wgAddress === 'string' && raw.wgAddress.trim() ? raw.wgAddress.trim() : undefined;
 
@@ -1044,6 +1066,7 @@ export async function cloudFetchTenantVpnRecord(tenantUuid: string): Promise<Ten
       wgPrivateKey,
       wgPublicKey,
       wgServerPublicKey,
+      vpnSubnet,
       wgSubnet,
       wgAddress,
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
@@ -1067,13 +1090,16 @@ export async function cloudSaveTenantVpnRecord(
     wgPrivateKey?: string;
     wgPublicKey?: string;
     wgServerPublicKey?: string;
+    vpnSubnet?: number;
     wgSubnet?: number;
     wgAddress?: string;
   }
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const resolvedSubnet = payload.vpnSubnet ?? payload.wgSubnet;
     const bodyPayload: Record<string, unknown> = {
       ...payload,
+      ...(resolvedSubnet !== undefined ? { vpnSubnet: resolvedSubnet, wgSubnet: resolvedSubnet } : {}),
       updatedAt: Date.now(),
     };
     Object.keys(bodyPayload).forEach((k) => {

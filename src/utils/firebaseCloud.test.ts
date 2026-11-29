@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FIREBASE_RTDB_URL,
+  cloudFetchAllTenantUidsShallow,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
   cloudFetchRouterTopology,
@@ -420,6 +421,9 @@ test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPubli
       directWgPublicKey = JSON.parse(String(init?.body || '""'));
       return new Response(JSON.stringify(directWgPublicKey), { status: 200 });
     }
+    if (url.endsWith('/users.json?shallow=true') && method === 'GET') {
+      return new Response(JSON.stringify({ 'tenant-wg-0': true, 'tenant-wg-1': true }), { status: 200 });
+    }
     if (url.endsWith('/users/tenant-wg-1.json') && method === 'PATCH') {
       tenantRecord = JSON.parse(String(init?.body || '{}'));
       return new Response(JSON.stringify(tenantRecord), { status: 200 });
@@ -431,6 +435,9 @@ test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPubli
   }) as typeof fetch;
 
   try {
+    const uids = await cloudFetchAllTenantUidsShallow();
+    assert.deepEqual(uids, ['tenant-wg-0', 'tenant-wg-1']);
+
     const saveSys = await cloudSaveSystemWireGuardConfig('PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=');
     assert.equal(saveSys.ok, true);
 
@@ -446,7 +453,7 @@ test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPubli
       cleanId: 'tenantwg1',
       wgPrivateKey: 'PRIV_KEY_BASE64==',
       wgPublicKey: 'PUB_KEY_BASE64==',
-      wgSubnet: 18,
+      vpnSubnet: 18,
       wgAddress: '10.201.18.2/32',
     });
     assert.equal(saveTenant.ok, true);
@@ -457,6 +464,7 @@ test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPubli
 
     const fetchTenant = await cloudFetchTenantVpnRecord('tenant-wg-1');
     assert.equal(fetchTenant.ok, true);
+    assert.equal(fetchTenant.vpnSubnet, 18);
     assert.equal(fetchTenant.wgSubnet, 18);
     assert.equal(fetchTenant.wgAddress, '10.201.18.2/32');
     assert.equal(fetchTenant.wgPrivateKey, 'PRIV_KEY_BASE64==');

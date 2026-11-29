@@ -755,10 +755,12 @@ export function buildTenantL2tpClientEnableCommand(cfg: TenantL2tpClientConfig):
     `# Shaban MikroCore | Tenant-Isolated L2TP VPN Client (${cfg.osVersion.toUpperCase()})`,
     `:do { /interface l2tp-client remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /interface l2tp-client remove [find name="MikroCore-VPN"] } on-error={}`,
+    `:do { /interface list member remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
     `/interface l2tp-client add name="MikroCore-VPN" connect-to=${server} user="${user}" password="${pass}" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"`,
+    `:do { /interface list member add list=LAN interface=MikroCore-VPN comment="MikroCore_VPN" } on-error={}`,
     `/ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN"`,
     `/ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN"`,
     `:do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}`,
@@ -774,6 +776,7 @@ export function buildTenantL2tpClientDisableCommand(): string {
   return [
     `# Shaban MikroCore | Safe Rollback L2TP VPN (MikroCore_VPN Only)`,
     `:do { /interface l2tp-client remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /interface list member remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
@@ -1079,8 +1082,8 @@ export function deriveWireGuardPublicKeyBase64(privateKeyBase64: string): string
 }
 
 /**
- * Deterministically maps a tenant UUID into an isolated subnet octet (1..254)
- * matching `10.201.{subnet}.2/32`.
+ * Deterministically maps a tenant UUID into an isolated subnet octet (2..241)
+ * matching `10.201.{subnet}.2/32` when no explicit `vpnSubnet` is assigned yet.
  */
 export function deriveTenantWireGuardSubnet(tenantUuid: string): number {
   const { cleanId } = deriveTenantVpnIdentity(tenantUuid);
@@ -1089,7 +1092,31 @@ export function deriveTenantWireGuardSubnet(tenantUuid: string): number {
     hash ^= cleanId.charCodeAt(i);
     hash = Math.imul(hash, 16777619) >>> 0;
   }
-  return (hash % 254) + 1;
+  return 2 + (hash % 240);
+}
+
+/**
+ * Computes the tenant's 2..241 subnet from a sorted list of Firebase /users UIDs
+ * to match the VPS WireGuard peer allocator, falling back to deterministic hash.
+ */
+export function deriveTenantSubnetFromSortedUids(
+  tenantUuid: string,
+  allUids: string[]
+): number {
+  const safeUid = sanitizeCliToken(tenantUuid, 'tenant');
+  const sorted = Array.from(
+    new Set(
+      (allUids || [])
+        .map((u) => (u || '').trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const idx = sorted.findIndex((u) => u === safeUid || u === tenantUuid.trim());
+  if (idx >= 0) {
+    return 2 + (idx % 240);
+  }
+  return deriveTenantWireGuardSubnet(tenantUuid);
 }
 
 export function buildTenantWireGuardAddress(
@@ -1099,8 +1126,8 @@ export function buildTenantWireGuardAddress(
   const octet =
     typeof customSubnetOctet === 'number' &&
     Number.isFinite(customSubnetOctet) &&
-    customSubnetOctet >= 1 &&
-    customSubnetOctet <= 254
+    customSubnetOctet >= 2 &&
+    customSubnetOctet <= 241
       ? Math.floor(customSubnetOctet)
       : deriveTenantWireGuardSubnet(tenantUuid);
   return `10.201.${octet}.2/32`;

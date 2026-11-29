@@ -13,6 +13,7 @@ import {
   buildL2tpVpnEnableCommand,
   buildTenantWireGuardAddress,
   buildWireGuardQuickConfig,
+  deriveTenantSubnetFromSortedUids,
   deriveTenantWireGuardSubnet,
   deriveWireGuardPublicKeyBase64,
   detectNativeVpnBridge,
@@ -277,11 +278,13 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
     assert.match(cmd, /allow=mschap2/);
     assert.match(cmd, /disabled=no/);
     assert.match(cmd, /comment="MikroCore_VPN"/);
+    assert.match(cmd, /:do \{ \/interface list member add list=LAN interface=MikroCore-VPN comment="MikroCore_VPN" \} on-error=\{\}/);
     assert.match(cmd, /action=masquerade comment="MikroCore_VPN"/);
   }
 
   const rollback = buildTenantL2tpClientDisableCommand();
   assert.match(rollback, /\/interface l2tp-client remove \[find comment="MikroCore_VPN"\]/);
+  assert.match(rollback, /\/interface list member remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall nat remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
 });
@@ -382,13 +385,22 @@ test('APP_VERSION is v2.0.3, formatDurationHms formats HH:MM:SS, and detectNativ
   );
 });
 
-test('WireGuard tenant subnet, 10.201 address, RFC 7748 keypair derivation, and quick config builder', () => {
+test('WireGuard tenant subnet (2..241), sorted UID derivation, 10.201 address, RFC 7748 keypair, and config', () => {
   assert.equal(WG_SERVER_PUBLIC_KEY, 'PCc4kmHhuN3geEvc3n9dQOPnF1+dvp+BP06kvYwOinI=');
 
   const s1 = deriveTenantWireGuardSubnet('tenant-alpha-01');
   const s2 = deriveTenantWireGuardSubnet('tenant-alpha-01');
   assert.equal(s1, s2);
-  assert.ok(s1 >= 1 && s1 <= 254);
+  assert.ok(s1 >= 2 && s1 <= 241);
+
+  assert.equal(
+    deriveTenantSubnetFromSortedUids('uid-b', ['uid-c', 'uid-a', 'uid-b']),
+    3
+  );
+  assert.equal(
+    deriveTenantSubnetFromSortedUids('uid-a', ['uid-c', 'uid-a', 'uid-b']),
+    2
+  );
 
   assert.equal(buildTenantWireGuardAddress('tenant-alpha-01'), `10.201.${s1}.2/32`);
   assert.equal(buildTenantWireGuardAddress('tenant-alpha-01', 42), '10.201.42.2/32');
