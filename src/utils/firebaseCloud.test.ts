@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FIREBASE_RTDB_URL,
+  cloudBatchPatchRadiusCards,
   cloudFetchAllTenantUidsShallow,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
@@ -473,6 +474,56 @@ test('WireGuard system settings, 10.201 address, and /users/{tenantUuid}/wgPubli
     globalThis.fetch = originalFetch;
   }
 });
+
+test('cloudBatchPatchRadiusCards executes fast atomic PATCH to /radius_data/{tenantUuid}/cards.json', async () => {
+  const originalFetch = globalThis.fetch;
+  const patchCalls: Array<{ url: string; method: string; keys: string[] }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    patchCalls.push({ url, method, keys: Object.keys(body) });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const cardsMap: Record<string, import('../types/mikrocore').RadiusCloudCardRecord> = {};
+    for (let i = 0; i < 250; i += 1) {
+      cardsMap[`CARD_${i}`] = {
+        username: `CARD_${i}`,
+        password: `P${i}`,
+        package: 'Gold-8M',
+        service: 'hotspot',
+        status: 'new',
+        remaining_time_seconds: 86400,
+        remaining_data_bytes: 5_000_000_000,
+        expiration_date: '2027-01-01',
+        created_at: '2026-11-29T00:00:00.000Z',
+        updatedAt: Date.now(),
+      };
+    }
+
+    const res = await cloudBatchPatchRadiusCards('tenant-batch-1', cardsMap, 150);
+    assert.equal(res.ok, true);
+    assert.equal(res.count, 250);
+    assert.equal(res.batches, 2);
+    assert.equal(patchCalls.length, 2);
+    assert.equal(patchCalls[0].method, 'PATCH');
+    assert.equal(
+      patchCalls[0].url,
+      'https://shaban-mikrocore-default-rtdb.firebaseio.com/radius_data/tenant-batch-1/cards.json'
+    );
+    assert.equal(patchCalls[0].keys.length, 150);
+    assert.equal(patchCalls[1].keys.length, 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 
 
 

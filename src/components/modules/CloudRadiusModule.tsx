@@ -50,6 +50,7 @@ import { RadiusVouchersTab } from './radius/RadiusVouchersTab';
 import { RadiusPppoeTab } from './radius/RadiusPppoeTab';
 import { RadiusResellersTab } from './radius/RadiusResellersTab';
 import { RadiusReportsTab } from './radius/RadiusReportsTab';
+import { RadiusBackupImportPanel } from './radius/RadiusBackupImportPanel';
 
 interface CloudRadiusModuleProps {
   activeTab: RadiusModuleTabId;
@@ -134,6 +135,10 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
               cardDesign: remote.cardDesign
                 ? { ...prev.cardDesign, ...remote.cardDesign }
                 : prev.cardDesign,
+              cards:
+                remote.cards && typeof remote.cards === 'object' && !Array.isArray(remote.cards)
+                  ? remote.cards
+                  : prev.cards,
             };
             saveTenantRadiusData(tenantUuid, merged);
             return merged;
@@ -154,6 +159,38 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         return next;
       });
       void cloudSaveRadiusSection(tenantUuid, section, value);
+    },
+    [tenantUuid]
+  );
+
+  const handleImportedCards = useCallback(
+    (imported: {
+      vouchers: RadiusVoucher[];
+      cardsMap: Record<string, import('../../types/mikrocore').RadiusCloudCardRecord>;
+    }) => {
+      let nextVouchersSnapshot: RadiusVoucher[] = [];
+      setTenantData((prev) => {
+        const importedByCode = new Map(
+          imported.vouchers.map((v) => [v.code.trim().toLowerCase(), v])
+        );
+        const keptExisting = prev.vouchers.filter(
+          (v) => !importedByCode.has(v.code.trim().toLowerCase())
+        );
+        nextVouchersSnapshot = [...imported.vouchers, ...keptExisting].slice(0, 5000);
+        const next: RadiusTenantData = {
+          ...prev,
+          vouchers: nextVouchersSnapshot,
+          cards: {
+            ...(prev.cards || {}),
+            ...imported.cardsMap,
+          },
+        };
+        saveTenantRadiusData(tenantUuid, next);
+        return next;
+      });
+      if (nextVouchersSnapshot.length > 0) {
+        void cloudSaveRadiusSection(tenantUuid, 'vouchers', nextVouchersSnapshot);
+      }
     },
     [tenantUuid]
   );
@@ -370,6 +407,17 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           );
         })}
       </div>
+
+      {/* Backup & Bulk Import Panel (Excel & DMA) */}
+      <RadiusBackupImportPanel
+        lang={lang}
+        tenantUuid={tenantUuid}
+        plans={tenantData.plans}
+        vouchers={tenantData.vouchers}
+        subscribers={tenantData.subscribers}
+        cards={tenantData.cards}
+        onImportedCards={handleImportedCards}
+      />
 
       {/* Active Sub-Tab Content */}
       {activeTab === 'radius_setup' && (

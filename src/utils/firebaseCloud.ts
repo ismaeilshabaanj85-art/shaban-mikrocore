@@ -986,6 +986,67 @@ export async function cloudSaveRadiusSection<
   }
 }
 
+export async function cloudBatchPatchRadiusCards(
+  tenantUuid: string,
+  cardsMap: Record<string, import('../types/mikrocore').RadiusCloudCardRecord>,
+  chunkSize: number = 4000
+): Promise<{
+  ok: boolean;
+  count: number;
+  batches: number;
+  elapsedMs: number;
+  error?: string;
+}> {
+  const startedAt = Date.now();
+  const entries = Object.entries(cardsMap);
+  if (entries.length === 0) {
+    return { ok: true, count: 0, batches: 0, elapsedMs: 0 };
+  }
+
+  const endpoint = `${getRadiusTenantCloudBase(tenantUuid)}/cards.json`;
+  const effectiveChunk = Math.max(100, chunkSize);
+  const chunks: Array<Record<string, import('../types/mikrocore').RadiusCloudCardRecord>> = [];
+
+  for (let i = 0; i < entries.length; i += effectiveChunk) {
+    chunks.push(Object.fromEntries(entries.slice(i, i + effectiveChunk)));
+  }
+
+  try {
+    const results = await Promise.all(
+      chunks.map(async (chunk) => {
+        const res = await fetchWithTimeout(
+          endpoint,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(chunk),
+          },
+          25000
+        );
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return true;
+      })
+    );
+
+    return {
+      ok: results.every(Boolean),
+      count: entries.length,
+      batches: chunks.length,
+      elapsedMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      batches: chunks.length,
+      elapsedMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
 // === Tenant-Isolated VPN & WireGuard Credentials (/users/{tenantUuid}) ===
 
 export interface TenantVpnRecord {

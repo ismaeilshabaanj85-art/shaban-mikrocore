@@ -330,6 +330,23 @@ const GUIDE_CARDS: GuideCard[] = [
       'Click "Rollback / Remove Load Balancing 🛑" anytime to remove only Ismaeil_LB rules safely.',
     ],
   },
+  {
+    moduleId: 'radius_vouchers',
+    titleAr: '19. النسخ الاحتياطي ونقل البيانات للراديوس (تصدير / استيراد Excel & DMA) 📊',
+    titleEn: '19. Cloud RADIUS Backup & Bulk Migration (Excel & DMA) 📊',
+    summaryAr: 'تصدير نسخة احتياطية كاملة لجميع بطاقات ومشتركي الراديوس بصيغة Excel (.xlsx) أو DMA (.csv)، واستيراد آلاف البطاقات فورياً من أي نظام راديوس آخر.',
+    summaryEn: 'Export complete RADIUS cards/users to Excel (.xlsx) or DMA (.csv), and bulk-import thousands of cards atomically from external RADIUS systems.',
+    stepsAr: [
+      'في أعلى قسم الراديوس السحابي افتح لوحة "النسخ الاحتياطي ونقل البيانات (تصدير / استيراد)" واضغط "تصدير نسخة احتياطية Excel (.xlsx) 📊" أو "تصدير بصيغة DMA (.csv) 📄" لحفظ جميع البطاقات وتفاصيل الوقت والحصة وتاريخ الانتهاء على الويب أو الهاتف (APK).',
+      'لنقل بطاقات من راديوس آخر اختر تبويب "استيراد بصيغة DMA (.csv / .txt)" أو "استيراد من ملف Excel (.xlsx / .xls)" وارفع الملف أو الصق البيانات مع اختيار مطابقة الباقة التلقائية أو ربطها بباقة محددة.',
+      'اضغط "استيراد وحفظ فوري" ليتم رفع آلاف البطاقات ذرياً عبر PATCH إلى /radius_data/{tenantUuid}/cards خلال ثوانٍ وتفعيلها فوراً على خادم الراديوس 204.152.220.44.',
+    ],
+    stepsEn: [
+      'Open the "Backup & Data Migration (Export / Import)" panel in Cloud RADIUS and click Export Excel (.xlsx) or Export DMA (.csv) on Web or Android APK.',
+      'Switch between "Import DMA (.csv / .txt)" and "Import Excel (.xlsx / .xls)" to parse usernames, passwords, packages, remaining time/data, and expiry dates.',
+      'Click Atomic Bulk Import to sync thousands of cards via Firebase PATCH to /radius_data/{tenantUuid}/cards in seconds with immediate RADIUS server activation.',
+    ],
+  },
 ];
 
 const FAQS = [
@@ -402,7 +419,7 @@ export const UserGuideModule: React.FC<UserGuideModuleProps> = ({ lang, onNaviga
       {/* Guide Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredCards.map((card) => (
-          <div key={card.moduleId} className="noc-glass rounded-2xl p-5 flex flex-col justify-between gap-4">
+          <div key={`${card.moduleId}-${card.titleEn}`} className="noc-glass rounded-2xl p-5 flex flex-col justify-between gap-4">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="text-sm font-extrabold text-cyan-300">

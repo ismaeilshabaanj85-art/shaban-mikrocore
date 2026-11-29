@@ -773,6 +773,10 @@ export function loadTenantRadiusData(
     resellers: Array.isArray(existing.resellers) ? existing.resellers : seed.resellers,
     sessions: Array.isArray(existing.sessions) ? existing.sessions : seed.sessions,
     cardDesign: existing.cardDesign ? { ...seed.cardDesign, ...existing.cardDesign } : seed.cardDesign,
+    cards:
+      existing.cards && typeof existing.cards === 'object' && !Array.isArray(existing.cards)
+        ? existing.cards
+        : undefined,
   };
 }
 
@@ -780,13 +784,30 @@ export function saveTenantRadiusData(
   tenantUuid: string,
   data: import('../types/mikrocore').RadiusTenantData
 ): void {
-  localStorage.setItem(
-    getTenantStorageKey(tenantUuid, 'cloud_radius_v1'),
-    JSON.stringify({
-      ...data,
-      vouchers: data.vouchers.slice(0, 1000),
-      sessions: data.sessions.slice(0, 500),
-    })
-  );
+  const key = getTenantStorageKey(tenantUuid, 'cloud_radius_v1');
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        ...data,
+        vouchers: data.vouchers.slice(0, 5000),
+        sessions: data.sessions.slice(0, 500),
+      })
+    );
+  } catch {
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          ...data,
+          cards: undefined,
+          vouchers: data.vouchers.slice(0, 1000),
+          sessions: data.sessions.slice(0, 250),
+        })
+      );
+    } catch {
+      // Ignore storage quota overflow in restricted WebViews
+    }
+  }
 }
 

@@ -642,6 +642,27 @@ export interface RadiusCardDesignConfig {
   };
 }
 
+export interface RadiusBackupCardRow {
+  username: string;
+  password: string;
+  package: string;
+  service: 'hotspot' | 'pppoe' | 'both';
+  status: RadiusVoucherStatus;
+  remaining_time_seconds: number;
+  remaining_data_bytes: number;
+  expiration_date: string;
+  created_at: string;
+}
+
+export interface RadiusCloudCardRecord extends RadiusBackupCardRow {
+  planId?: string;
+  speedLabel?: string;
+  price?: number;
+  currency?: CurrencyCode;
+  paymentType?: 'cash' | 'debt';
+  updatedAt: number;
+}
+
 export interface RadiusTenantData {
   setup: RadiusSetupState;
   plans: RadiusPlan[];
@@ -650,6 +671,7 @@ export interface RadiusTenantData {
   resellers: RadiusReseller[];
   sessions: RadiusSessionLog[];
   cardDesign: RadiusCardDesignConfig;
+  cards?: Record<string, RadiusCloudCardRecord>;
 }
 
 // === Tenant-Isolated VPN & Ismaeil's Method Load Balancing ===

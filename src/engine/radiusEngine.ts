@@ -1,6 +1,8 @@
 import {
   CurrencyCode,
+  RadiusBackupCardRow,
   RadiusCardDesignConfig,
+  RadiusCloudCardRecord,
   RadiusDurationUnit,
   RadiusPlan,
   RadiusPppoeSubscriber,
@@ -9,6 +11,7 @@ import {
   RadiusSetupState,
   RadiusTenantData,
   RadiusVoucher,
+  RadiusVoucherStatus,
   RouterOSVersion,
   SystemRadiusSettings,
 } from '../types/mikrocore';
@@ -628,3 +631,592 @@ export function createSeedRadiusTenantData(
     cardDesign: createDefaultRadiusCardDesign(networkName, supportPhone),
   };
 }
+
+// === Cloud RADIUS Backup, DMA CSV & Excel Bulk Import Engine ===
+
+export function sanitizeFirebaseCardKey(username: string): string {
+  const cleaned = String(username || '')
+    .trim()
+    .replace(/[.$#[\]/\s\u0000-\u001f\u007f]+/g, '_');
+  return cleaned || `card_${Date.now()}`;
+}
+
+export function parseFlexibleDurationSeconds(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.round(raw));
+  }
+  const str = String(raw ?? '').trim().toLowerCase();
+  if (!str) return 0;
+
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    return Math.max(0, Math.round(Number(str)));
+  }
+
+  // RouterOS / DMA style: "1d 02:30:00" or "02:30:00"
+  const hmsMatch = str.match(/^(?:(\d+)\s*d\s*)?(\d{1,3}):(\d{1,2}):(\d{1,2})$/);
+  if (hmsMatch) {
+    const days = Number(hmsMatch[1] || 0);
+    const hrs = Number(hmsMatch[2] || 0);
+    const mins = Number(hmsMatch[3] || 0);
+    const secs = Number(hmsMatch[4] || 0);
+    return Math.max(0, days * 86400 + hrs * 3600 + mins * 60 + secs);
+  }
+
+  // Human duration: "30d", "24h", "2w", "1mo"
+  const unitMatch = str.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|w|wk|mo|month|months)$/);
+  if (unitMatch) {
+    const val = Number(unitMatch[1]);
+    const unit = unitMatch[2];
+    if (unit.startsWith('mo')) return Math.round(val * 30 * 86400);
+    if (unit.startsWith('w')) return Math.round(val * 7 * 86400);
+    if (unit.startsWith('d')) return Math.round(val * 86400);
+    if (unit.startsWith('h')) return Math.round(val * 3600);
+    if (unit.startsWith('m')) return Math.round(val * 60);
+    return Math.round(val);
+  }
+
+  return 0;
+}
+
+export function parseFlexibleBytes(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.round(raw));
+  }
+  const str = String(raw ?? '').trim().toLowerCase();
+  if (!str) return 0;
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    return Math.max(0, Math.round(Number(str)));
+  }
+
+  const match = str.match(/^(\d+(?:\.\d+)?)\s*(b|k|kb|m|mb|g|gb|t|tb)$/);
+  if (!match) return 0;
+  const val = Number(match[1]);
+  const unit = match[2];
+  if (unit.startsWith('t')) return Math.round(val * 1024 ** 4);
+  if (unit.startsWith('g')) return Math.round(val * 1024 ** 3);
+  if (unit.startsWith('m')) return Math.round(val * 1024 ** 2);
+  if (unit.startsWith('k')) return Math.round(val * 1024);
+  return Math.round(val);
+}
+
+export function normalizeImportedStatus(raw: unknown): RadiusVoucherStatus {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return 'new';
+  if (s === '0' || s === 'false' || s.includes('block') || s.includes('disabl') || s.includes('محظور')) {
+    return 'blocked';
+  }
+  if (s.includes('expir') || s.includes('منته')) {
+    return 'expired';
+  }
+  if (s === 'new' || s === 'unused' || s.includes('جديد')) {
+    return 'new';
+  }
+  if (s === '1' || s === 'true' || s.includes('activ') || s.includes('enabl') || s.includes('online') || s.includes('شغال')) {
+    return 'active';
+  }
+  return 'new';
+}
+
+export function buildRadiusExportRows(params: {
+  vouchers: RadiusVoucher[];
+  subscribers?: RadiusPppoeSubscriber[];
+  cards?: Record<string, RadiusCloudCardRecord>;
+  nowMs?: number;
+}): RadiusBackupCardRow[] {
+  const { vouchers, subscribers = [], cards = {}, nowMs = Date.now() } = params;
+  const rowsByUsername = new Map<string, RadiusBackupCardRow>();
+
+  for (const v of vouchers) {
+    const username = (v.code || '').trim();
+    if (!username) continue;
+    const totalDataBytes = v.dataQuotaGb > 0 ? Math.round(v.dataQuotaGb * 1024 ** 3) : 0;
+    const remainingDataBytes =
+      totalDataBytes > 0 ? Math.max(0, totalDataBytes - Math.max(0, Number(v.usedBytes) || 0)) : 0;
+    const remainingTimeSeconds = Math.max(
+      0,
+      (Number(v.durationSeconds) || 0) - Math.max(0, Number(v.uptimeSeconds) || 0)
+    );
+
+    rowsByUsername.set(username.toLowerCase(), {
+      username,
+      password: v.password || v.code,
+      package: v.planName || 'Default',
+      service: v.serviceMode || 'hotspot',
+      status: v.status || 'new',
+      remaining_time_seconds: remainingTimeSeconds,
+      remaining_data_bytes: remainingDataBytes,
+      expiration_date: v.expiresAt || '',
+      created_at: v.createdAt || new Date(nowMs).toISOString(),
+    });
+  }
+
+  for (const sub of subscribers) {
+    const username = (sub.username || '').trim();
+    if (!username) continue;
+    const key = username.toLowerCase();
+    if (rowsByUsername.has(key)) continue;
+
+    const expiryMs = sub.expiryDate ? Date.parse(sub.expiryDate) : NaN;
+    const remainingTimeSeconds = Number.isFinite(expiryMs)
+      ? Math.max(0, Math.floor((expiryMs - nowMs) / 1000))
+      : 0;
+    const status: RadiusVoucherStatus = sub.disabled
+      ? 'blocked'
+      : Number.isFinite(expiryMs) && expiryMs < nowMs
+      ? 'expired'
+      : sub.isOnline
+      ? 'active'
+      : 'new';
+
+    rowsByUsername.set(key, {
+      username,
+      password: sub.password || sub.username,
+      package: sub.planName || 'PPPoE',
+      service: 'pppoe',
+      status,
+      remaining_time_seconds: remainingTimeSeconds,
+      remaining_data_bytes: 0,
+      expiration_date: sub.expiryDate || '',
+      created_at: sub.createdAt || new Date(nowMs).toISOString(),
+    });
+  }
+
+  for (const card of Object.values(cards || {})) {
+    if (!card || !card.username) continue;
+    const username = String(card.username).trim();
+    if (!username) continue;
+    const key = username.toLowerCase();
+    if (rowsByUsername.has(key)) continue;
+    rowsByUsername.set(key, {
+      username,
+      password: card.password || username,
+      package: card.package || 'Default',
+      service: card.service || 'hotspot',
+      status: card.status || 'new',
+      remaining_time_seconds: Math.max(0, Number(card.remaining_time_seconds) || 0),
+      remaining_data_bytes: Math.max(0, Number(card.remaining_data_bytes) || 0),
+      expiration_date: card.expiration_date || '',
+      created_at: card.created_at || new Date(nowMs).toISOString(),
+    });
+  }
+
+  return Array.from(rowsByUsername.values());
+}
+
+function escapeCsvCell(value: string | number): string {
+  const s = String(value ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function serializeRadiusDmaCsv(rows: RadiusBackupCardRow[]): string {
+  const headers = [
+    'username',
+    'password',
+    'package',
+    'service',
+    'status',
+    'remaining_time_seconds',
+    'remaining_data_bytes',
+    'expiration_date',
+    'created_at',
+  ];
+  const lines = [headers.join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        escapeCsvCell(r.username),
+        escapeCsvCell(r.password),
+        escapeCsvCell(r.package),
+        escapeCsvCell(r.service),
+        escapeCsvCell(r.status),
+        escapeCsvCell(r.remaining_time_seconds),
+        escapeCsvCell(r.remaining_data_bytes),
+        escapeCsvCell(r.expiration_date),
+        escapeCsvCell(r.created_at),
+      ].join(',')
+    );
+  }
+  return lines.join('\n');
+}
+
+function splitDelimitedLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+      continue;
+    }
+    if (!inQuotes && ch === delimiter) {
+      result.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function detectDelimiter(sampleLine: string): string {
+  const candidates = [',', ';', '\t', '|', ':'];
+  let best = ',';
+  let bestCount = 0;
+  for (const delim of candidates) {
+    const count = sampleLine.split(delim).length - 1;
+    if (count > bestCount) {
+      bestCount = count;
+      best = delim;
+    }
+  }
+  return best;
+}
+
+const KNOWN_HEADER_TOKENS = new Set([
+  'username',
+  'user',
+  'name',
+  'card',
+  'code',
+  'pin',
+  'serial',
+  'login',
+  'password',
+  'pass',
+  'pwd',
+  'secret',
+  'package',
+  'profile',
+  'plan',
+  'planname',
+  'srvid',
+  'srvname',
+  'group',
+  'groupname',
+  'service',
+  'servicemode',
+  'status',
+  'state',
+  'enableuser',
+  'enabled',
+  'timeleft',
+  'remainingtimeseconds',
+  'uptimelimit',
+  'sessiontimeout',
+  'trafficleft',
+  'remainingdatabytes',
+  'downlimit',
+  'datalimit',
+  'expiration',
+  'expirationdate',
+  'expiresat',
+  'expiry',
+  'createdon',
+  'createdat',
+  'اسمالمستخدم',
+  'الكود',
+  'كلمةالمرور',
+  'الباقة',
+]);
+
+function normalizeHeaderKey(raw: string): string {
+  return String(raw || '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+export function parseDmaDelimitedText(text: string): Record<string, string>[] {
+  const cleanText = String(text || '').replace(/^\uFEFF/, '');
+  const lines = cleanText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+
+  if (lines.length === 0) return [];
+
+  const delimiter = detectDelimiter(lines[0]);
+  const firstCells = splitDelimitedLine(lines[0], delimiter);
+  const hasHeader = firstCells.some((cell) => KNOWN_HEADER_TOKENS.has(normalizeHeaderKey(cell)));
+
+  if (hasHeader) {
+    const headers = firstCells.map((h) => h.trim());
+    const out: Record<string, string>[] = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const cells = splitDelimitedLine(lines[i], delimiter);
+      if (cells.every((c) => !c)) continue;
+      const obj: Record<string, string> = {};
+      headers.forEach((header, idx) => {
+        if (header) {
+          obj[header] = cells[idx] ?? '';
+        }
+      });
+      out.push(obj);
+    }
+    return out;
+  }
+
+  // Headerless DMA / voucher list fallback:
+  // Supports: "CODE" OR "USER,PASS,PACKAGE,TIME,DATA,EXPIRY" OR "USER:PASS"
+  return lines.map((line) => {
+    const lineDelim = detectDelimiter(line);
+    const cells = lineDelim === ',' && !line.includes(',') ? [line] : splitDelimitedLine(line, lineDelim);
+    return {
+      username: cells[0] || '',
+      password: cells[1] || cells[0] || '',
+      package: cells[2] || '',
+      remaining_time_seconds: cells[3] || '',
+      remaining_data_bytes: cells[4] || '',
+      expiration_date: cells[5] || '',
+    };
+  });
+}
+
+function pickField(row: Record<string, unknown>, aliases: string[]): unknown {
+  const normalizedEntries = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(row)) {
+    normalizedEntries.set(normalizeHeaderKey(k), v);
+  }
+  for (const alias of aliases) {
+    const norm = normalizeHeaderKey(alias);
+    if (normalizedEntries.has(norm)) {
+      const val = normalizedEntries.get(norm);
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        return val;
+      }
+    }
+  }
+  return '';
+}
+
+export function normalizeImportedCardRows(params: {
+  rawRows: Record<string, unknown>[];
+  plans: RadiusPlan[];
+  overridePlanId?: string;
+  nowIso?: string;
+}): {
+  rows: RadiusBackupCardRow[];
+  vouchers: RadiusVoucher[];
+  cardsMap: Record<string, RadiusCloudCardRecord>;
+  skippedCount: number;
+} {
+  const { rawRows, plans, overridePlanId, nowIso = new Date().toISOString() } = params;
+  const nowMs = Date.parse(nowIso) || Date.now();
+  const overridePlan = overridePlanId
+    ? plans.find((p) => p.id === overridePlanId) || null
+    : null;
+  const fallbackPlan = overridePlan || plans[0] || null;
+
+  const rows: RadiusBackupCardRow[] = [];
+  const vouchers: RadiusVoucher[] = [];
+  const cardsMap: Record<string, RadiusCloudCardRecord> = {};
+  const seen = new Set<string>();
+  let skippedCount = 0;
+
+  for (let idx = 0; idx < rawRows.length; idx += 1) {
+    const raw = rawRows[idx];
+    if (!raw || typeof raw !== 'object') {
+      skippedCount += 1;
+      continue;
+    }
+
+    const rawUsername = pickField(raw, [
+      'username',
+      'user',
+      'name',
+      'card',
+      'code',
+      'pin',
+      'serial',
+      'login',
+      'اسم المستخدم',
+      'الكود',
+    ]);
+    const username = sanitizeInput(String(rawUsername || '')).trim();
+    if (!username) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const lowerUser = username.toLowerCase();
+    if (seen.has(lowerUser)) {
+      skippedCount += 1;
+      continue;
+    }
+    seen.add(lowerUser);
+
+    const rawPass = pickField(raw, ['password', 'pass', 'pwd', 'secret', 'كلمة المرور', 'كلمة السر']);
+    const password = String(rawPass || '').trim() || username;
+
+    const rawPkg = pickField(raw, [
+      'package',
+      'profile',
+      'plan',
+      'planname',
+      'package/service',
+      'srvid',
+      'srvname',
+      'group',
+      'groupname',
+      'الباقة',
+      'البروفايل',
+    ]);
+    const importedPkgName = String(rawPkg || '').trim();
+
+    const matchedPlan = overridePlan
+      ? overridePlan
+      : plans.find(
+          (p) =>
+            importedPkgName &&
+            (p.name.trim().toLowerCase() === importedPkgName.toLowerCase() ||
+              p.id.toLowerCase() === importedPkgName.toLowerCase())
+        ) || fallbackPlan;
+
+    const packageName = overridePlan
+      ? overridePlan.name
+      : importedPkgName || matchedPlan?.name || 'Imported';
+
+    const rawService = String(
+      pickField(raw, ['service', 'servicemode', 'type', 'الخدمة']) || ''
+    )
+      .trim()
+      .toLowerCase();
+    const service: 'hotspot' | 'pppoe' | 'both' =
+      rawService === 'pppoe'
+        ? 'pppoe'
+        : rawService === 'both'
+        ? 'both'
+        : matchedPlan?.serviceMode || 'hotspot';
+
+    const status = normalizeImportedStatus(
+      pickField(raw, ['status', 'state', 'enableuser', 'enabled', 'active', 'الحالة'])
+    );
+
+    const rawTime = pickField(raw, [
+      'remaining_time_seconds',
+      'timeleft',
+      'uptime_limit',
+      'session_timeout',
+      'max_uptime',
+      'limit_uptime',
+      'duration_seconds',
+      'الوقت المتبقي',
+    ]);
+    const parsedTime = parseFlexibleDurationSeconds(rawTime);
+    const planDurationSec = matchedPlan
+      ? computeDurationSeconds(matchedPlan.durationValue, matchedPlan.durationUnit)
+      : 86400;
+    const remainingTimeSeconds =
+      String(rawTime ?? '').trim() !== '' ? parsedTime : planDurationSec;
+
+    const rawData = pickField(raw, [
+      'remaining_data_bytes',
+      'trafficleft',
+      'downlimit',
+      'datalimit',
+      'quota_bytes',
+      'bytes_left',
+      'data_quota_bytes',
+      'الحصة المتبقية',
+    ]);
+    const parsedDataBytes = parseFlexibleBytes(rawData);
+    const planDataBytes =
+      matchedPlan && matchedPlan.dataQuotaGb > 0
+        ? Math.round(matchedPlan.dataQuotaGb * 1024 ** 3)
+        : 0;
+    const remainingDataBytes =
+      String(rawData ?? '').trim() !== '' ? parsedDataBytes : planDataBytes;
+
+    const rawExpiry = pickField(raw, [
+      'expiration_date',
+      'expiration',
+      'expires_at',
+      'expires',
+      'expiry',
+      'valid_until',
+      'تاريخ الانتهاء',
+    ]);
+    const expirationDate = String(rawExpiry || '').trim();
+
+    const rawCreated = pickField(raw, ['created_at', 'createdon', 'created', 'date', 'تاريخ الإنشاء']);
+    const createdAt = String(rawCreated || '').trim() || nowIso;
+
+    const row: RadiusBackupCardRow = {
+      username,
+      password,
+      package: packageName,
+      service,
+      status,
+      remaining_time_seconds: remainingTimeSeconds,
+      remaining_data_bytes: remainingDataBytes,
+      expiration_date: expirationDate,
+      created_at: createdAt,
+    };
+    rows.push(row);
+
+    const firebaseKey = sanitizeFirebaseCardKey(username);
+    const speedLabel = matchedPlan
+      ? `${matchedPlan.downloadMbps}M/${matchedPlan.uploadMbps}M`
+      : '4M/2M';
+
+    cardsMap[firebaseKey] = {
+      ...row,
+      planId: matchedPlan?.id,
+      speedLabel,
+      price: matchedPlan?.price ?? 0,
+      currency: matchedPlan?.currency ?? 'USD',
+      paymentType: 'cash',
+      updatedAt: nowMs,
+    };
+
+    const dataQuotaGb =
+      remainingDataBytes > 0
+        ? Number((remainingDataBytes / 1024 ** 3).toFixed(3))
+        : matchedPlan?.dataQuotaGb ?? 0;
+
+    vouchers.push({
+      id: `imp_${firebaseKey}_${idx}`,
+      code: username,
+      password,
+      usernameOnly: password === username,
+      planId: matchedPlan?.id || 'imported',
+      planName: packageName,
+      serviceMode: service,
+      speedLabel,
+      validityMode: matchedPlan?.validityMode || 'calendar',
+      durationLabelAr:
+        remainingTimeSeconds >= 86400
+          ? `${Math.max(1, Math.round(remainingTimeSeconds / 86400))} يوم`
+          : `${Math.max(1, Math.round(remainingTimeSeconds / 3600))} ساعة`,
+      durationLabelEn:
+        remainingTimeSeconds >= 86400
+          ? `${Math.max(1, Math.round(remainingTimeSeconds / 86400))}d`
+          : `${Math.max(1, Math.round(remainingTimeSeconds / 3600))}h`,
+      durationSeconds: remainingTimeSeconds || planDurationSec,
+      dataQuotaGb,
+      price: matchedPlan?.price ?? 0,
+      currency: matchedPlan?.currency ?? 'USD',
+      paymentType: 'cash',
+      status,
+      usedBytes: 0,
+      uptimeSeconds: 0,
+      expiresAt: expirationDate || undefined,
+      createdAt,
+    });
+  }
+
+  return { rows, vouchers, cardsMap, skippedCount };
+}
+

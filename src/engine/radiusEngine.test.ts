@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
   buildRadiusCoaKickScript,
+  buildRadiusExportRows,
   buildRadiusLinkScript,
   buildRadiusUnlinkScript,
   buildSubscriberWhatsAppReminderUrl,
@@ -12,6 +13,12 @@ import {
   createSeedRadiusTenantData,
   generateRadiusVoucherBatch,
   getSubscriberLifecycleStatus,
+  normalizeImportedCardRows,
+  parseDmaDelimitedText,
+  parseFlexibleBytes,
+  parseFlexibleDurationSeconds,
+  sanitizeFirebaseCardKey,
+  serializeRadiusDmaCsv,
 } from './radiusEngine';
 
 test('RADIUS Link & Unlink scripts strictly preserve existing RADIUS entries and local secrets', () => {
@@ -150,3 +157,75 @@ test('RADIUS KPIs, duration, rate-limit, and subscriber lifecycle compute accura
   assert.equal(waUrl.startsWith('https://wa.me/963944123456?text='), true);
   assert.equal(decodeURIComponent(waUrl).includes('ppp_ahmad'), true);
 });
+
+test('RADIUS export rows & DMA CSV serialize/parse round-trip cleanly with Excel & DMA aliases', () => {
+  const seed = createSeedRadiusTenantData('tenant-backup');
+  const exportRows = buildRadiusExportRows({
+    vouchers: seed.vouchers,
+    subscribers: seed.subscribers,
+    nowMs: Date.UTC(2026, 10, 28, 12, 0, 0),
+  });
+
+  // 3 seed vouchers + 3 seed PPPoE subscribers
+  assert.equal(exportRows.length, 6);
+  const firstVoucher = exportRows.find((r) => r.username === seed.vouchers[0].code);
+  assert.ok(firstVoucher);
+  assert.equal(firstVoucher.remaining_time_seconds, seed.vouchers[0].durationSeconds);
+  assert.equal(firstVoucher.remaining_data_bytes > 0, true);
+
+  const csv = serializeRadiusDmaCsv(exportRows);
+  assert.equal(csv.startsWith('username,password,package,service,status,remaining_time_seconds,remaining_data_bytes,expiration_date,created_at'), true);
+
+  const reparsed = parseDmaDelimitedText(csv);
+  assert.equal(reparsed.length, 6);
+  const normalized = normalizeImportedCardRows({
+    rawRows: reparsed,
+    plans: seed.plans,
+  });
+  assert.equal(normalized.rows.length, 6);
+  assert.equal(Object.keys(normalized.cardsMap).length, 6);
+});
+
+test('DMA CSV/TXT & Excel aliases parse time, data quota, headerless lists, and sanitize Firebase keys', () => {
+  const seed = createSeedRadiusTenantData('tenant-import');
+  const dmaCsv = [
+    'user;pass;srvid;enableuser;timeleft;trafficleft;expiration',
+    'card.01#test;sec123;Gold-8M;1;1d 02:00:00;10GB;2027-02-01',
+    'card_02;sec456;UnknownPkg;0;3600;500MB;2027-03-01',
+    'card_02;dup;UnknownPkg;0;3600;500MB;2027-03-01',
+  ].join('\n');
+
+  const parsedDma = parseDmaDelimitedText(dmaCsv);
+  assert.equal(parsedDma.length, 3);
+
+  const normalized = normalizeImportedCardRows({
+    rawRows: parsedDma,
+    plans: seed.plans,
+  });
+  assert.equal(normalized.rows.length, 2);
+  assert.equal(normalized.skippedCount, 1);
+  assert.equal(normalized.rows[0].remaining_time_seconds, 86400 + 7200);
+  assert.equal(normalized.rows[0].remaining_data_bytes, 10 * 1024 ** 3);
+  assert.equal(normalized.rows[0].status, 'active');
+  assert.equal(normalized.rows[1].status, 'blocked');
+  assert.equal(normalized.rows[1].remaining_data_bytes, 500 * 1024 ** 2);
+
+  const sanitizedKey = sanitizeFirebaseCardKey('card.01#test');
+  assert.equal(/[.$#[\]/]/.test(sanitizedKey), false);
+  assert.ok(normalized.cardsMap[sanitizedKey]);
+
+  // Headerless TXT lines & override package test
+  const headerless = parseDmaDelimitedText('PIN1001:PASS1\nPIN1002\n');
+  const overrideRes = normalizeImportedCardRows({
+    rawRows: headerless,
+    plans: seed.plans,
+    overridePlanId: seed.plans[1].id,
+  });
+  assert.equal(overrideRes.rows.length, 2);
+  assert.equal(overrideRes.rows[0].package, seed.plans[1].name);
+  assert.equal(overrideRes.rows[1].password, 'PIN1002');
+
+  assert.equal(parseFlexibleDurationSeconds('48h'), 48 * 3600);
+  assert.equal(parseFlexibleBytes('2.5G'), Math.round(2.5 * 1024 ** 3));
+});
+
