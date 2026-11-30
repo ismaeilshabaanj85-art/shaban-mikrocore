@@ -67,6 +67,7 @@ interface LiveNocDashboardProps {
   tenantUuid?: string;
   liveTelemetry?: RouterCloudTelemetry | null;
   liveInventory?: RouterCloudInventory | null;
+  routerSerial?: string | null;
   nocAlerts?: NocAlertItem[];
   onInventoryUpdated?: (inv: RouterCloudInventory) => void;
   onQuickBackup: () => void;
@@ -297,6 +298,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   tenantUuid,
   liveTelemetry,
   liveInventory,
+  routerSerial,
   nocAlerts = [],
   onInventoryUpdated,
   onQuickBackup,
@@ -641,13 +643,31 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
               {lang === 'ar' ? 'لوحة القيادة الحية (NOC)' : 'Live NOC Telemetry Dashboard'}
             </span>
           </h2>
-          <p className="mt-1 text-xs text-slate-400">
-            {activeRouter.name} · {liveTelemetry?.board || activeRouter.model}
-            {liveTelemetry?.version ? ` · v${liveTelemetry.version}` : ''} · Uptime:{' '}
-            <span className="font-mono text-cyan-300" dir="ltr">
-              {telemetry.uptime}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+            <span>
+              {activeRouter.name} · {liveTelemetry?.board || activeRouter.model}
+              {liveTelemetry?.version ? ` · v${liveTelemetry.version}` : ''} · Uptime:{' '}
+              <span className="font-mono text-cyan-300" dir="ltr">
+                {telemetry.uptime}
+              </span>
             </span>
-          </p>
+            <span
+              data-testid="noc-router-serial"
+              className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/25 bg-[#050A18]/80 px-2 py-0.5 text-[11px] font-mono text-cyan-300"
+              dir="ltr"
+            >
+              <span className="text-slate-400">Serial Number:</span>
+              <span className="font-bold">
+                {routerSerial ||
+                  liveTelemetry?.serialNumber ||
+                  (mode === 'sandbox'
+                    ? 'RB-SNDBX-9A4F'
+                    : lang === 'ar'
+                    ? 'بانتظار الربط'
+                    : 'Not Bound')}
+              </span>
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

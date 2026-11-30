@@ -1,10 +1,9 @@
-export const SUPER_ADMIN_USERNAME = 'ismaeil';
-// SHA-256 digest of Super Admin password
-export const SUPER_ADMIN_PASSWORD_HASH =
-  '2aa4e664c7b19d8f0b430f06bd40348e1b7f1962da1b14af7718d2432782d66a';
-
 export const MAX_LOGIN_ATTEMPTS = 5;
 export const LOCKOUT_DURATION_MS = 60_000;
+
+export const ADMIN_MAX_LOGIN_ATTEMPTS = 3;
+export const ADMIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+export const ADMIN_INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
  * Pure TypeScript fallback SHA-256 implementation for environments without SubtleCrypto.
@@ -107,6 +106,28 @@ export async function sha256Hex(input: string): Promise<string> {
 }
 
 /**
+ * Generates a cryptographically random hex salt for credential hashing.
+ */
+export function generateCryptoSalt(byteLength = 16): string {
+  const bytes = new Uint8Array(byteLength);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < byteLength; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Computes a domain-separated salted SHA-256 digest.
+ */
+export async function hashSaltedSha256(salt: string, value: string): Promise<string> {
+  return sha256Hex(`${salt}:${value}`);
+}
+
+/**
  * Constant-time string comparison to avoid timing leaks.
  */
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -116,6 +137,19 @@ export function constantTimeEqual(a: string, b: string): boolean {
     mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return mismatch === 0;
+}
+
+/**
+ * Verifies a plaintext candidate against a salted SHA-256 hash in constant time.
+ */
+export async function verifySaltedSha256(
+  salt: string,
+  candidateValue: string,
+  expectedHash: string
+): Promise<boolean> {
+  if (!salt || !expectedHash) return false;
+  const computed = await hashSaltedSha256(salt, candidateValue);
+  return constantTimeEqual(computed, expectedHash);
 }
 
 /**
@@ -195,3 +229,95 @@ export function getRemainingLockoutSeconds(
   if (!state.lockedUntil || nowMs >= state.lockedUntil) return 0;
   return Math.ceil((state.lockedUntil - nowMs) / 1000);
 }
+
+export interface AdminLockoutState {
+  failedAttempts: number;
+  lockedUntil: number | null;
+  lastFailedAt: number | null;
+  recentFailures: number[];
+}
+
+export function createEmptyAdminLockoutState(): AdminLockoutState {
+  return {
+    failedAttempts: 0,
+    lockedUntil: null,
+    lastFailedAt: null,
+    recentFailures: [],
+  };
+}
+
+export function evaluateAdminLoginFailure(
+  current: AdminLockoutState,
+  nowMs: number = Date.now()
+): AdminLockoutState {
+  if (current.lockedUntil && nowMs < current.lockedUntil) {
+    return current;
+  }
+  const lockJustExpired = Boolean(current.lockedUntil && nowMs >= current.lockedUntil);
+  const nextAttempts = lockJustExpired ? 1 : (current.failedAttempts || 0) + 1;
+  const recentFailures = [...(current.recentFailures || []), nowMs].slice(-20);
+  if (nextAttempts >= ADMIN_MAX_LOGIN_ATTEMPTS) {
+    return {
+      failedAttempts: nextAttempts,
+      lockedUntil: nowMs + ADMIN_LOCKOUT_DURATION_MS,
+      lastFailedAt: nowMs,
+      recentFailures,
+    };
+  }
+  return {
+    failedAttempts: nextAttempts,
+    lockedUntil: null,
+    lastFailedAt: nowMs,
+    recentFailures,
+  };
+}
+
+export function mergeAdminLockoutStates(
+  localState: AdminLockoutState,
+  remoteState: AdminLockoutState | null | undefined,
+  nowMs: number = Date.now()
+): AdminLockoutState {
+  const normalize = (s: AdminLockoutState | null | undefined): AdminLockoutState => {
+    if (!s) return createEmptyAdminLockoutState();
+    const expired = Boolean(s.lockedUntil && nowMs >= s.lockedUntil);
+    return {
+      failedAttempts: expired ? 0 : Math.max(0, Number(s.failedAttempts) || 0),
+      lockedUntil: expired ? null : s.lockedUntil ?? null,
+      lastFailedAt: s.lastFailedAt ?? null,
+      recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.filter(Number.isFinite) : [],
+    };
+  };
+
+  const a = normalize(localState);
+  const b = normalize(remoteState);
+  const lockedUntil = Math.max(a.lockedUntil ?? 0, b.lockedUntil ?? 0) || null;
+  const failedAttempts = Math.max(a.failedAttempts, b.failedAttempts);
+  const lastFailedAt = Math.max(a.lastFailedAt ?? 0, b.lastFailedAt ?? 0) || null;
+  const recentFailures = Array.from(new Set([...a.recentFailures, ...b.recentFailures]))
+    .sort((x, y) => x - y)
+    .slice(-20);
+
+  return {
+    failedAttempts,
+    lockedUntil,
+    lastFailedAt,
+    recentFailures,
+  };
+}
+
+export function formatLockoutCountdown(remainingSeconds: number): string {
+  const safe = Math.max(0, Math.floor(remainingSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function isAdminSessionExpired(
+  lastActivityMs: number | null | undefined,
+  nowMs: number = Date.now(),
+  timeoutMs: number = ADMIN_INACTIVITY_TIMEOUT_MS
+): boolean {
+  if (!lastActivityMs || !Number.isFinite(lastActivityMs)) return true;
+  return nowMs - lastActivityMs >= timeoutMs;
+}
+

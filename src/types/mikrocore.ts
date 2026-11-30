@@ -54,6 +54,7 @@ export interface CustomerAccount {
   status: 'active' | 'suspended';
   createdAt: string;
   lastLoginAt?: string;
+  boundRouterSerial?: string;
 }
 
 export interface SessionUser {
@@ -63,6 +64,7 @@ export interface SessionUser {
   tenantUuid: string;
   maxRouters: number;
   expiryDate?: string;
+  lastActivityAt?: number;
 }
 
 export interface AuditLogEntry {
@@ -608,6 +610,7 @@ export interface RadiusSetupState {
   linkedRouterId?: string;
   linkedAt?: string;
   bruteForceShield: boolean; // MUST default to false
+  boundRouterSerial?: string;
 }
 
 export interface RadiusOverlayPosition {
@@ -672,6 +675,8 @@ export interface RadiusTenantData {
   sessions: RadiusSessionLog[];
   cardDesign: RadiusCardDesignConfig;
   cards?: Record<string, RadiusCloudCardRecord>;
+  bound_router_serial?: string;
+  subscriptionStatus?: 'active' | 'expired' | 'suspended';
 }
 
 // === Tenant-Isolated VPN & Ismaeil's Method Load Balancing ===

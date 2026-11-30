@@ -1,18 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SUPER_ADMIN_PASSWORD_HASH,
+  ADMIN_INACTIVITY_TIMEOUT_MS,
+  ADMIN_LOCKOUT_DURATION_MS,
+  ADMIN_MAX_LOGIN_ATTEMPTS,
+  createEmptyAdminLockoutState,
+  evaluateAdminLoginFailure,
   evaluateLoginFailure,
+  formatLockoutCountdown,
+  generateCryptoSalt,
   getRemainingLockoutSeconds,
   getTenantStorageKey,
+  hashSaltedSha256,
+  isAdminSessionExpired,
+  mergeAdminLockoutStates,
   sanitizeCliToken,
   sanitizeInput,
   sha256Hex,
+  verifySaltedSha256,
 } from './security';
 
-test('sha256Hex produces deterministic digest matching Super Admin password hash', async () => {
-  const hash = await sha256Hex('ismiso885122025');
-  assert.equal(hash, SUPER_ADMIN_PASSWORD_HASH);
+test('salted SHA-256 hashes and verifies credentials securely with unique random salts', async () => {
+  const saltA = generateCryptoSalt(16);
+  const saltB = generateCryptoSalt(16);
+  assert.equal(saltA.length, 32);
+  assert.notEqual(saltA, saltB);
+
+  const secret = 'NetworkAdmin#2026!';
+  const hashA = await hashSaltedSha256(saltA, secret);
+  const hashB = await hashSaltedSha256(saltB, secret);
+  assert.notEqual(hashA, hashB);
+
+  assert.equal(await verifySaltedSha256(saltA, secret, hashA), true);
+  assert.equal(await verifySaltedSha256(saltA, 'WrongPass', hashA), false);
+  assert.equal(await verifySaltedSha256('', secret, hashA), false);
+
+  const deterministic = await sha256Hex('tenant-check');
+  assert.equal(deterministic.length, 64);
 });
 
 test('sanitizeInput strips HTML tags, script tags, and javascript URLs', () => {
@@ -29,7 +53,7 @@ test('sanitizeCliToken strips shell/RouterOS injection characters', () => {
   assert.equal(sanitizeCliToken('   ', 'fallback'), 'fallback');
 });
 
-test('brute-force protection locks login for 60s after 5 failed attempts', () => {
+test('customer brute-force protection locks login for 60s after 5 failed attempts', () => {
   let state = { failedAttempts: 0, lockedUntil: null as number | null };
   const t0 = 1_000_000;
   for (let i = 0; i < 4; i++) {
@@ -41,6 +65,45 @@ test('brute-force protection locks login for 60s after 5 failed attempts', () =>
   assert.equal(state.lockedUntil, t0 + 60_000);
   assert.equal(getRemainingLockoutSeconds(state, t0 + 15_000), 45);
   assert.equal(getRemainingLockoutSeconds(state, t0 + 61_000), 0);
+});
+
+test('admin brute-force protection locks for 15 minutes after 3 failed attempts and logs timestamps', () => {
+  assert.equal(ADMIN_MAX_LOGIN_ATTEMPTS, 3);
+  assert.equal(ADMIN_LOCKOUT_DURATION_MS, 15 * 60 * 1000);
+
+  let state = createEmptyAdminLockoutState();
+  const t0 = 2_000_000;
+  state = evaluateAdminLoginFailure(state, t0);
+  assert.equal(state.failedAttempts, 1);
+  assert.equal(state.lockedUntil, null);
+  assert.equal(state.lastFailedAt, t0);
+
+  state = evaluateAdminLoginFailure(state, t0 + 2_000);
+  assert.equal(state.failedAttempts, 2);
+  assert.equal(state.lockedUntil, null);
+
+  state = evaluateAdminLoginFailure(state, t0 + 4_000);
+  assert.equal(state.failedAttempts, 3);
+  assert.equal(state.lockedUntil, t0 + 4_000 + ADMIN_LOCKOUT_DURATION_MS);
+  assert.equal(state.lastFailedAt, t0 + 4_000);
+  assert.equal(state.recentFailures.length, 3);
+
+  const remSec = getRemainingLockoutSeconds(state, t0 + 4_000);
+  assert.equal(remSec, 900);
+  assert.equal(formatLockoutCountdown(remSec), '15:00');
+  assert.equal(formatLockoutCountdown(899), '14:59');
+
+  const merged = mergeAdminLockoutStates(createEmptyAdminLockoutState(), state, t0 + 5_000);
+  assert.equal(merged.failedAttempts, 3);
+  assert.equal(merged.lockedUntil, state.lockedUntil);
+});
+
+test('isAdminSessionExpired enforces 30-minute inactivity timeout cleanly', () => {
+  assert.equal(ADMIN_INACTIVITY_TIMEOUT_MS, 30 * 60 * 1000);
+  const t0 = 5_000_000;
+  assert.equal(isAdminSessionExpired(null, t0), true);
+  assert.equal(isAdminSessionExpired(t0, t0 + 29 * 60 * 1000), false);
+  assert.equal(isAdminSessionExpired(t0, t0 + 30 * 60 * 1000), true);
 });
 
 test('getTenantStorageKey enforces strict multi-tenant namespace isolation', () => {

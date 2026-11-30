@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Clock,
   Globe,
   KeyRound,
   Lock,
   MessageCircle,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   UserCheck,
@@ -12,50 +14,115 @@ import {
 import { Language, SessionUser } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
 import {
+  ADMIN_MAX_LOGIN_ATTEMPTS,
   MAX_LOGIN_ATTEMPTS,
+  createEmptyAdminLockoutState,
+  evaluateAdminLoginFailure,
   evaluateLoginFailure,
+  formatLockoutCountdown,
   getRemainingLockoutSeconds,
+  mergeAdminLockoutStates,
+  sanitizeInput,
 } from '../utils/security';
 import {
+  appendAuditLog,
   authenticateUser,
+  clearAdminLockoutState,
   clearLockoutState,
+  loadAdminLockoutState,
   loadLockoutState,
   loadSubscriptionSettings,
+  saveAdminLockoutState,
   saveLockoutState,
 } from '../utils/storage';
+import {
+  cloudClearAdminRateLimit,
+  cloudFetchAdminCredentials,
+  cloudFetchAdminRateLimit,
+  cloudInitializeAdminCredentials,
+  cloudLogAdminFailedAttempt,
+  cloudSaveAdminRateLimit,
+} from '../utils/firebaseCloud';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginGateProps {
   lang: Language;
   onToggleLang: () => void;
   onAuthenticated: (user: SessionUser) => void;
+  sessionExpiredNotice?: string;
+  defaultAdminMode?: boolean;
 }
 
 export const LoginGate: React.FC<LoginGateProps> = ({
   lang,
   onToggleLang,
   onAuthenticated,
+  sessionExpiredNotice,
+  defaultAdminMode = false,
 }) => {
   const t = useT(lang);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [isSuperAdminMode, setIsSuperAdminMode] = useState(false);
+  const [isSuperAdminMode, setIsSuperAdminMode] = useState(defaultAdminMode);
   const [logoClickCount, setLogoClickCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Customer lockout state
   const [lockout, setLockout] = useState(() => loadLockoutState());
   const [lockSeconds, setLockSeconds] = useState(() =>
     getRemainingLockoutSeconds(loadLockoutState())
   );
+
+  // Admin hardened rate-limit + first-run setup state
+  const [adminLockout, setAdminLockout] = useState(() => loadAdminLockoutState());
+  const [adminLockSeconds, setAdminLockSeconds] = useState(() =>
+    getRemainingLockoutSeconds(loadAdminLockoutState())
+  );
+  const [adminSetupRequired, setAdminSetupRequired] = useState(false);
+  const [adminCheckingCloud, setAdminCheckingCloud] = useState(false);
+  const [setupUsername, setSetupUsername] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupConfirm, setSetupConfirm] = useState('');
+
   const [subSettings] = useState(() => loadSubscriptionSettings());
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const rem = getRemainingLockoutSeconds(lockout);
-      setLockSeconds(rem);
+      setLockSeconds(getRemainingLockoutSeconds(lockout));
+      setAdminLockSeconds(getRemainingLockoutSeconds(adminLockout));
     }, 1000);
     return () => clearInterval(timer);
-  }, [lockout]);
+  }, [lockout, adminLockout]);
+
+  // Sync Firebase Admin rate-limit & check whether admin_security/credentials is provisioned
+  useEffect(() => {
+    if (!isSuperAdminMode) return;
+    let cancelled = false;
+    setAdminCheckingCloud(true);
+    (async () => {
+      const [credsRes, rateRes] = await Promise.all([
+        cloudFetchAdminCredentials(),
+        cloudFetchAdminRateLimit(),
+      ]);
+      if (cancelled) return;
+      setAdminCheckingCloud(false);
+
+      if (credsRes.ok) {
+        setAdminSetupRequired(!credsRes.credentials);
+      }
+
+      if (rateRes.ok) {
+        const merged = mergeAdminLockoutStates(loadAdminLockoutState(), rateRes.state);
+        saveAdminLockoutState(merged);
+        setAdminLockout(merged);
+        setAdminLockSeconds(getRemainingLockoutSeconds(merged));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperAdminMode]);
 
   const handleLogoTap = () => {
     const next = logoClickCount + 1;
@@ -68,8 +135,139 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
   };
 
+  const handleFirstRunAdminSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUser = sanitizeInput(setupUsername).toLowerCase();
+    if (!cleanUser || cleanUser.length < 3) {
+      setErrorMsg(
+        lang === 'ar'
+          ? 'يجب أن يتكون اسم مستخدم الإدارة من 3 أحرف على الأقل.'
+          : 'Admin username must be at least 3 characters.'
+      );
+      return;
+    }
+    if (setupPassword.length < 8) {
+      setErrorMsg(
+        lang === 'ar'
+          ? 'كلمة مرور الإدارة يجب ألا تقل عن 8 أحرف.'
+          : 'Admin password must be at least 8 characters.'
+      );
+      return;
+    }
+    if (setupPassword !== setupConfirm) {
+      setErrorMsg(
+        lang === 'ar' ? 'تأكيد كلمة المرور غير متطابق.' : 'Password confirmation does not match.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg('');
+    const initRes = await cloudInitializeAdminCredentials(cleanUser, setupPassword);
+    setSubmitting(false);
+
+    if (!initRes.ok) {
+      if (initRes.alreadyExists) {
+        setAdminSetupRequired(false);
+        setErrorMsg(
+          lang === 'ar'
+            ? 'تم إعداد بيانات الإدارة مسبقاً — يرجى تسجيل الدخول.'
+            : 'Admin credentials already exist — please sign in.'
+        );
+      } else {
+        setErrorMsg(initRes.error || 'Failed to initialize admin credentials.');
+      }
+      return;
+    }
+
+    appendAuditLog({
+      actor: cleanUser,
+      tenantUuid: '00000000-0000-4000-8000-000000000001',
+      action: 'ADMIN_CREDENTIALS_INITIALIZED',
+      severity: 'info',
+      details: `Initialized salted SHA-256 admin credentials in Firebase at ${new Date().toISOString()}`,
+    });
+
+    setAdminSetupRequired(false);
+    onAuthenticated({
+      role: 'superadmin',
+      username: cleanUser,
+      displayName: 'Super Admin',
+      tenantUuid: '00000000-0000-4000-8000-000000000001',
+      maxRouters: 999,
+      lastActivityAt: Date.now(),
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (isSuperAdminMode) {
+      // Re-check merged client + Firebase rate-limit before evaluating credentials
+      const remoteRate = await cloudFetchAdminRateLimit();
+      const effectiveLockState = remoteRate.ok
+        ? mergeAdminLockoutStates(adminLockout, remoteRate.state)
+        : adminLockout;
+      if (remoteRate.ok) {
+        saveAdminLockoutState(effectiveLockState);
+        setAdminLockout(effectiveLockState);
+      }
+      const remAdmin = getRemainingLockoutSeconds(effectiveLockState);
+      if (remAdmin > 0) {
+        setAdminLockSeconds(remAdmin);
+        return;
+      }
+
+      if (!username.trim() || !password) {
+        setErrorMsg(t.errInvalidCreds);
+        return;
+      }
+
+      setSubmitting(true);
+      setErrorMsg('');
+      const result = await authenticateUser(username, password, true);
+      setSubmitting(false);
+
+      if (result.ok) {
+        clearAdminLockoutState();
+        setAdminLockout(createEmptyAdminLockoutState());
+        setAdminLockSeconds(0);
+        void cloudClearAdminRateLimit();
+        onAuthenticated(result.user);
+        return;
+      }
+
+      if (result.reason === 'admin_unconfigured') {
+        setAdminSetupRequired(true);
+        return;
+      }
+
+      if (result.reason === 'network') {
+        setErrorMsg(
+          lang === 'ar'
+            ? 'تعذر التحقق من بيانات الإدارة عبر سحابة Firebase — تحقق من الاتصال.'
+            : 'Unable to reach Firebase security service — check connectivity.'
+        );
+        return;
+      }
+
+      const failureTs = Date.now();
+      const updatedAdminLock = evaluateAdminLoginFailure(effectiveLockState, failureTs);
+      saveAdminLockoutState(updatedAdminLock);
+      setAdminLockout(updatedAdminLock);
+      setAdminLockSeconds(getRemainingLockoutSeconds(updatedAdminLock, failureTs));
+      void Promise.all([
+        cloudSaveAdminRateLimit(updatedAdminLock),
+        cloudLogAdminFailedAttempt({
+          timestamp: failureTs,
+          attemptsCount: updatedAdminLock.failedAttempts,
+          lockedUntil: updatedAdminLock.lockedUntil,
+        }),
+      ]);
+      setErrorMsg(t.errInvalidCreds);
+      return;
+    }
+
     const rem = getRemainingLockoutSeconds(lockout);
     if (rem > 0) {
       setLockSeconds(rem);
@@ -83,7 +281,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
     setSubmitting(true);
     setErrorMsg('');
-    const result = await authenticateUser(username, password, isSuperAdminMode);
+    const result = await authenticateUser(username, password, false);
     setSubmitting(false);
 
     if (result.ok) {
@@ -107,8 +305,15 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
   };
 
-  const isLocked = lockSeconds > 0;
-  const attemptsLeft = Math.max(0, MAX_LOGIN_ATTEMPTS - lockout.failedAttempts);
+  const isLocked = isSuperAdminMode ? adminLockSeconds > 0 : lockSeconds > 0;
+  const attemptsLeft = isSuperAdminMode
+    ? Math.max(0, ADMIN_MAX_LOGIN_ATTEMPTS - adminLockout.failedAttempts)
+    : Math.max(0, MAX_LOGIN_ATTEMPTS - lockout.failedAttempts);
+  const lastFailedLabel =
+    isSuperAdminMode && adminLockout.lastFailedAt
+      ? new Date(adminLockout.lastFailedAt).toLocaleTimeString()
+      : null;
+
   const waText = encodeURIComponent(
     'السلام عليكم أستاذ إسماعيل، أرغب في طلب حساب واشتراك شهري في منصة Shaban MikroCore'
   );
@@ -182,22 +387,55 @@ export const LoginGate: React.FC<LoginGateProps> = ({
             </div>
           </div>
 
+          {sessionExpiredNotice && (
+            <div
+              role="status"
+              data-testid="admin-session-timeout-notice"
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-400/45 bg-amber-500/15 p-3.5 text-xs text-amber-200"
+            >
+              <Clock className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" />
+              <span className="font-semibold leading-relaxed">{sessionExpiredNotice}</span>
+            </div>
+          )}
+
           {isLocked && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+            <div
+              role="alert"
+              data-testid={isSuperAdminMode ? 'admin-lockout-banner' : 'customer-lockout-banner'}
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-500/45 bg-rose-500/12 p-3.5 text-xs text-rose-200"
+            >
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-              <div>
+              <div className="space-y-1">
                 <p className="font-bold">
-                  {t.lockoutMessage}{' '}
-                  <span className="font-mono text-rose-100 tabular-nums">
-                    {lockSeconds} {t.seconds}
+                  {isSuperAdminMode
+                    ? lang === 'ar'
+                      ? 'تم قفل دخول الإدارة لمدة 15 دقيقة بسبب تجاوز 3 محاولات فاشلة. المتبقي:'
+                      : 'Admin login locked for 15 minutes after 3 failed attempts. Remaining:'
+                    : t.lockoutMessage}{' '}
+                  <span
+                    data-testid="lockout-countdown"
+                    className="font-mono text-rose-100 tabular-nums font-black"
+                    dir="ltr"
+                  >
+                    {isSuperAdminMode
+                      ? formatLockoutCountdown(adminLockSeconds)
+                      : `${lockSeconds} ${t.seconds}`}
                   </span>
                 </p>
+                {lastFailedLabel && (
+                  <p className="text-[11px] text-rose-300/90 font-mono" dir="ltr">
+                    Last failed attempt logged: {lastFailedLabel}
+                  </p>
+                )}
               </div>
             </div>
           )}
 
           {errorMsg && !isLocked && (
-            <div className="mb-5 flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            <div
+              role="alert"
+              className="mb-5 flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+            >
               <span>{errorMsg}</span>
               <span className="font-mono text-[11px] text-rose-300 tabular-nums whitespace-nowrap">
                 {t.attemptsLeft} {attemptsLeft}
@@ -205,65 +443,159 @@ export const LoginGate: React.FC<LoginGateProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="login-username"
-                className="mb-1.5 block text-xs font-semibold text-slate-300"
-              >
-                {t.username}
-              </label>
-              <input
-                id="login-username"
-                type="text"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                disabled={isLocked || submitting}
-                placeholder="admin"
-                className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
-                dir="ltr"
-              />
-            </div>
+          {isSuperAdminMode && adminSetupRequired ? (
+            <form onSubmit={handleFirstRunAdminSetup} className="space-y-4">
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'إعداد الإدارة لأول مرة: لم يتم تعيين بيانات السوبر أدمن في Firebase بعد. أنشئ اسم مستخدم وكلمة مرور قوية ليتم حفظهما بتشفير Salted SHA-256.'
+                    : 'First-Run Admin Setup: Create your Admin username and strong password (saved as salted SHA-256 in Firebase).'}
+                </span>
+              </div>
 
-            <div>
-              <label
-                htmlFor="login-password"
-                className="mb-1.5 block text-xs font-semibold text-slate-300"
-              >
-                {t.password}
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={isLocked || submitting}
-                placeholder="••••••••••••"
-                className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
-                dir="ltr"
-              />
-            </div>
+              <div>
+                <label
+                  htmlFor="setup-admin-username"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                >
+                  {lang === 'ar' ? 'اسم مستخدم الإدارة الجديد' : 'New Admin Username'}
+                </label>
+                <input
+                  id="setup-admin-username"
+                  type="text"
+                  autoComplete="username"
+                  value={setupUsername}
+                  onChange={(e) => setSetupUsername(e.target.value)}
+                  disabled={submitting}
+                  placeholder="superadmin"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                />
+              </div>
 
-            <button
-              type="submit"
-              disabled={isLocked || submitting}
-              className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition cursor-pointer disabled:opacity-50 ${
-                isSuperAdminMode
-                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:brightness-110'
-                  : 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 hover:brightness-110'
-              }`}
-            >
-              <KeyRound className="h-4 w-4" />
-              <span>{isSuperAdminMode ? t.signInAdmin : t.signIn}</span>
-            </button>
-          </form>
+              <div>
+                <label
+                  htmlFor="setup-admin-password"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                >
+                  {lang === 'ar' ? 'كلمة مرور الإدارة (8+ أحرف)' : 'Admin Password (8+ chars)'}
+                </label>
+                <input
+                  id="setup-admin-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={setupPassword}
+                  onChange={(e) => setSetupPassword(e.target.value)}
+                  disabled={submitting}
+                  placeholder="••••••••••••"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setup-admin-confirm"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                >
+                  {lang === 'ar' ? 'تأكيد كلمة المرور' : 'Confirm Password'}
+                </label>
+                <input
+                  id="setup-admin-confirm"
+                  type="password"
+                  autoComplete="new-password"
+                  value={setupConfirm}
+                  onChange={(e) => setSetupConfirm(e.target.value)}
+                  disabled={submitting}
+                  placeholder="••••••••••••"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-3 text-sm font-bold text-slate-950 transition hover:brightness-110 cursor-pointer disabled:opacity-50"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>
+                  {submitting
+                    ? lang === 'ar'
+                      ? 'جارٍ التفعيل...'
+                      : 'Initializing...'
+                    : lang === 'ar'
+                    ? 'حفظ وتفعيل حساب الإدارة العليا 🔒'
+                    : 'Claim & Activate Admin Access 🔒'}
+                </span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="login-username"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                >
+                  {t.username}
+                </label>
+                <input
+                  id="login-username"
+                  type="text"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  disabled={isLocked || submitting}
+                  placeholder="admin"
+                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                  dir="ltr"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="login-password"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                >
+                  {t.password}
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={isLocked || submitting}
+                  placeholder="••••••••••••"
+                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                  dir="ltr"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLocked || submitting || (isSuperAdminMode && adminCheckingCloud)}
+                className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition cursor-pointer disabled:opacity-50 ${
+                  isSuperAdminMode
+                    ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:brightness-110'
+                    : 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 hover:brightness-110'
+                }`}
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>{isSuperAdminMode ? t.signInAdmin : t.signIn}</span>
+              </button>
+            </form>
+          )}
 
           <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-[11px] text-slate-400">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              <span>SHA-256 · Multi-Tenant</span>
+              <span>
+                {isSuperAdminMode
+                  ? 'Salted SHA-256 · 3-Try Lockout'
+                  : 'SHA-256 · Multi-Tenant'}
+              </span>
             </div>
             <button
               type="button"

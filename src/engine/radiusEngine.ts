@@ -69,6 +69,8 @@ export function computePlanRateLimitString(plan: Pick<RadiusPlan, 'downloadMbps'
 export function buildRadiusLinkScript(params: {
   osVersion: RouterOSVersion;
   tenantUuid: string;
+  routerId?: string;
+  serialNumber?: string;
   settings?: SystemRadiusSettings;
   bruteForceShield?: boolean;
 }): string {
@@ -77,12 +79,20 @@ export function buildRadiusLinkScript(params: {
   const sharedSecret = sanitizeCliToken(cfg.sharedSecret || DEFAULT_SYSTEM_RADIUS_SETTINGS.sharedSecret, 'ShabanRadius2026');
   const coaPort = Math.max(1024, Math.min(65535, Number(cfg.coaPort) || 3799));
   const safeTenant = sanitizeCliToken(params.tenantUuid, 'tenant');
+  const safeRouterId = params.routerId ? sanitizeCliToken(params.routerId, '') : '';
+  const safePresetSerial = params.serialNumber ? sanitizeCliToken(params.serialNumber, '') : '';
 
   const lines: string[] = [
     `# === Shaban Cloud RADIUS | Universal Link (${params.osVersion.toUpperCase()}) ===`,
     `# Tenant Isolation NAS-Identifier: ${safeTenant}`,
+    `:local rSerial "${safePresetSerial}"`,
+    `:if ([:len $rSerial] = 0 || $rSerial = "none") do={ :do { :set rSerial [/system routerboard get serial-number] } on-error={} }`,
+    `:if ([:len $rSerial] = 0 || $rSerial = "none") do={ :do { :set rSerial [/system license get software-id] } on-error={} }`,
+    `:local effectiveNas "${safeTenant}"`,
+    `:if ([:len $rSerial] > 0 && $rSerial != "none") do={ :set effectiveNas $rSerial }`,
     `:do { /radius remove [find comment="${RADIUS_DATA_COMMENT}"] } on-error={}`,
     `/radius add service=ppp,hotspot address=${serverIp} secret="${sharedSecret}" timeout=3s comment="${RADIUS_DATA_COMMENT}"`,
+    `:do { /radius set [find comment="${RADIUS_DATA_COMMENT}"] nas-identifier=$effectiveNas } on-error={ :do { /radius set [find comment="${RADIUS_DATA_COMMENT}"] called-id=$effectiveNas } on-error={} }`,
     `/radius incoming set accept=yes port=${coaPort}`,
     `:do { /ip hotspot profile set [find] use-radius=yes radius-accounting=yes radius-interim-update=5m nas-port-type=wireless-802.11 } on-error={ :do { /ip hotspot profile set [find] use-radius=yes radius-accounting=yes } on-error={} }`,
     `:do { /ip hotspot profile set [find] radius-location-id="${safeTenant}" radius-location-name="${safeTenant}" } on-error={}`,
@@ -91,6 +101,13 @@ export function buildRadiusLinkScript(params: {
     `:do { /system note set note="nas-identifier=${safeTenant}" } on-error={}`,
     `:do { /ip firewall filter remove [find comment="${RADIUS_BRUTEFORCE_COMMENT}"] } on-error={}`,
   ];
+
+  if (safeRouterId) {
+    const serialUploadUrl = `https://shaban-mikrocore-default-rtdb.firebaseio.com/routers/${safeTenant}/${safeRouterId}/serial.json`;
+    lines.push(
+      `:if ([:len $rSerial] > 0 && $rSerial != "none") do={ :do { /tool fetch mode=https url="${serialUploadUrl}" http-method=put http-header-field="Content-Type: application/json" http-data=("\\"" . $rSerial . "\\"") output=none } on-error={} }`
+    );
+  }
 
   if (params.bruteForceShield) {
     lines.push(

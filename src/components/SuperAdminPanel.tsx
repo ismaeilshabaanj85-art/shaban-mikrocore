@@ -6,6 +6,8 @@ import {
   CloudOff,
   Download,
   Edit3,
+  KeyRound,
+  Lock,
   Megaphone,
   MessageCircle,
   Plus,
@@ -28,14 +30,20 @@ import {
 import { useT } from '../i18n/translations';
 import { generateUUID, sanitizeInput, sha256Hex } from '../utils/security';
 import {
+  applySubscriptionExtension,
   cloudDeleteTenant,
+  cloudFetchAllBoundRouterSerials,
   cloudFetchAllTenants,
   cloudFetchSystemBroadcast,
   cloudFetchSystemRadiusSettings,
   cloudPatchTenant,
   cloudPublishSystemBroadcast,
   cloudPutTenant,
+  cloudResetBoundRouterSerial,
   cloudSaveSystemRadiusSettings,
+  cloudSyncTenantSubscriptionStatus,
+  cloudUpdateAdminCredentials,
+  computeSubscriptionDisplayStatus,
 } from '../utils/firebaseCloud';
 import {
   appendAuditLog,
@@ -52,10 +60,17 @@ import {
 
 interface SuperAdminPanelProps {
   lang: Language;
+  currentAdminUsername?: string;
+  onAdminUsernameChanged?: (nextUsername: string) => void;
 }
 
-export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
+export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
+  lang,
+  currentAdminUsername,
+  onAdminUsernameChanged,
+}) => {
   const t = useT(lang);
+  const actorName = (currentAdminUsername || 'superadmin').trim();
   const [customers, setCustomers] = useState<CustomerAccount[]>(() => loadCustomers());
   const [logs, setLogs] = useState<AuditLogEntry[]>(() => loadAuditLogs());
   const [subSettings, setSubSettings] = useState<SubscriptionSettings>(() =>
@@ -84,6 +99,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
   const [broadcastMessage, setBroadcastMessage] = useState('');
   const [broadcastPublishing, setBroadcastPublishing] = useState(false);
   const [broadcastStatus, setBroadcastStatus] = useState('');
+  const [boundSerials, setBoundSerials] = useState<Record<string, string>>({});
+  const [resettingSerialId, setResettingSerialId] = useState<string | null>(null);
   const [activeBroadcast, setActiveBroadcast] = useState<{
     id: string;
     title: string;
@@ -91,9 +108,25 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     timestamp: number;
   } | null>(null);
 
+  const [adminCurrentPassword, setAdminCurrentPassword] = useState('');
+  const [adminNewUsername, setAdminNewUsername] = useState(currentAdminUsername || '');
+  const [adminNewPassword, setAdminNewPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [adminCredsSaving, setAdminCredsSaving] = useState(false);
+  const [adminCredsStatus, setAdminCredsStatus] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
   const syncFromCloud = useCallback(async (showFeedback = false) => {
     setCloudState('syncing');
-    const res = await cloudFetchAllTenants();
+    const [res, serialsRes] = await Promise.all([
+      cloudFetchAllTenants(),
+      cloudFetchAllBoundRouterSerials(),
+    ]);
+    if (serialsRes.ok) {
+      setBoundSerials(serialsRes.serialsByTenant);
+    }
     if (res.ok) {
       saveCustomers(res.tenants);
       setCustomers(res.tenants);
@@ -120,12 +153,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
   useEffect(() => {
     let active = true;
     (async () => {
-      const [res, bcRes, radRes] = await Promise.all([
+      const [res, bcRes, radRes, serialsRes] = await Promise.all([
         cloudFetchAllTenants(),
         cloudFetchSystemBroadcast(),
         cloudFetchSystemRadiusSettings(),
+        cloudFetchAllBoundRouterSerials(),
       ]);
       if (!active) return;
+      if (serialsRes.ok) {
+        setBoundSerials(serialsRes.serialsByTenant);
+      }
       if (res.ok) {
         saveCustomers(res.tenants);
         setCustomers(res.tenants);
@@ -165,7 +202,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
       setBroadcastMessage('');
       setLogs(
         appendAuditLog({
-          actor: 'ismaeil',
+          actor: actorName,
           tenantUuid: 'global',
           action: 'SYSTEM_BROADCAST_PUBLISHED',
           severity: 'info',
@@ -192,7 +229,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     setSubSettings(saved);
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: 'admin',
         action: 'SUBSCRIPTION_SETTINGS_UPDATED',
         severity: 'info',
@@ -217,7 +254,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     setRadiusSaving(false);
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: 'system_settings',
         action: 'CENTRAL_RADIUS_SETTINGS_UPDATED',
         severity: 'info',
@@ -234,6 +271,101 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
         : `Saved locally (cloud offline: ${cloudRes.error || 'network error'}).`
     );
     setTimeout(() => setRadiusSavedMsg(''), 4500);
+  };
+
+  const handleUpdateAdminCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNewUser = sanitizeInput(adminNewUsername).toLowerCase();
+    if (!cleanNewUser || cleanNewUser.length < 3) {
+      setAdminCredsStatus({
+        ok: false,
+        text:
+          lang === 'ar'
+            ? 'يجب أن يتكون اسم مستخدم الإدارة من 3 أحرف على الأقل.'
+            : 'Admin username must be at least 3 characters.',
+      });
+      return;
+    }
+    if (!adminCurrentPassword) {
+      setAdminCredsStatus({
+        ok: false,
+        text:
+          lang === 'ar'
+            ? 'يرجى إدخال كلمة المرور الحالية للتحقق.'
+            : 'Please enter your current password to verify.',
+      });
+      return;
+    }
+    if (adminNewPassword.length < 8) {
+      setAdminCredsStatus({
+        ok: false,
+        text:
+          lang === 'ar'
+            ? 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف.'
+            : 'New password must be at least 8 characters.',
+      });
+      return;
+    }
+    if (adminNewPassword !== adminConfirmPassword) {
+      setAdminCredsStatus({
+        ok: false,
+        text:
+          lang === 'ar'
+            ? 'تأكيد كلمة المرور الجديدة غير متطابق.'
+            : 'New password confirmation does not match.',
+      });
+      return;
+    }
+
+    setAdminCredsSaving(true);
+    setAdminCredsStatus(null);
+    const res = await cloudUpdateAdminCredentials({
+      currentPassword: adminCurrentPassword,
+      newUsername: cleanNewUser,
+      newPassword: adminNewPassword,
+    });
+    setAdminCredsSaving(false);
+
+    if (!res.ok) {
+      const errText =
+        res.reason === 'invalid_current'
+          ? lang === 'ar'
+            ? 'كلمة المرور الحالية غير صحيحة.'
+            : 'Current password is incorrect.'
+          : res.reason === 'network'
+          ? lang === 'ar'
+            ? `تعذر تحديث البيانات في السحابة (${res.error || 'خطأ شبكة'}).`
+            : `Failed to update cloud credentials (${res.error || 'network error'}).`
+          : lang === 'ar'
+          ? res.error || 'تعذر تحديث بيانات الإدارة.'
+          : res.error || 'Failed to update admin credentials.';
+      setAdminCredsStatus({ ok: false, text: errText });
+      return;
+    }
+
+    const updatedUser = res.updatedUsername || cleanNewUser;
+    setAdminCurrentPassword('');
+    setAdminNewPassword('');
+    setAdminConfirmPassword('');
+    setAdminNewUsername(updatedUser);
+    onAdminUsernameChanged?.(updatedUser);
+
+    setLogs(
+      appendAuditLog({
+        actor: updatedUser,
+        tenantUuid: 'admin_security',
+        action: 'ADMIN_CREDENTIALS_UPDATED',
+        severity: 'warning',
+        details: `Admin username & salted SHA-256 credentials updated at ${new Date().toISOString()}`,
+      })
+    );
+    setAdminCredsStatus({
+      ok: true,
+      text:
+        lang === 'ar'
+          ? `تم تحديث اسم مستخدم الإدارة (${updatedUser}) وكلمة المرور بنجاح وتشفيرهما في Firebase 🔒`
+          : `Admin credentials updated (${updatedUser}) and stored with salted SHA-256 in Firebase 🔒`,
+    });
   };
 
   const resetForm = () => {
@@ -257,7 +389,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
       return;
     }
 
-    if (cleanUser === 'ismaeil') {
+    if (currentAdminUsername && cleanUser === currentAdminUsername.toLowerCase()) {
       setStatusMsg(
         lang === 'ar'
           ? 'اسم المستخدم محجوز للإدارة العليا.'
@@ -268,18 +400,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
 
     if (editingId) {
       const prevAccount = customers.find((c) => c.id === editingId);
+      const todayYmd = new Date().toISOString().slice(0, 10);
       let updatedAccount: CustomerAccount | null = null;
       const updated = await Promise.all(
         customers.map(async (c) => {
           if (c.id !== editingId) return c;
           const nextHash = password ? await sha256Hex(password) : c.passwordHash;
+          const extended = applySubscriptionExtension(c, expiryDate, todayYmd);
           updatedAccount = {
-            ...c,
+            ...extended,
             username: cleanUser,
             customerName: cleanName,
             passwordHash: nextHash,
             maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
-            expiryDate,
           };
           return updatedAccount;
         })
@@ -292,14 +425,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
         if (prevAccount && prevAccount.username.toLowerCase() !== cleanUser) {
           await cloudDeleteTenant(prevAccount.username);
         }
-        const cloudRes = await cloudPutTenant(updatedAccount);
+        const resolvedSubStatus = computeSubscriptionDisplayStatus(updatedAccount, todayYmd);
+        const [cloudRes] = await Promise.all([
+          cloudPutTenant(updatedAccount),
+          cloudSyncTenantSubscriptionStatus(
+            (updatedAccount as CustomerAccount).tenantUuid,
+            resolvedSubStatus,
+            (updatedAccount as CustomerAccount).expiryDate
+          ),
+        ]);
         cloudOk = cloudRes.ok;
         setCloudState(cloudOk ? 'synced' : 'offline');
       }
 
       setLogs(
         appendAuditLog({
-          actor: 'ismaeil',
+          actor: actorName,
           tenantUuid: 'admin',
           action: 'CUSTOMER_UPDATED',
           severity: 'info',
@@ -348,7 +489,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
 
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: newAccount.tenantUuid,
         action: 'CUSTOMER_CREATED',
         severity: 'info',
@@ -374,28 +515,69 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     baseDate.setUTCDate(baseDate.getUTCDate() + 30);
     const nextExpiry = baseDate.toISOString().slice(0, 10);
 
-    const nextList = customers.map((c) =>
-      c.id === account.id ? { ...c, expiryDate: nextExpiry } : c
-    );
+    const updatedAccount = applySubscriptionExtension(account, nextExpiry, todayYmd);
+    const nextList = customers.map((c) => (c.id === account.id ? updatedAccount : c));
     saveCustomers(nextList);
     setCustomers(nextList);
 
-    const cloudRes = await cloudPatchTenant(account.username, { expiresAt: nextExpiry });
+    const [cloudRes] = await Promise.all([
+      cloudPatchTenant(account.username, {
+        expiresAt: nextExpiry,
+        isActive: true,
+      }),
+      cloudSyncTenantSubscriptionStatus(account.tenantUuid, 'active', nextExpiry),
+    ]);
     setCloudState(cloudRes.ok ? 'synced' : 'offline');
 
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: account.tenantUuid,
         action: 'CUSTOMER_RENEWED_30D',
         severity: 'info',
-        details: `${account.username} extended +30d -> ${nextExpiry} (${cloudRes.ok ? 'cloud synced' : 'local'})`,
+        details: `${account.username} extended +30d -> ${nextExpiry} (auto-resumed active; RADIUS data intact · ${cloudRes.ok ? 'cloud synced' : 'local'})`,
       })
     );
     setStatusMsg(
       lang === 'ar'
-        ? `تم تمديد اشتراك ${account.customerName} (+30 يوماً) حتى ${nextExpiry}.`
-        : `Renewed ${account.customerName} (+30 days) until ${nextExpiry}.`
+        ? `تم تمديد اشتراك ${account.customerName} (+30 يوماً) حتى ${nextExpiry} واستعادة الحالة النشطة مع بقاء كافة الكروت والباقات سليمة ✅.`
+        : `Renewed ${account.customerName} (+30 days) until ${nextExpiry} and resumed active status with all RADIUS data intact ✅.`
+    );
+  };
+
+  const handleResetRouterSerial = async (account: CustomerAccount) => {
+    setResettingSerialId(account.tenantUuid);
+    const res = await cloudResetBoundRouterSerial(account.tenantUuid);
+    setResettingSerialId(null);
+
+    setBoundSerials((prev) => {
+      const next = { ...prev };
+      delete next[account.tenantUuid];
+      return next;
+    });
+    const nextList = customers.map((c) =>
+      c.id === account.id ? { ...c, boundRouterSerial: undefined } : c
+    );
+    saveCustomers(nextList);
+    setCustomers(nextList);
+
+    setLogs(
+      appendAuditLog({
+        actor: actorName,
+        tenantUuid: account.tenantUuid,
+        action: 'ROUTER_SERIAL_RESET',
+        severity: 'warning',
+        details: `Cleared bound_router_serial for ${account.username} (${res.ok ? 'cloud synced' : 'local fallback'})`,
+      })
+    );
+    setStatusMsg(
+      res.ok
+        ? lang === 'ar'
+          ? `تم تصفير سيريال الراوتر للعميل ${account.customerName} بنجاح 🔄 — يمكنه الآن ربط جهاز جديد.`
+          : `Reset router serial for ${account.customerName} 🔄 — client can now bind replacement hardware.`
+        : lang === 'ar'
+        ? `تعذر تصفير السيريال على السحابة (${res.error || 'خطأ شبكة'}).`
+        : `Failed to clear serial in cloud (${res.error || 'network error'}).`
     );
   };
 
@@ -408,14 +590,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
     saveCustomers(nextList);
     setCustomers(nextList);
 
-    const cloudRes = await cloudPatchTenant(account.username, {
-      isActive: nextStatus === 'active',
-    });
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const displayStatus = computeSubscriptionDisplayStatus(
+      { status: nextStatus, expiryDate: account.expiryDate },
+      todayYmd
+    );
+    const [cloudRes] = await Promise.all([
+      cloudPatchTenant(account.username, {
+        isActive: nextStatus === 'active',
+      }),
+      cloudSyncTenantSubscriptionStatus(account.tenantUuid, displayStatus, account.expiryDate),
+    ]);
     setCloudState(cloudRes.ok ? 'synced' : 'offline');
 
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: account.tenantUuid,
         action: nextStatus === 'active' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_SUSPENDED',
         severity: nextStatus === 'active' ? 'info' : 'warning',
@@ -434,7 +624,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
 
     setLogs(
       appendAuditLog({
-        actor: 'ismaeil',
+        actor: actorName,
         tenantUuid: account.tenantUuid,
         action: 'CUSTOMER_DELETED',
         severity: 'critical',
@@ -950,6 +1140,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
                   <th className="px-4 py-3 text-start font-semibold">{t.username}</th>
                   <th className="px-4 py-3 text-start font-semibold">Tenant UUID</th>
                   <th className="px-4 py-3 text-start font-semibold">
+                    {lang === 'ar' ? 'سيريال الراوتر (Serial)' : 'Serial Number'}
+                  </th>
+                  <th className="px-4 py-3 text-start font-semibold">
                     {lang === 'ar' ? 'الراوترات' : 'Routers'}
                   </th>
                   <th className="px-4 py-3 text-start font-semibold">
@@ -964,7 +1157,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {customers.map((c) => (
+                {customers.map((c) => {
+                  const todayYmd = new Date().toISOString().slice(0, 10);
+                  const displayStatus = computeSubscriptionDisplayStatus(c, todayYmd);
+                  const customerSerial = boundSerials[c.tenantUuid] || c.boundRouterSerial || '';
+                  return (
                   <tr key={c.id} className="hover:bg-cyan-500/5 transition">
                     <td className="px-4 py-3 font-semibold text-white">{c.customerName}</td>
                     <td className="px-4 py-3 font-mono text-cyan-300" dir="ltr">
@@ -972,6 +1169,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-slate-400" dir="ltr">
                       {c.tenantUuid.slice(0, 13)}...
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px]" dir="ltr">
+                      {customerSerial ? (
+                        <span
+                          data-testid={`admin-serial-${c.username}`}
+                          className="inline-block rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-bold text-cyan-200"
+                        >
+                          {customerSerial}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">
+                          {lang === 'ar' ? 'غير مربوط' : 'Unbound'}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono tabular-nums text-slate-200">
                       {c.maxRouters}
@@ -981,21 +1192,44 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
                     </td>
                     <td className="px-4 py-3">
                       <span
+                        data-testid={`admin-status-${c.username}`}
                         className={`text-xs font-bold ${
-                          c.status === 'active' ? 'text-emerald-400' : 'text-rose-400'
+                          displayStatus === 'active'
+                            ? 'text-emerald-400'
+                            : displayStatus === 'expired'
+                            ? 'text-amber-300'
+                            : 'text-rose-400'
                         }`}
                       >
-                        {c.status === 'active'
+                        {displayStatus === 'active'
                           ? lang === 'ar'
                             ? 'نشط'
                             : 'Active'
+                          : displayStatus === 'expired'
+                          ? lang === 'ar'
+                            ? 'منتهي (البيانات محفوظة)'
+                            : 'Expired (Data Intact)'
                           : lang === 'ar'
                           ? 'موقوف'
                           : 'Suspended'}
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={resettingSerialId === c.tenantUuid}
+                          onClick={() => handleResetRouterSerial(c)}
+                          className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          title={
+                            lang === 'ar'
+                              ? 'تصفير السيريال للسماح بربط راوتر بديل'
+                              : 'Reset bound router serial for hardware replacement'
+                          }
+                          aria-label={`Reset Serial ${c.username}`}
+                        >
+                          <span>{lang === 'ar' ? 'تصفير السيريال 🔄' : 'Reset Serial 🔄'}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => renewThirtyDays(c)}
@@ -1040,12 +1274,155 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ lang }) => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Admin Security & Credentials Management */}
+      <form
+        onSubmit={handleUpdateAdminCredentials}
+        className="noc-glass rounded-2xl p-5 space-y-4 border border-amber-400/35"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+            <Lock className="h-4 w-4 text-amber-300" />
+            <span>
+              {lang === 'ar'
+                ? 'أمان وحساب السوبر أدمن (تغيير اسم المستخدم وكلمة المرور)'
+                : 'Admin Security & Credentials'}
+            </span>
+          </h3>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-300" dir="ltr">
+            <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-300">
+              Salted SHA-256
+            </span>
+            <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-amber-200">
+              3-Try / 15m Lockout
+            </span>
+            <span className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-cyan-200">
+              30m Idle Auto-Lock
+            </span>
+          </div>
+        </div>
+
+        {adminCredsStatus && (
+          <div
+            role="status"
+            data-testid="admin-creds-status"
+            className={`rounded-xl border px-4 py-2.5 text-xs ${
+              adminCredsStatus.ok
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            {adminCredsStatus.text}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <div>
+            <label
+              htmlFor="admin-sec-current-password"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'كلمة المرور الحالية' : 'Current Password'}
+            </label>
+            <input
+              id="admin-sec-current-password"
+              type="password"
+              autoComplete="current-password"
+              value={adminCurrentPassword}
+              onChange={(e) => setAdminCurrentPassword(e.target.value)}
+              disabled={adminCredsSaving}
+              placeholder="••••••••"
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-sec-new-username"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'اسم المستخدم الجديد' : 'New Admin Username'}
+            </label>
+            <input
+              id="admin-sec-new-username"
+              type="text"
+              autoComplete="username"
+              value={adminNewUsername}
+              onChange={(e) => setAdminNewUsername(e.target.value)}
+              disabled={adminCredsSaving}
+              placeholder="superadmin"
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-sec-new-password"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'كلمة المرور الجديدة (8+)' : 'New Password (8+)'}
+            </label>
+            <input
+              id="admin-sec-new-password"
+              type="password"
+              autoComplete="new-password"
+              value={adminNewPassword}
+              onChange={(e) => setAdminNewPassword(e.target.value)}
+              disabled={adminCredsSaving}
+              placeholder="••••••••••••"
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-sec-confirm-password"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'تأكيد كلمة المرور' : 'Confirm New Password'}
+            </label>
+            <input
+              id="admin-sec-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={adminConfirmPassword}
+              onChange={(e) => setAdminConfirmPassword(e.target.value)}
+              disabled={adminCredsSaving}
+              placeholder="••••••••••••"
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <button
+            id="admin-sec-submit-btn"
+            type="submit"
+            disabled={adminCredsSaving}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>
+              {adminCredsSaving
+                ? lang === 'ar'
+                  ? 'جارٍ التحديث...'
+                  : 'Updating...'
+                : lang === 'ar'
+                ? 'تحديث بيانات الأدمن 🔒'
+                : 'Update Admin Credentials 🔒'}
+            </span>
+          </button>
+        </div>
+      </form>
 
       {/* Security Audit Logs */}
       <div className="noc-glass rounded-2xl overflow-hidden">

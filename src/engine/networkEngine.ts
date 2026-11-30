@@ -509,6 +509,47 @@ export async function executeRouterOsV7Rest(
   }
 }
 
+function extractRestField(data: unknown, field: string): string | null {
+  const pickFromObj = (obj: unknown): string | null => {
+    if (!obj || typeof obj !== 'object') return null;
+    const val = (obj as Record<string, unknown>)[field];
+    if (typeof val !== 'string' && typeof val !== 'number') return null;
+    const cleaned = sanitizeCliToken(String(val), '').trim();
+    if (!cleaned || cleaned.toLowerCase() === 'none' || cleaned.toLowerCase() === 'n/a') {
+      return null;
+    }
+    return cleaned;
+  };
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      const found = pickFromObj(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  return pickFromObj(data);
+}
+
+/**
+ * Fetches the router's unique hardware Serial Number via /system/routerboard
+ * with automatic fallback to /system/license software-id for CHR / x86 routers.
+ */
+export async function fetchRouterSerialViaRest(
+  router: RouterProfile
+): Promise<string | null> {
+  const rbRes = await executeRouterOsV7Rest(router, '/system/routerboard', 'GET');
+  if (rbRes.ok) {
+    const serial = extractRestField(rbRes.data, 'serial-number');
+    if (serial) return serial;
+  }
+  const licRes = await executeRouterOsV7Rest(router, '/system/license', 'GET');
+  if (licRes.ok) {
+    const softId = extractRestField(licRes.data, 'software-id');
+    if (softId) return softId;
+  }
+  return null;
+}
+
 /**
  * Generates the complete Zero-Touch Master Bootstrap Script strictly separated for RouterOS v6 & v7.
  */

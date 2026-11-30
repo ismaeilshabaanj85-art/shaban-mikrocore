@@ -23,19 +23,27 @@ import {
   TelegramBotConfig,
   TowerNode,
 } from './types/mikrocore';
-import { generateUUID } from './utils/security';
+import {
+  ADMIN_INACTIVITY_TIMEOUT_MS,
+  generateUUID,
+  isAdminSessionExpired,
+} from './utils/security';
 import {
   RouterCloudInventory,
   RouterCloudTelemetry,
+  cloudFetchBoundRouterSerial,
   cloudFetchRouterInventory,
   cloudFetchRouterPublicInfo,
+  cloudFetchRouterSerial,
   cloudFetchRouterTelemetry,
   cloudFetchSystemBroadcast,
   evaluateRouterAlerts,
 } from './utils/firebaseCloud';
 import {
+  appendAuditLog,
   getDefaultPortalConfig,
   getDefaultSandboxRouter,
+  loadAdminLastActivity,
   loadSession,
   loadTenantCpes,
   loadTenantCustomProfiles,
@@ -49,6 +57,7 @@ import {
   loadTenantTransactions,
   loadTenantVault,
   loadTenantVouchers,
+  saveAdminLastActivity,
   saveSession,
   saveTenantCpes,
   saveTenantCustomProfiles,
@@ -132,8 +141,11 @@ export default function App() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [pendingSandboxScript, setPendingSandboxScript] = useState('');
   const [promoteNotice, setPromoteNotice] = useState('');
+  const [sessionNotice, setSessionNotice] = useState('');
+  const [loginAdminMode, setLoginAdminMode] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<RouterCloudTelemetry | null>(null);
   const [liveInventory, setLiveInventory] = useState<RouterCloudInventory | null>(null);
+  const [boundRouterSerial, setBoundRouterSerial] = useState<string | null>(null);
   const [publicInfo, setPublicInfo] = useState<RouterPublicInfo | null>(null);
   const [dailyTraffic, setDailyTraffic] = useState<DailyTrafficSample>(() =>
     createEmptyDailyTraffic()
@@ -234,17 +246,95 @@ export default function App() {
 
   // Reload tenant-scoped namespaces whenever active user changes
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setBoundRouterSerial(null);
+      return;
+    }
     reloadTenantData(user.tenantUuid);
   }, [user, reloadTenantData]);
 
+  // Automatically lock/expire Super Admin session after 30 minutes of inactivity
+  useEffect(() => {
+    if (!user || user.role !== 'superadmin') return;
+
+    const expireAdminSession = () => {
+      appendAuditLog({
+        actor: user.username,
+        tenantUuid: user.tenantUuid,
+        action: 'ADMIN_SESSION_TIMEOUT',
+        severity: 'warning',
+        details: 'Admin session auto-locked after 30 minutes of inactivity',
+      });
+      saveSession(null);
+      setUser(null);
+      setLoginAdminMode(true);
+      setSessionNotice(
+        lang === 'ar'
+          ? 'تم قفل جلسة الإدارة العليا تلقائياً بعد 30 دقيقة من الخمول لحماية الحساب.'
+          : 'Admin session automatically locked after 30 minutes of inactivity.'
+      );
+    };
+
+    const initialLastActivity = loadAdminLastActivity() ?? user.lastActivityAt;
+    if (isAdminSessionExpired(initialLastActivity, Date.now(), ADMIN_INACTIVITY_TIMEOUT_MS)) {
+      expireAdminSession();
+      return;
+    }
+
+    let lastWrite = Date.now();
+    saveAdminLastActivity(lastWrite);
+
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastWrite >= 10_000) {
+        lastWrite = now;
+        saveAdminLastActivity(now);
+      }
+    };
+
+    const checkExpiry = () => {
+      const storedActivity = loadAdminLastActivity();
+      if (isAdminSessionExpired(storedActivity, Date.now(), ADMIN_INACTIVITY_TIMEOUT_MS)) {
+        expireAdminSession();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkExpiry();
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'click',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, handleActivity, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibility);
+    const intervalId = window.setInterval(checkExpiry, 15_000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, handleActivity));
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [user, lang]);
+
   const handleAuthenticated = (nextUser: SessionUser) => {
+    setSessionNotice('');
+    setLoginAdminMode(false);
     saveSession(nextUser);
     setUser(nextUser);
     setActiveModule(nextUser.role === 'superadmin' ? 'admin' : 'noc');
   };
 
   const handleLogout = () => {
+    setSessionNotice('');
+    setLoginAdminMode(false);
     saveSession(null);
     setUser(null);
   };
@@ -259,6 +349,29 @@ export default function App() {
   };
 
   const activeRouter = routers.find((r) => r.id === activeRouterId) || routers[0];
+
+  // Hydrate bound / detected router serial number cleanly for NOC & RADIUS display
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const boundRes = await cloudFetchBoundRouterSerial(user.tenantUuid);
+      if (cancelled) return;
+      if (boundRes.ok && boundRes.boundSerial) {
+        setBoundRouterSerial(boundRes.boundSerial);
+        return;
+      }
+      if (activeRouter?.id) {
+        const routerRes = await cloudFetchRouterSerial(user.tenantUuid, activeRouter.id);
+        if (!cancelled && routerRes.ok && routerRes.serialNumber) {
+          setBoundRouterSerial(routerRes.serialNumber);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeRouter?.id]);
 
   const handleSaveRouters = useCallback(
     (nextRouters: RouterProfile[]) => {
@@ -647,6 +760,8 @@ export default function App() {
           lang={lang}
           onToggleLang={toggleLang}
           onAuthenticated={handleAuthenticated}
+          sessionExpiredNotice={sessionNotice}
+          defaultAdminMode={loginAdminMode}
         />
         <OfflineIndicator lang={lang} />
       </>
@@ -724,6 +839,7 @@ export default function App() {
                 tenantUuid={user.tenantUuid}
                 liveTelemetry={liveTelemetry}
                 liveInventory={liveInventory}
+                routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
                 nocAlerts={mode === 'live' ? nocAlerts : []}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
                 onQuickBackup={handleQuickBackup}
@@ -784,6 +900,8 @@ export default function App() {
                 portalNetworkName={portal.networkTitle}
                 portalSupportPhone={portal.supportPhone1}
                 liveInventory={liveInventory}
+                liveTelemetrySerial={liveTelemetry?.serialNumber || boundRouterSerial}
+                onRouterSerialBound={(serial) => setBoundRouterSerial(serial)}
                 onSaveToVault={handleSaveToVault}
               />
             )}
@@ -977,7 +1095,15 @@ export default function App() {
             )}
 
             {activeModule === 'admin' && user.role === 'superadmin' && (
-              <SuperAdminPanel lang={lang} />
+              <SuperAdminPanel
+                lang={lang}
+                currentAdminUsername={user.username}
+                onAdminUsernameChanged={(nextUsername) => {
+                  const updated = { ...user, username: nextUsername };
+                  saveSession(updated);
+                  setUser(updated);
+                }}
+              />
             )}
           </div>
         </main>

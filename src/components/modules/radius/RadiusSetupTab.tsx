@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Cpu,
   PlugZap,
   ShieldAlert,
   ShieldCheck,
@@ -18,7 +19,13 @@ import {
   buildRadiusLinkScript,
   buildRadiusUnlinkScript,
 } from '../../../engine/radiusEngine';
-import { cloudSendAndAwaitRouterCommand } from '../../../utils/firebaseCloud';
+import { fetchRouterSerialViaRest } from '../../../engine/networkEngine';
+import {
+  cloudBindRouterSerialIfUnbound,
+  cloudFetchBoundRouterSerial,
+  cloudFetchRouterSerial,
+  cloudSendAndAwaitRouterCommand,
+} from '../../../utils/firebaseCloud';
 import { CodeTerminalBox } from '../../CodeTerminalBox';
 
 interface RadiusSetupTabProps {
@@ -28,6 +35,9 @@ interface RadiusSetupTabProps {
   tenantUuid: string;
   radiusSettings: SystemRadiusSettings;
   setup: RadiusSetupState;
+  liveTelemetrySerial?: string | null;
+  boundSerial?: string | null;
+  onBoundSerialDetected?: (serial: string) => void;
   onUpdateSetup: (next: RadiusSetupState) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
@@ -39,22 +49,57 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   tenantUuid,
   radiusSettings,
   setup,
+  liveTelemetrySerial,
+  boundSerial,
+  onBoundSerialDetected,
   onUpdateSetup,
   onSaveToVault,
 }) => {
   const [busy, setBusy] = useState<'link' | 'unlink' | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [showCliPreview, setShowCliPreview] = useState(false);
+  const [detectedSerial, setDetectedSerial] = useState<string | null>(
+    () => boundSerial || setup.boundRouterSerial || liveTelemetrySerial || null
+  );
+
+  useEffect(() => {
+    const candidate = boundSerial || setup.boundRouterSerial || liveTelemetrySerial || null;
+    if (candidate) {
+      setDetectedSerial(candidate);
+    }
+  }, [boundSerial, setup.boundRouterSerial, liveTelemetrySerial]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const res = await cloudFetchBoundRouterSerial(tenantUuid);
+      if (cancelled || !res.ok || !res.boundSerial) return;
+      setDetectedSerial(res.boundSerial);
+      onBoundSerialDetected?.(res.boundSerial);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantUuid, onBoundSerialDetected]);
 
   const linkScript = useMemo(
     () =>
       buildRadiusLinkScript({
         osVersion: activeRouter.osVersion,
         tenantUuid,
+        routerId: activeRouter.id,
+        serialNumber: detectedSerial || undefined,
         settings: radiusSettings,
         bruteForceShield: setup.bruteForceShield,
       }),
-    [activeRouter.osVersion, tenantUuid, radiusSettings, setup.bruteForceShield]
+    [
+      activeRouter.osVersion,
+      activeRouter.id,
+      tenantUuid,
+      detectedSerial,
+      radiusSettings,
+      setup.bruteForceShield,
+    ]
   );
 
   const unlinkScript = useMemo(() => buildRadiusUnlinkScript(), []);
@@ -65,16 +110,21 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
       ok: true,
       text:
         lang === 'ar'
-          ? `جارٍ إرسال أمر ربط الراديوس السحابي إلى ${activeRouter.name}...`
-          : `Pushing Cloud RADIUS link command to ${activeRouter.name}...`,
+          ? `جارٍ قراءة سيريال الراوتر وربط الراديوس السحابي على ${activeRouter.name}...`
+          : `Reading router serial & pushing Cloud RADIUS link to ${activeRouter.name}...`,
     });
 
     if (mode === 'sandbox') {
+      const sandboxSerial =
+        detectedSerial || `RB-${activeRouter.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'SN01'}-9A4F`;
+      setDetectedSerial(sandboxSerial);
+      onBoundSerialDetected?.(sandboxSerial);
       const next: RadiusSetupState = {
         ...setup,
         linked: true,
         linkedRouterId: activeRouter.id,
         linkedAt: new Date().toISOString(),
+        boundRouterSerial: sandboxSerial,
       };
       onUpdateSetup(next);
       setBusy(null);
@@ -82,29 +132,50 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
         ok: true,
         text:
           lang === 'ar'
-            ? `تم ربط الراوتر (${activeRouter.name}) بالراديوس السحابي بنجاح في وضع المحاكاة! ✅ (NAS-Identifier: ${tenantUuid.slice(0, 12)}...)`
-            : `Linked ${activeRouter.name} to Cloud RADIUS in Sandbox Mode! ✅`,
+            ? `تم ربط الراوتر (${activeRouter.name}) بالراديوس السحابي في وضع المحاكاة! ✅ (NAS-Identifier Serial: ${sandboxSerial})`
+            : `Linked ${activeRouter.name} to Cloud RADIUS in Sandbox Mode! ✅ (NAS-Identifier Serial: ${sandboxSerial})`,
       });
       return;
     }
 
+    let resolvedSerial: string | null = liveTelemetrySerial || null;
+    if (!resolvedSerial && activeRouter.osVersion === 'v7' && activeRouter.host) {
+      try {
+        resolvedSerial = await Promise.race([
+          fetchRouterSerialViaRest(activeRouter),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+        ]);
+      } catch {
+        resolvedSerial = null;
+      }
+    }
+
+    const scriptToPush = buildRadiusLinkScript({
+      osVersion: activeRouter.osVersion,
+      tenantUuid,
+      routerId: activeRouter.id,
+      serialNumber: resolvedSerial || undefined,
+      settings: radiusSettings,
+      bruteForceShield: setup.bruteForceShield,
+    });
+
     const res = await cloudSendAndAwaitRouterCommand(
       tenantUuid,
       activeRouter.id,
-      linkScript,
+      scriptToPush,
       () => {
         setNotice({
           ok: true,
           text:
             lang === 'ar'
-              ? 'تم رفع أمر الربط إلى قائمة التنفيذ السحابية — بانتظار تنفيذ الراوتر...'
+              ? 'تم رفع أمر الربط وسحب السيريال إلى قائمة التنفيذ السحابية — بانتظار تنفيذ الراوتر...'
               : 'RADIUS link script queued — waiting for router agent execution...',
         });
       }
     );
 
-    setBusy(null);
     if (!res.ok) {
+      setBusy(null);
       setNotice({
         ok: false,
         text:
@@ -115,21 +186,56 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
       return;
     }
 
+    if (!resolvedSerial) {
+      const serialRes = await cloudFetchRouterSerial(tenantUuid, activeRouter.id);
+      if (serialRes.ok && serialRes.serialNumber) {
+        resolvedSerial = serialRes.serialNumber;
+      }
+    }
+
+    let serialBindNote = '';
+    let bindConflict = false;
+    let effectiveBoundSerial = setup.boundRouterSerial;
+
+    if (resolvedSerial) {
+      const bindRes = await cloudBindRouterSerialIfUnbound(tenantUuid, resolvedSerial);
+      if (bindRes.conflict && bindRes.boundSerial) {
+        bindConflict = true;
+        effectiveBoundSerial = bindRes.boundSerial;
+        setDetectedSerial(bindRes.boundSerial);
+        serialBindNote =
+          lang === 'ar'
+            ? ` ⚠️ تنبيه: هذا الحساب مربوط مسبقاً بسيريال مختلف (${bindRes.boundSerial})، ولم يتم استبداله بالسيريال الجديد (${resolvedSerial}). يرجى طلب تصفير السيريال من الإدارة.`
+            : ` ⚠️ Notice: Account is already bound to a different router serial (${bindRes.boundSerial}); new serial (${resolvedSerial}) was not overwritten.`;
+      } else if (bindRes.ok && bindRes.boundSerial) {
+        effectiveBoundSerial = bindRes.boundSerial;
+        setDetectedSerial(bindRes.boundSerial);
+        onBoundSerialDetected?.(bindRes.boundSerial);
+        serialBindNote =
+          lang === 'ar'
+            ? ` (NAS-Identifier Serial: ${bindRes.boundSerial})`
+            : ` (NAS-Identifier Serial: ${bindRes.boundSerial})`;
+      }
+    }
+
+    setBusy(null);
     onUpdateSetup({
       ...setup,
       linked: true,
       linkedRouterId: activeRouter.id,
       linkedAt: new Date().toISOString(),
+      ...(effectiveBoundSerial ? { boundRouterSerial: effectiveBoundSerial } : {}),
     });
+
     setNotice({
-      ok: true,
+      ok: !bindConflict,
       text: res.executed
         ? lang === 'ar'
-          ? `تم ربط الراوتر ${activeRouter.name} بالراديوس وتنفيذ الأوامر بنجاح! ✅`
-          : `Cloud RADIUS linked and executed on ${activeRouter.name}! ✅`
+          ? `تم ربط الراوتر ${activeRouter.name} بالراديوس وتعيين NAS-Identifier بنجاح! ✅${serialBindNote}`
+          : `Cloud RADIUS linked & NAS-Identifier applied on ${activeRouter.name}! ✅${serialBindNote}`
         : lang === 'ar'
-        ? 'تمت جدولة الربط وسيتفعل تلقائياً عند نبضة الوكيل التالية.'
-        : 'Link queued — router will apply automatically on next heartbeat.',
+        ? `تمت جدولة الربط وسيتفعل تلقائياً عند نبضة الوكيل التالية.${serialBindNote}`
+        : `Link queued — router will apply automatically on next heartbeat.${serialBindNote}`,
     });
   };
 
@@ -246,13 +352,30 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl border border-indigo-500/30 bg-[#050A18]/80 px-3.5 py-2 text-xs">
-            <p className="text-[10px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'معرّف العزل (NAS-Identifier)' : 'Tenant NAS-Identifier'}
-            </p>
-            <p className="mt-0.5 font-mono font-bold text-indigo-300" dir="ltr">
-              {tenantUuid}
-            </p>
+          <div className="flex flex-wrap gap-2">
+            <div className="rounded-xl border border-indigo-500/30 bg-[#050A18]/80 px-3.5 py-2 text-xs">
+              <p className="text-[10px] font-semibold text-slate-400">
+                {lang === 'ar' ? 'سيريال الراوتر (NAS-Identifier)' : 'Router Serial (NAS-Identifier)'}
+              </p>
+              <p
+                data-testid="radius-bound-serial-value"
+                className="mt-0.5 font-mono font-bold text-cyan-300 flex items-center gap-1.5"
+                dir="ltr"
+              >
+                <Cpu className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>
+                  {detectedSerial || (lang === 'ar' ? 'يُقرأ تلقائياً عند الربط' : 'Auto-detected on link')}
+                </span>
+              </p>
+            </div>
+            <div className="rounded-xl border border-indigo-500/30 bg-[#050A18]/80 px-3.5 py-2 text-xs">
+              <p className="text-[10px] font-semibold text-slate-400">
+                {lang === 'ar' ? 'معرّف المستأجر (Tenant UUID)' : 'Tenant UUID'}
+              </p>
+              <p className="mt-0.5 font-mono font-bold text-indigo-300" dir="ltr">
+                {tenantUuid}
+              </p>
+            </div>
           </div>
         </div>
 

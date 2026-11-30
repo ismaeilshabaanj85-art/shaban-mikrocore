@@ -17,20 +17,28 @@ import {
   TowerNode,
 } from '../types/mikrocore';
 import {
-  SUPER_ADMIN_PASSWORD_HASH,
-  SUPER_ADMIN_USERNAME,
+  ADMIN_INACTIVITY_TIMEOUT_MS,
+  AdminLockoutState,
   LockoutState,
-  constantTimeEqual,
+  createEmptyAdminLockoutState,
   generateUUID,
   getTenantStorageKey,
+  isAdminSessionExpired,
   sanitizeInput,
   sha256Hex,
 } from './security';
-import { cloudFetchTenant, validateTenantLoginState } from './firebaseCloud';
+import {
+  cloudFetchAdminCredentials,
+  cloudFetchTenant,
+  validateTenantLoginState,
+  verifyAdminCredentialsAgainstRecord,
+} from './firebaseCloud';
 
 const CUSTOMERS_KEY = 'mikrocore_sys_customers_v1';
 const AUDIT_KEY = 'mikrocore_sys_audit_v1';
 const LOCKOUT_KEY = 'mikrocore_sys_lockout_v1';
+const ADMIN_LOCKOUT_KEY = 'mikrocore_admin_lockout_v1';
+const ADMIN_ACTIVITY_KEY = 'mikrocore_admin_last_activity_v1';
 const SESSION_KEY = 'mikrocore_sys_session_v1';
 const SUBSCRIPTION_SETTINGS_KEY = 'mikrocore_sys_subscription_settings_v1';
 
@@ -112,10 +120,48 @@ export function clearLockoutState(): void {
   localStorage.removeItem(LOCKOUT_KEY);
 }
 
+export function loadAdminLockoutState(): AdminLockoutState {
+  return safeParse<AdminLockoutState>(
+    localStorage.getItem(ADMIN_LOCKOUT_KEY),
+    createEmptyAdminLockoutState()
+  );
+}
+
+export function saveAdminLockoutState(state: AdminLockoutState): void {
+  localStorage.setItem(ADMIN_LOCKOUT_KEY, JSON.stringify(state));
+}
+
+export function clearAdminLockoutState(): void {
+  localStorage.removeItem(ADMIN_LOCKOUT_KEY);
+}
+
+export function loadAdminLastActivity(): number | null {
+  const raw = localStorage.getItem(ADMIN_ACTIVITY_KEY);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function saveAdminLastActivity(tsMs: number = Date.now()): void {
+  localStorage.setItem(ADMIN_ACTIVITY_KEY, String(tsMs));
+}
+
+export function clearAdminLastActivity(): void {
+  localStorage.removeItem(ADMIN_ACTIVITY_KEY);
+}
+
 export function loadSession(): SessionUser | null {
   const session = safeParse<SessionUser | null>(localStorage.getItem(SESSION_KEY), null);
   if (!session) return null;
-  if (session.role === 'superadmin') return session;
+  if (session.role === 'superadmin') {
+    const lastActivity = loadAdminLastActivity() ?? session.lastActivityAt;
+    if (isAdminSessionExpired(lastActivity, Date.now(), ADMIN_INACTIVITY_TIMEOUT_MS)) {
+      localStorage.removeItem(SESSION_KEY);
+      clearAdminLastActivity();
+      return null;
+    }
+    return session;
+  }
   const customers = loadCustomers();
   const found = customers.find(
     (c) =>
@@ -137,6 +183,12 @@ export function loadSession(): SessionUser | null {
 export function saveSession(user: SessionUser | null): void {
   if (!user) {
     localStorage.removeItem(SESSION_KEY);
+    clearAdminLastActivity();
+  } else if (user.role === 'superadmin') {
+    const now = Date.now();
+    const enriched: SessionUser = { ...user, lastActivityAt: now };
+    saveAdminLastActivity(now);
+    localStorage.setItem(SESSION_KEY, JSON.stringify(enriched));
   } else {
     localStorage.setItem(SESSION_KEY, JSON.stringify(user));
   }
@@ -144,7 +196,7 @@ export function saveSession(user: SessionUser | null): void {
 
 export type AuthResult =
   | { ok: true; user: SessionUser }
-  | { ok: false; reason: 'invalid' | 'suspended' | 'expired' };
+  | { ok: false; reason: 'invalid' | 'suspended' | 'expired' | 'admin_unconfigured' | 'network' };
 
 export async function authenticateUser(
   usernameRaw: string,
@@ -152,26 +204,37 @@ export async function authenticateUser(
   isSuperAdminMode: boolean
 ): Promise<AuthResult> {
   const username = sanitizeInput(usernameRaw).toLowerCase();
-  const passwordHash = await sha256Hex(passwordRaw);
 
-  if (isSuperAdminMode || username === SUPER_ADMIN_USERNAME) {
-    if (
-      username === SUPER_ADMIN_USERNAME &&
-      constantTimeEqual(passwordHash, SUPER_ADMIN_PASSWORD_HASH)
-    ) {
+  if (isSuperAdminMode) {
+    const credsRes = await cloudFetchAdminCredentials();
+    if (!credsRes.ok) {
+      return { ok: false, reason: 'network' };
+    }
+    if (!credsRes.credentials) {
+      return { ok: false, reason: 'admin_unconfigured' };
+    }
+
+    const verified = await verifyAdminCredentialsAgainstRecord(
+      credsRes.credentials,
+      username,
+      passwordRaw
+    );
+    if (verified) {
+      const now = Date.now();
       const adminUser: SessionUser = {
         role: 'superadmin',
-        username: SUPER_ADMIN_USERNAME,
-        displayName: 'Ismaeil Shaban',
+        username,
+        displayName: 'Super Admin',
         tenantUuid: '00000000-0000-4000-8000-000000000001',
         maxRouters: 999,
+        lastActivityAt: now,
       };
       appendAuditLog({
-        actor: SUPER_ADMIN_USERNAME,
+        actor: username,
         tenantUuid: adminUser.tenantUuid,
         action: 'SUPER_ADMIN_LOGIN',
         severity: 'info',
-        details: 'Super Admin authenticated successfully',
+        details: `Super Admin authenticated via salted SHA-256 at ${new Date(now).toISOString()}`,
       });
       return { ok: true, user: adminUser };
     }
@@ -180,10 +243,12 @@ export async function authenticateUser(
       tenantUuid: 'system',
       action: 'FAILED_ADMIN_LOGIN',
       severity: 'critical',
-      details: 'Invalid Super Admin login attempt',
+      details: `Invalid Admin login attempt at ${new Date().toISOString()}`,
     });
     return { ok: false, reason: 'invalid' };
   }
+
+  const passwordHash = await sha256Hex(passwordRaw);
 
   const localCustomers = loadCustomers();
   const cloudRes = await cloudFetchTenant(username);
@@ -765,6 +830,7 @@ export function loadTenantRadiusData(
           linkedRouterId: existing.setup.linkedRouterId,
           linkedAt: existing.setup.linkedAt,
           bruteForceShield: Boolean(existing.setup.bruteForceShield),
+          boundRouterSerial: existing.setup.boundRouterSerial,
         }
       : seed.setup,
     plans: Array.isArray(existing.plans) ? existing.plans : seed.plans,

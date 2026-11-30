@@ -1,5 +1,15 @@
 import { CustomerAccount } from '../types/mikrocore';
-import { constantTimeEqual, generateUUID, sanitizeCliToken, sanitizeInput } from './security';
+import {
+  AdminLockoutState,
+  constantTimeEqual,
+  createEmptyAdminLockoutState,
+  generateCryptoSalt,
+  generateUUID,
+  hashSaltedSha256,
+  sanitizeCliToken,
+  sanitizeInput,
+  verifySaltedSha256,
+} from './security';
 
 export const FIREBASE_RTDB_URL = 'https://shaban-mikrocore-default-rtdb.firebaseio.com';
 
@@ -230,6 +240,7 @@ export interface RouterCloudTelemetry {
   hotspot: number;
   ppp: number;
   active_sessions: RouterActiveSession[];
+  serialNumber?: string;
   timestamp: number;
 }
 
@@ -496,6 +507,9 @@ export async function cloudFetchRouterTelemetry(
         running: Boolean(i.running),
       }));
 
+    const rawSerial = typeof raw.serial === 'string' ? raw.serial : typeof raw.serialNumber === 'string' ? raw.serialNumber : '';
+    const cleanSerial = rawSerial.trim() && rawSerial.trim().toLowerCase() !== 'none' ? rawSerial.trim() : undefined;
+
     const telemetry: RouterCloudTelemetry = {
       board: String(raw.board),
       version: String(raw.version || ''),
@@ -512,6 +526,7 @@ export async function cloudFetchRouterTelemetry(
       hotspot: Number(raw.hotspot) || 0,
       ppp: Number(raw.ppp) || 0,
       active_sessions,
+      ...(cleanSerial ? { serialNumber: cleanSerial } : {}),
       timestamp: typeof raw.timestamp === 'number' ? raw.timestamp : 0,
     };
     return {
@@ -1272,6 +1287,559 @@ export async function cloudSaveSystemWireGuardConfig(
     };
   }
 }
+
+// === Router Serial (NAS-Identifier) Binding & Subscription Auto-Resume ===
+
+function normalizeSerialValue(raw: unknown): string | null {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  const cleaned = sanitizeCliToken(String(raw), '').trim();
+  if (!cleaned || cleaned.toLowerCase() === 'none' || cleaned.toLowerCase() === 'null') {
+    return null;
+  }
+  return cleaned;
+}
+
+export async function cloudFetchRouterSerial(
+  tenantUuid: string,
+  routerId: string
+): Promise<{ ok: boolean; serialNumber: string | null; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${getRouterCloudBase(tenantUuid, routerId)}/serial.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, serialNumber: null, error: `HTTP ${res.status}` };
+    }
+    const raw = await res.json();
+    const directSerial = normalizeSerialValue(raw);
+    if (directSerial) {
+      return { ok: true, serialNumber: directSerial };
+    }
+    const telRes = await cloudFetchRouterTelemetry(tenantUuid, routerId);
+    return {
+      ok: true,
+      serialNumber: telRes.telemetry?.serialNumber ? normalizeSerialValue(telRes.telemetry.serialNumber) : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      serialNumber: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudFetchBoundRouterSerial(
+  tenantUuid: string
+): Promise<{ ok: boolean; boundSerial: string | null; error?: string }> {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  try {
+    const userRes = await fetchWithTimeout(
+      `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}/bound_router_serial.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!userRes.ok) {
+      return { ok: false, boundSerial: null, error: `HTTP ${userRes.status}` };
+    }
+    const userSerial = normalizeSerialValue(await userRes.json());
+    if (userSerial) {
+      return { ok: true, boundSerial: userSerial };
+    }
+    const radiusRes = await fetchWithTimeout(
+      `${getRadiusTenantCloudBase(safeTenant)}/bound_router_serial.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!radiusRes.ok) {
+      return { ok: true, boundSerial: null };
+    }
+    return { ok: true, boundSerial: normalizeSerialValue(await radiusRes.json()) };
+  } catch (err) {
+    return {
+      ok: false,
+      boundSerial: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+/**
+ * Binds `bound_router_serial` into /users/{uid}/bound_router_serial and
+ * /radius_data/{tenantUuid}/bound_router_serial ONLY if not already bound
+ * to a different serial number.
+ */
+export async function cloudBindRouterSerialIfUnbound(
+  tenantUuid: string,
+  serialNumber: string
+): Promise<{
+  ok: boolean;
+  conflict?: boolean;
+  boundSerial?: string;
+  attemptedSerial?: string;
+  error?: string;
+}> {
+  const cleanSerial = normalizeSerialValue(serialNumber);
+  if (!cleanSerial) {
+    return { ok: false, error: 'Invalid or empty router serial number' };
+  }
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+
+  try {
+    const existingRes = await cloudFetchBoundRouterSerial(safeTenant);
+    if (!existingRes.ok) {
+      return { ok: false, error: existingRes.error || 'Failed to check bound serial' };
+    }
+
+    if (
+      existingRes.boundSerial &&
+      existingRes.boundSerial.toLowerCase() !== cleanSerial.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        boundSerial: existingRes.boundSerial,
+        attemptedSerial: cleanSerial,
+      };
+    }
+
+    const patchBody = JSON.stringify({
+      bound_router_serial: cleanSerial,
+      serialUpdatedAt: Date.now(),
+    });
+    const [uRes, rRes] = await Promise.all([
+      fetchWithTimeout(getTenantUserCloudUrl(safeTenant), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: patchBody,
+      }),
+      fetchWithTimeout(`${getRadiusTenantCloudBase(safeTenant)}.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: patchBody,
+      }),
+    ]);
+
+    if (!uRes.ok || !rRes.ok) {
+      return {
+        ok: false,
+        error: `HTTP ${!uRes.ok ? uRes.status : rRes.status}`,
+      };
+    }
+    return { ok: true, boundSerial: cleanSerial };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+/**
+ * Clears bound_router_serial from both /users/{uid} and /radius_data/{tenantUuid}
+ * so the tenant can bind a replacement MikroTik router cleanly.
+ */
+export async function cloudResetBoundRouterSerial(
+  tenantUuid: string
+): Promise<{ ok: boolean; error?: string }> {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  try {
+    const [uRes, rRes] = await Promise.all([
+      fetchWithTimeout(
+        `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}/bound_router_serial.json`,
+        { method: 'DELETE' }
+      ),
+      fetchWithTimeout(
+        `${getRadiusTenantCloudBase(safeTenant)}/bound_router_serial.json`,
+        { method: 'DELETE' }
+      ),
+    ]);
+    if (!uRes.ok || !rRes.ok) {
+      return { ok: false, error: `HTTP ${!uRes.ok ? uRes.status : rRes.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudFetchAllBoundRouterSerials(): Promise<{
+  ok: boolean;
+  serialsByTenant: Record<string, string>;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/users.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, serialsByTenant: {}, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, Record<string, unknown>> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, serialsByTenant: {} };
+    }
+    const serialsByTenant: Record<string, string> = {};
+    for (const [uid, rec] of Object.entries(raw)) {
+      if (!rec || typeof rec !== 'object') continue;
+      const serial = normalizeSerialValue(rec.bound_router_serial);
+      if (serial) {
+        serialsByTenant[uid] = serial;
+      }
+    }
+    return { ok: true, serialsByTenant };
+  } catch (err) {
+    return {
+      ok: false,
+      serialsByTenant: {},
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export function computeSubscriptionDisplayStatus(
+  account: Pick<CustomerAccount, 'status' | 'expiryDate'>,
+  todayYmd: string = new Date().toISOString().slice(0, 10)
+): 'active' | 'expired' | 'suspended' {
+  if (account.status === 'suspended') return 'suspended';
+  if (account.expiryDate && account.expiryDate < todayYmd) return 'expired';
+  return 'active';
+}
+
+export function applySubscriptionExtension(
+  account: CustomerAccount,
+  nextExpiryDate: string,
+  todayYmd: string = new Date().toISOString().slice(0, 10)
+): CustomerAccount {
+  const shouldResume = Boolean(nextExpiryDate && nextExpiryDate >= todayYmd);
+  return {
+    ...account,
+    expiryDate: nextExpiryDate,
+    status: shouldResume ? 'active' : account.status,
+  };
+}
+
+/**
+ * Non-destructively updates ONLY subscription metadata on /radius_data/{tenantUuid}
+ * and /users/{tenantUuid} so all RADIUS cards, vouchers, plans, and subscribers remain 100% intact.
+ */
+export async function cloudSyncTenantSubscriptionStatus(
+  tenantUuid: string,
+  subscriptionStatus: 'active' | 'expired' | 'suspended',
+  expiryDate: string
+): Promise<{ ok: boolean; error?: string }> {
+  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const body = JSON.stringify({
+    subscriptionStatus,
+    subscriptionExpiryDate: expiryDate,
+    subscriptionUpdatedAt: Date.now(),
+  });
+  try {
+    const [rRes, uRes] = await Promise.all([
+      fetchWithTimeout(`${getRadiusTenantCloudBase(safeTenant)}.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }),
+      fetchWithTimeout(getTenantUserCloudUrl(safeTenant), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }),
+    ]);
+    if (!rRes.ok || !uRes.ok) {
+      return { ok: false, error: `HTTP ${!rRes.ok ? rRes.status : uRes.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+// === Hardened Admin Security (Salted SHA-256 Credentials & Firebase Rate Limiting) ===
+
+export interface AdminSecurityCredentialsRecord {
+  salt: string;
+  usernameHash: string;
+  passwordHash: string;
+  username?: string; // legacy compatibility read-only fallback if externally provisioned
+  algorithm: 'SHA-256-salted';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function cloudFetchAdminCredentials(): Promise<{
+  ok: boolean;
+  credentials: AdminSecurityCredentialsRecord | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/credentials.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, credentials: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<AdminSecurityCredentialsRecord> | null;
+    if (!raw || typeof raw !== 'object' || !raw.salt || !raw.passwordHash) {
+      return { ok: true, credentials: null };
+    }
+    return {
+      ok: true,
+      credentials: {
+        salt: String(raw.salt),
+        usernameHash: raw.usernameHash ? String(raw.usernameHash) : '',
+        passwordHash: String(raw.passwordHash),
+        ...(typeof raw.username === 'string' && raw.username.trim()
+          ? { username: sanitizeInput(raw.username).toLowerCase() }
+          : {}),
+        algorithm: 'SHA-256-salted',
+        createdAt: String(raw.createdAt || ''),
+        updatedAt: String(raw.updatedAt || ''),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      credentials: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function verifyAdminCredentialsAgainstRecord(
+  creds: AdminSecurityCredentialsRecord,
+  usernameRaw: string,
+  passwordRaw: string
+): Promise<boolean> {
+  const cleanUsername = sanitizeInput(usernameRaw).toLowerCase();
+  if (!cleanUsername || !passwordRaw) return false;
+  const userOk = creds.usernameHash
+    ? await verifySaltedSha256(creds.salt, cleanUsername, creds.usernameHash)
+    : Boolean(creds.username && constantTimeEqual(cleanUsername, creds.username.toLowerCase()));
+  if (!userOk) return false;
+  return verifySaltedSha256(creds.salt, passwordRaw, creds.passwordHash);
+}
+
+export async function cloudInitializeAdminCredentials(
+  usernameRaw: string,
+  passwordRaw: string
+): Promise<{ ok: boolean; alreadyExists?: boolean; error?: string }> {
+  const cleanUsername = sanitizeInput(usernameRaw).toLowerCase();
+  if (!cleanUsername || cleanUsername.length < 3 || passwordRaw.length < 8) {
+    return { ok: false, error: 'Username (>=3 chars) and password (>=8 chars) are required' };
+  }
+
+  const existing = await cloudFetchAdminCredentials();
+  if (!existing.ok) {
+    return { ok: false, error: existing.error || 'Failed to verify existing credentials' };
+  }
+  if (existing.credentials) {
+    return { ok: false, alreadyExists: true, error: 'Admin credentials already initialized' };
+  }
+
+  const salt = generateCryptoSalt(16);
+  const [usernameHash, passwordHash] = await Promise.all([
+    hashSaltedSha256(salt, cleanUsername),
+    hashSaltedSha256(salt, passwordRaw),
+  ]);
+  const nowIso = new Date().toISOString();
+  const payload: AdminSecurityCredentialsRecord = {
+    salt,
+    usernameHash,
+    passwordHash,
+    algorithm: 'SHA-256-salted',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/credentials.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudUpdateAdminCredentials(params: {
+  currentPassword: string;
+  newUsername: string;
+  newPassword: string;
+}): Promise<{
+  ok: boolean;
+  reason?: 'invalid_current' | 'invalid_input' | 'uninitialized' | 'network';
+  updatedUsername?: string;
+  error?: string;
+}> {
+  const cleanNewUser = sanitizeInput(params.newUsername).toLowerCase();
+  if (!cleanNewUser || cleanNewUser.length < 3 || !params.newPassword || params.newPassword.length < 8) {
+    return { ok: false, reason: 'invalid_input', error: 'Username >=3 and password >=8 required' };
+  }
+
+  const currentRes = await cloudFetchAdminCredentials();
+  if (!currentRes.ok) {
+    return { ok: false, reason: 'network', error: currentRes.error };
+  }
+  if (!currentRes.credentials) {
+    return { ok: false, reason: 'uninitialized', error: 'Admin credentials not initialized' };
+  }
+
+  const currentPassOk = await verifySaltedSha256(
+    currentRes.credentials.salt,
+    params.currentPassword,
+    currentRes.credentials.passwordHash
+  );
+  if (!currentPassOk) {
+    return { ok: false, reason: 'invalid_current', error: 'Current password is incorrect' };
+  }
+
+  const nextSalt = generateCryptoSalt(16);
+  const [nextUsernameHash, nextPasswordHash] = await Promise.all([
+    hashSaltedSha256(nextSalt, cleanNewUser),
+    hashSaltedSha256(nextSalt, params.newPassword),
+  ]);
+  const payload: AdminSecurityCredentialsRecord = {
+    salt: nextSalt,
+    usernameHash: nextUsernameHash,
+    passwordHash: nextPasswordHash,
+    algorithm: 'SHA-256-salted',
+    createdAt: currentRes.credentials.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/credentials.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok
+      ? { ok: true, updatedUsername: cleanNewUser }
+      : { ok: false, reason: 'network', error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'network',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudFetchAdminRateLimit(): Promise<{
+  ok: boolean;
+  state: AdminLockoutState | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/rate_limit.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, state: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<AdminLockoutState> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, state: createEmptyAdminLockoutState() };
+    }
+    return {
+      ok: true,
+      state: {
+        failedAttempts: Math.max(0, Number(raw.failedAttempts) || 0),
+        lockedUntil: typeof raw.lockedUntil === 'number' ? raw.lockedUntil : null,
+        lastFailedAt: typeof raw.lastFailedAt === 'number' ? raw.lastFailedAt : null,
+        recentFailures: Array.isArray(raw.recentFailures)
+          ? raw.recentFailures.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+          : [],
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      state: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveAdminRateLimit(
+  state: AdminLockoutState
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/rate_limit.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        failedAttempts: state.failedAttempts,
+        lockedUntil: state.lockedUntil,
+        lastFailedAt: state.lastFailedAt,
+        recentFailures: state.recentFailures.slice(-20),
+        updatedAt: Date.now(),
+      }),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudLogAdminFailedAttempt(entry: {
+  timestamp: number;
+  attemptsCount: number;
+  lockedUntil: number | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/failed_attempts.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        timestamp: entry.timestamp,
+        isoTimestamp: new Date(entry.timestamp).toISOString(),
+        attemptsCount: entry.attemptsCount,
+        lockedUntil: entry.lockedUntil,
+      }),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudClearAdminRateLimit(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/admin_security/rate_limit.json`, {
+      method: 'DELETE',
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+
 
 
 

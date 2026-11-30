@@ -62,6 +62,8 @@ interface CloudRadiusModuleProps {
   portalNetworkName: string;
   portalSupportPhone: string;
   liveInventory: RouterCloudInventory | null;
+  liveTelemetrySerial?: string | null;
+  onRouterSerialBound?: (serial: string) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
 
@@ -75,6 +77,8 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   portalNetworkName,
   portalSupportPhone,
   liveInventory,
+  liveTelemetrySerial,
+  onRouterSerialBound,
   onSaveToVault,
 }) => {
   const [radiusSettings, setRadiusSettings] = useState<SystemRadiusSettings>(() =>
@@ -139,10 +143,17 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
                 remote.cards && typeof remote.cards === 'object' && !Array.isArray(remote.cards)
                   ? remote.cards
                   : prev.cards,
+              bound_router_serial:
+                typeof remote.bound_router_serial === 'string' && remote.bound_router_serial.trim()
+                  ? remote.bound_router_serial.trim()
+                  : prev.bound_router_serial,
             };
             saveTenantRadiusData(tenantUuid, merged);
             return merged;
           });
+          if (typeof dataRes.data.bound_router_serial === 'string' && dataRes.data.bound_router_serial.trim()) {
+            onRouterSerialBound?.(dataRes.data.bound_router_serial.trim());
+          }
         }
       }
     })();
@@ -428,6 +439,9 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           tenantUuid={tenantUuid}
           radiusSettings={radiusSettings}
           setup={tenantData.setup}
+          liveTelemetrySerial={liveTelemetrySerial}
+          boundSerial={tenantData.bound_router_serial || tenantData.setup.boundRouterSerial}
+          onBoundSerialDetected={onRouterSerialBound}
           onUpdateSetup={(next: RadiusSetupState) => updateSection('setup', next)}
           onSaveToVault={onSaveToVault}
         />

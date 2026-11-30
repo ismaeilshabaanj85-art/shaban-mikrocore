@@ -2,7 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FIREBASE_RTDB_URL,
+  applySubscriptionExtension,
   cloudBatchPatchRadiusCards,
+  cloudBindRouterSerialIfUnbound,
+  cloudClearAdminRateLimit,
+  cloudFetchAdminCredentials,
+  cloudFetchAdminRateLimit,
+  cloudFetchAllBoundRouterSerials,
   cloudFetchAllTenantUidsShallow,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
@@ -10,12 +16,19 @@ import {
   cloudFetchSystemBroadcast,
   cloudFetchSystemWireGuardConfig,
   cloudFetchTenantVpnRecord,
+  cloudInitializeAdminCredentials,
+  cloudLogAdminFailedAttempt,
   cloudPublishSystemBroadcast,
   cloudRequestInventorySync,
+  cloudResetBoundRouterSerial,
+  cloudSaveAdminRateLimit,
   cloudSaveSystemWireGuardConfig,
   cloudSaveTenantVpnRecord,
   cloudSaveTenantWgPublicKey,
   cloudSendAndAwaitRouterCommand,
+  cloudSyncTenantSubscriptionStatus,
+  cloudUpdateAdminCredentials,
+  computeSubscriptionDisplayStatus,
   detectIpConflicts,
   evaluateRouterAlerts,
   fromCloudTenantRecord,
@@ -26,9 +39,11 @@ import {
   parseTelemetryNumber,
   toCloudTenantRecord,
   validateTenantLoginState,
+  verifyAdminCredentialsAgainstRecord,
 } from './firebaseCloud';
-import { sha256Hex } from './security';
-import { CustomerAccount } from '../types/mikrocore';
+import { fetchRouterSerialViaRest } from '../engine/networkEngine';
+import { evaluateAdminLoginFailure, createEmptyAdminLockoutState, sha256Hex } from './security';
+import { CustomerAccount, RouterProfile } from '../types/mikrocore';
 
 test('toCloudTenantRecord and fromCloudTenantRecord round-trip RTDB tenant schema cleanly', async () => {
   const passwordHash = await sha256Hex('ClientPass#123');
@@ -523,6 +538,295 @@ test('cloudBatchPatchRadiusCards executes fast atomic PATCH to /radius_data/{ten
     globalThis.fetch = originalFetch;
   }
 });
+
+test('cloudBindRouterSerialIfUnbound prevents overwriting a different serial and cloudResetBoundRouterSerial clears both paths', async () => {
+  const originalFetch = globalThis.fetch;
+  let userSerial: string | null = null;
+  let radiusSerial: string | null = null;
+  const usersMap: Record<string, Record<string, unknown>> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+
+    if (url.endsWith('/users/tenant-ser-1/bound_router_serial.json')) {
+      if (method === 'GET') return new Response(JSON.stringify(userSerial), { status: 200 });
+      if (method === 'DELETE') {
+        userSerial = null;
+        delete usersMap['tenant-ser-1'];
+        return new Response('null', { status: 200 });
+      }
+    }
+    if (url.endsWith('/radius_data/tenant-ser-1/bound_router_serial.json')) {
+      if (method === 'GET') return new Response(JSON.stringify(radiusSerial), { status: 200 });
+      if (method === 'DELETE') {
+        radiusSerial = null;
+        return new Response('null', { status: 200 });
+      }
+    }
+    if (url.endsWith('/users/tenant-ser-1.json') && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body || '{}')) as { bound_router_serial?: string };
+      if (body.bound_router_serial) {
+        userSerial = body.bound_router_serial;
+        usersMap['tenant-ser-1'] = { bound_router_serial: userSerial };
+      }
+      return new Response(JSON.stringify(body), { status: 200 });
+    }
+    if (url.endsWith('/radius_data/tenant-ser-1.json') && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body || '{}')) as { bound_router_serial?: string };
+      if (body.bound_router_serial) radiusSerial = body.bound_router_serial;
+      return new Response(JSON.stringify(body), { status: 200 });
+    }
+    if (url.endsWith('/users.json') && method === 'GET') {
+      return new Response(JSON.stringify(usersMap), { status: 200 });
+    }
+    return new Response('null', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    // 1. Bind initial serial
+    const bind1 = await cloudBindRouterSerialIfUnbound('tenant-ser-1', 'RB4011-AA11BB22');
+    assert.equal(bind1.ok, true);
+    assert.equal(userSerial, 'RB4011-AA11BB22');
+    assert.equal(radiusSerial, 'RB4011-AA11BB22');
+
+    // 2. Verify all-bound serials map
+    const listRes = await cloudFetchAllBoundRouterSerials();
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.serialsByTenant['tenant-ser-1'], 'RB4011-AA11BB22');
+
+    // 3. Reject binding a different serial without overwriting
+    const conflictRes = await cloudBindRouterSerialIfUnbound('tenant-ser-1', 'CHR-NEW9999');
+    assert.equal(conflictRes.ok, false);
+    assert.equal(conflictRes.conflict, true);
+    assert.equal(conflictRes.boundSerial, 'RB4011-AA11BB22');
+    assert.equal(userSerial, 'RB4011-AA11BB22');
+
+    // 4. Reset serial clears both Firebase paths and allows binding new router
+    const resetRes = await cloudResetBoundRouterSerial('tenant-ser-1');
+    assert.equal(resetRes.ok, true);
+    assert.equal(userSerial, null);
+    assert.equal(radiusSerial, null);
+
+    const bind2 = await cloudBindRouterSerialIfUnbound('tenant-ser-1', 'CHR-NEW9999');
+    assert.equal(bind2.ok, true);
+    assert.equal(userSerial, 'CHR-NEW9999');
+    assert.equal(radiusSerial, 'CHR-NEW9999');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchRouterSerialViaRest falls back from /system/routerboard serial-number to /system/license software-id for CHR/x86', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const targetUrl = String((init?.headers as Record<string, string>)['X-Target-Url'] || '');
+    if (targetUrl.endsWith('/rest/system/routerboard')) {
+      return new Response(JSON.stringify({ 'routerboard': 'no', 'serial-number': '' }), { status: 200 });
+    }
+    if (targetUrl.endsWith('/rest/system/license')) {
+      return new Response(JSON.stringify({ 'software-id': 'CHR-X86-AB12', level: 'p10' }), { status: 200 });
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const router: RouterProfile = {
+      id: 'r-chr-1',
+      name: 'CHR-Core',
+      model: 'CHR',
+      osVersion: 'v7',
+      connectionMethod: 'static_ip',
+      host: '198.51.100.10',
+      port: 443,
+      apiUser: 'admin',
+      apiPassword: 'secret',
+      useHttps: true,
+      status: 'connected',
+    };
+    const serial = await fetchRouterSerialViaRest(router);
+    assert.equal(serial, 'CHR-X86-AB12');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Subscription expiry preserves RADIUS data intact and extension automatically resumes active status', async () => {
+  const originalFetch = globalThis.fetch;
+  const radiusNode: Record<string, unknown> = {
+    cards: { CARD100: { username: 'CARD100', status: 'new' } },
+    plans: [{ id: 'p1', name: 'Gold' }],
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    if (url.endsWith('/radius_data/tenant-sub-1.json') && method === 'PATCH') {
+      const patch = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      Object.assign(radiusNode, patch);
+      return new Response(JSON.stringify(radiusNode), { status: 200 });
+    }
+    if (url.endsWith('/users/tenant-sub-1.json') && method === 'PATCH') {
+      return new Response(String(init?.body || '{}'), { status: 200 });
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const expiredAccount: CustomerAccount = {
+      id: 'c1',
+      tenantUuid: 'tenant-sub-1',
+      username: 'sub1',
+      passwordHash: 'hash',
+      customerName: 'Sub One',
+      maxRouters: 3,
+      expiryDate: '2026-11-01',
+      status: 'suspended',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    assert.equal(computeSubscriptionDisplayStatus({ status: 'active', expiryDate: '2026-11-01' }, '2026-11-30'), 'expired');
+
+    // Extending expiry automatically resumes active status
+    const resumed = applySubscriptionExtension(expiredAccount, '2026-12-30', '2026-11-30');
+    assert.equal(resumed.status, 'active');
+    assert.equal(resumed.expiryDate, '2026-12-30');
+    assert.equal(computeSubscriptionDisplayStatus(resumed, '2026-11-30'), 'active');
+
+    // Syncing status uses PATCH only, keeping existing RADIUS cards & plans 100% intact
+    const syncRes = await cloudSyncTenantSubscriptionStatus('tenant-sub-1', 'active', '2026-12-30');
+    assert.equal(syncRes.ok, true);
+    assert.equal(radiusNode.subscriptionStatus, 'active');
+    assert.deepEqual(radiusNode.cards, { CARD100: { username: 'CARD100', status: 'new' } });
+    assert.deepEqual(radiusNode.plans, [{ id: 'p1', name: 'Gold' }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Firebase admin_security salted credentials initialize, verify, update, and enforce rate limits cleanly', async () => {
+  const originalFetch = globalThis.fetch;
+  let storedCreds: Record<string, unknown> | null = null;
+  let storedRateLimit: Record<string, unknown> | null = null;
+  const failedAttemptLogs: Array<Record<string, unknown>> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+
+    if (url.endsWith('/admin_security/credentials.json')) {
+      if (method === 'GET') return new Response(JSON.stringify(storedCreds), { status: 200 });
+      if (method === 'PUT') {
+        storedCreds = JSON.parse(String(init?.body || 'null'));
+        return new Response(JSON.stringify(storedCreds), { status: 200 });
+      }
+    }
+    if (url.endsWith('/admin_security/rate_limit.json')) {
+      if (method === 'GET') return new Response(JSON.stringify(storedRateLimit), { status: 200 });
+      if (method === 'PUT') {
+        storedRateLimit = JSON.parse(String(init?.body || 'null'));
+        return new Response(JSON.stringify(storedRateLimit), { status: 200 });
+      }
+      if (method === 'DELETE') {
+        storedRateLimit = null;
+        return new Response('null', { status: 200 });
+      }
+    }
+    if (url.endsWith('/admin_security/failed_attempts.json') && method === 'POST') {
+      failedAttemptLogs.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ name: `log_${failedAttemptLogs.length}` }), { status: 200 });
+    }
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    // 1. Initially unconfigured
+    const initial = await cloudFetchAdminCredentials();
+    assert.equal(initial.ok, true);
+    assert.equal(initial.credentials, null);
+
+    // 2. First-run initialize with salted SHA-256
+    const initRes = await cloudInitializeAdminCredentials('NocRootAdmin', 'StrongInitPass#1');
+    assert.equal(initRes.ok, true);
+    const savedRecord = storedCreds as Record<string, unknown> | null;
+    assert.ok(savedRecord);
+    assert.equal(savedRecord.algorithm, 'SHA-256-salted');
+    assert.notEqual(savedRecord.passwordHash, 'StrongInitPass#1');
+
+    // Prevent double-initialize overwrite
+    const dupInit = await cloudInitializeAdminCredentials('attacker', 'AttackerPass#9');
+    assert.equal(dupInit.ok, false);
+    assert.equal(dupInit.alreadyExists, true);
+
+    // 3. Verify credentials
+    const fetched = await cloudFetchAdminCredentials();
+    assert.ok(fetched.credentials);
+    assert.equal(
+      await verifyAdminCredentialsAgainstRecord(fetched.credentials, 'nocrootadmin', 'StrongInitPass#1'),
+      true
+    );
+    assert.equal(
+      await verifyAdminCredentialsAgainstRecord(fetched.credentials, 'nocrootadmin', 'WrongPass'),
+      false
+    );
+
+    // 4. Update username & password requires valid current password
+    const badUpdate = await cloudUpdateAdminCredentials({
+      currentPassword: 'WrongCurrentPassword',
+      newUsername: 'updatedroot',
+      newPassword: 'NewStrongPass#2026',
+    });
+    assert.equal(badUpdate.ok, false);
+    assert.equal(badUpdate.reason, 'invalid_current');
+
+    const goodUpdate = await cloudUpdateAdminCredentials({
+      currentPassword: 'StrongInitPass#1',
+      newUsername: 'UpdatedRoot',
+      newPassword: 'NewStrongPass#2026',
+    });
+    assert.equal(goodUpdate.ok, true);
+    assert.equal(goodUpdate.updatedUsername, 'updatedroot');
+
+    const refetched = await cloudFetchAdminCredentials();
+    assert.ok(refetched.credentials);
+    assert.equal(
+      await verifyAdminCredentialsAgainstRecord(refetched.credentials, 'updatedroot', 'NewStrongPass#2026'),
+      true
+    );
+    assert.equal(
+      await verifyAdminCredentialsAgainstRecord(refetched.credentials, 'nocrootadmin', 'StrongInitPass#1'),
+      false
+    );
+
+    // 5. Rate-limit & failed attempt timestamp persistence
+    let lockState = createEmptyAdminLockoutState();
+    for (let i = 0; i < 3; i++) {
+      const ts = 1_700_000_000_000 + i * 1000;
+      lockState = evaluateAdminLoginFailure(lockState, ts);
+      await cloudLogAdminFailedAttempt({
+        timestamp: ts,
+        attemptsCount: lockState.failedAttempts,
+        lockedUntil: lockState.lockedUntil,
+      });
+    }
+    assert.equal(failedAttemptLogs.length, 3);
+    assert.ok(lockState.lockedUntil);
+    await cloudSaveAdminRateLimit(lockState);
+
+    const fetchedLock = await cloudFetchAdminRateLimit();
+    assert.equal(fetchedLock.ok, true);
+    assert.equal(fetchedLock.state?.failedAttempts, 3);
+    assert.equal(fetchedLock.state?.lockedUntil, lockState.lockedUntil);
+
+    await cloudClearAdminRateLimit();
+    const clearedLock = await cloudFetchAdminRateLimit();
+    assert.equal(clearedLock.state?.failedAttempts, 0);
+    assert.equal(clearedLock.state?.lockedUntil, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 
 
 

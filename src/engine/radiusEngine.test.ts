@@ -229,3 +229,26 @@ test('DMA CSV/TXT & Excel aliases parse time, data quota, headerless lists, and 
   assert.equal(parseFlexibleBytes('2.5G'), Math.round(2.5 * 1024 ** 3));
 });
 
+test('buildRadiusLinkScript reads routerboard serial-number with software-id fallback, sets /radius nas-identifier, and uploads serial when routerId is set', () => {
+  const tenantUuid = 'tenant-serial-1';
+  const script = buildRadiusLinkScript({
+    osVersion: 'v7',
+    tenantUuid,
+    routerId: 'router_main_1',
+    settings: DEFAULT_SYSTEM_RADIUS_SETTINGS,
+    bruteForceShield: false,
+  });
+
+  assert.equal(script.includes('[/system routerboard get serial-number]'), true);
+  assert.equal(script.includes('[/system license get software-id]'), true);
+  assert.equal(script.includes('nas-identifier=$effectiveNas'), true);
+  assert.equal(script.includes(`nas-identifier=${tenantUuid}`), true);
+  assert.equal(
+    script.includes(
+      'https://shaban-mikrocore-default-rtdb.firebaseio.com/routers/tenant-serial-1/router_main_1/serial.json'
+    ),
+    true
+  );
+});
+
+
