@@ -7,10 +7,12 @@ import {
   cloudBindBranchRouterSerialIfUnbound,
   cloudBindRouterSerialIfUnbound,
   cloudClearAdminRateLimit,
+  cloudDeleteTenant,
   cloudFetchAdminCredentials,
   cloudFetchAdminRateLimit,
   cloudFetchAllBoundRouterSerials,
   cloudFetchAllBranches,
+  cloudFetchAllTenants,
   cloudFetchAllTenantUidsShallow,
   cloudFetchBranchBoundRouterSerial,
   cloudFetchBranchData,
@@ -21,14 +23,17 @@ import {
   cloudFetchSubReseller,
   cloudFetchSystemBroadcast,
   cloudFetchSystemWireGuardConfig,
+  cloudFetchTenant,
   cloudFetchTenantVpnRecord,
   cloudInitializeAdminCredentials,
   cloudLogAdminFailedAttempt,
   cloudPatchBranch,
   cloudPatchSubReseller,
+  cloudPatchTenant,
   cloudPublishSystemBroadcast,
   cloudPutBranch,
   cloudPutSubReseller,
+  cloudPutTenant,
   cloudRequestInventorySync,
   cloudResetBoundRouterSerial,
   cloudSaveAdminRateLimit,
@@ -1047,3 +1052,192 @@ test('Master Reseller accountType, Sub-Reseller auth, branch RTDB sync, live 60s
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Super Admin tenant persistence writes /users/{uid} + /tenants/{uid}, preserves reseller on reload, and permanently DELETEs all paths', async () => {
+  const originalFetch = globalThis.fetch;
+  const usersStore: Record<string, Record<string, unknown>> = {
+    '11111111-1111-4111-8111-111111111111': {
+      wgPublicKey: 'PRESERVED_WG_KEY',
+      vpnSubnet: 19,
+    },
+  };
+  const tenantsStore: Record<string, Record<string, unknown>> = {};
+  const radiusStore: Record<string, Record<string, unknown>> = {
+    '11111111-1111-4111-8111-111111111111': { cards: { c1: { code: 'CARD1' } } },
+    '22222222-2222-4222-8222-222222222222': { cards: { c2: { code: 'CARD2' } } },
+  };
+  const deletedUrls: string[] = [];
+  let failDeleteForUid = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    if (url === `${FIREBASE_RTDB_URL}/tenants.json` && method === 'GET') {
+      return jsonRes(tenantsStore);
+    }
+    if (url === `${FIREBASE_RTDB_URL}/users.json` && method === 'GET') {
+      return jsonRes(usersStore);
+    }
+
+    const userMatch = url.match(/\/users\/([^/]+)\.json$/);
+    if (userMatch) {
+      const uid = decodeURIComponent(userMatch[1]);
+      if (method === 'PATCH') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        usersStore[uid] = { ...(usersStore[uid] || {}), ...body };
+        return jsonRes(usersStore[uid]);
+      }
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        usersStore[uid] = body;
+        return jsonRes(usersStore[uid]);
+      }
+      if (method === 'DELETE') {
+        deletedUrls.push(`/users/${uid}.json`);
+        if (failDeleteForUid && uid === failDeleteForUid) {
+          return jsonRes({ error: 'Simulated RTDB failure' }, 500);
+        }
+        delete usersStore[uid];
+        return jsonRes(null);
+      }
+      if (method === 'GET') {
+        return jsonRes(usersStore[uid] ?? null);
+      }
+    }
+
+    const tenantMatch = url.match(/\/tenants\/([^/]+)\.json$/);
+    if (tenantMatch) {
+      const key = decodeURIComponent(tenantMatch[1]);
+      if (method === 'GET') {
+        return jsonRes(tenantsStore[key] ?? null);
+      }
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        tenantsStore[key] = body;
+        return jsonRes(tenantsStore[key]);
+      }
+      if (method === 'PATCH') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        tenantsStore[key] = { ...(tenantsStore[key] || {}), ...body };
+        return jsonRes(tenantsStore[key]);
+      }
+      if (method === 'DELETE') {
+        deletedUrls.push(`/tenants/${key}.json`);
+        delete tenantsStore[key];
+        return jsonRes(null);
+      }
+    }
+
+    const radiusMatch = url.match(/\/radius_data\/([^/]+)\.json$/);
+    if (radiusMatch) {
+      const uid = decodeURIComponent(radiusMatch[1]);
+      if (method === 'DELETE') {
+        deletedUrls.push(`/radius_data/${uid}.json`);
+        delete radiusStore[uid];
+        return jsonRes(null);
+      }
+    }
+
+    return jsonRes(null);
+  }) as typeof fetch;
+
+  try {
+    const passHash = await sha256Hex('ResellerPass#1');
+    const resellerAcc: CustomerAccount = {
+      id: '11111111-1111-4111-8111-111111111111',
+      tenantUuid: '11111111-1111-4111-8111-111111111111',
+      username: 'master_reseller',
+      passwordHash: passHash,
+      customerName: 'شبكة الموزع الرئيسي',
+      maxRouters: 10,
+      expiryDate: '2027-01-01',
+      status: 'active',
+      accountType: 'reseller',
+      createdAt: '2026-11-30T01:00:00.000Z',
+    };
+    const standardAcc: CustomerAccount = {
+      id: '22222222-2222-4222-8222-222222222222',
+      tenantUuid: '22222222-2222-4222-8222-222222222222',
+      username: 'std_user',
+      passwordHash: passHash,
+      customerName: 'شبكة عادية',
+      maxRouters: 3,
+      expiryDate: '2027-01-01',
+      status: 'active',
+      accountType: 'standard',
+      createdAt: '2026-11-30T02:00:00.000Z',
+    };
+
+    const putReseller = await cloudPutTenant(resellerAcc);
+    const putStandard = await cloudPutTenant(standardAcc);
+    assert.equal(putReseller.ok, true);
+    assert.equal(putStandard.ok, true);
+
+    // /users/{uid} has full record + reseller accountType while preserving sibling VPN keys
+    const savedUser = usersStore['11111111-1111-4111-8111-111111111111'];
+    assert.equal(savedUser.accountType, 'reseller');
+    assert.equal(savedUser.username, 'master_reseller');
+    assert.equal(savedUser.wgPublicKey, 'PRESERVED_WG_KEY');
+    assert.equal(savedUser.vpnSubnet, 19);
+    // /tenants/{tenantUuid} also has complete record
+    assert.equal(tenantsStore['11111111-1111-4111-8111-111111111111']?.accountType, 'reseller');
+    assert.equal(tenantsStore['master_reseller']?.accountType, 'reseller');
+
+    // Simulate reload where /tenants/{username} lacks accountType or only /users/{uid} has reseller
+    tenantsStore['master_reseller'] = {
+      ...tenantsStore['master_reseller'],
+      accountType: 'standard',
+    };
+    const fetchedAll = await cloudFetchAllTenants();
+    assert.equal(fetchedAll.ok, true);
+    assert.equal(fetchedAll.tenants.length, 2);
+    const reloadedReseller = fetchedAll.tenants.find((t) => t.username === 'master_reseller');
+    const reloadedStandard = fetchedAll.tenants.find((t) => t.username === 'std_user');
+    assert.equal(reloadedReseller?.accountType, 'reseller');
+    assert.equal(reloadedStandard?.accountType, 'standard');
+
+    // cloudPatchTenant propagates status/expiry updates to /users/{uid}, /tenants/{uid}, and /tenants/{username}
+    const patchRes = await cloudPatchTenant(
+      'master_reseller',
+      { isActive: false, status: 'suspended' },
+      '11111111-1111-4111-8111-111111111111'
+    );
+    assert.equal(patchRes.ok, true);
+    assert.equal(usersStore['11111111-1111-4111-8111-111111111111'].isActive, false);
+    assert.equal(tenantsStore['11111111-1111-4111-8111-111111111111'].isActive, false);
+
+    // Failed DELETE aborts cleanly and reports ok: false
+    failDeleteForUid = '11111111-1111-4111-8111-111111111111';
+    const failedDel = await cloudDeleteTenant('master_reseller', '11111111-1111-4111-8111-111111111111');
+    assert.equal(failedDel.ok, false);
+    failDeleteForUid = '';
+    deletedUrls.length = 0;
+
+    // Successful permanent DELETE wipes /users/{uid}, /tenants/{uid}, /radius_data/{uid}, and /tenants/{username}
+    const delRes = await cloudDeleteTenant('std_user', '22222222-2222-4222-8222-222222222222');
+    assert.equal(delRes.ok, true);
+    assert.ok(deletedUrls.includes('/users/22222222-2222-4222-8222-222222222222.json'));
+    assert.ok(deletedUrls.includes('/tenants/22222222-2222-4222-8222-222222222222.json'));
+    assert.ok(deletedUrls.includes('/radius_data/22222222-2222-4222-8222-222222222222.json'));
+    assert.ok(deletedUrls.includes('/tenants/std_user.json'));
+
+    // Reload after delete never resurrects std_user
+    const afterDelete = await cloudFetchAllTenants();
+    assert.equal(afterDelete.ok, true);
+    assert.equal(afterDelete.tenants.length, 1);
+    assert.equal(afterDelete.tenants[0].username, 'master_reseller');
+    assert.equal(afterDelete.tenants[0].accountType, 'reseller');
+    const lookupDeleted = await cloudFetchTenant('std_user');
+    assert.equal(lookupDeleted.ok, true);
+    assert.equal(lookupDeleted.tenant, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

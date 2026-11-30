@@ -104,6 +104,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [broadcastStatus, setBroadcastStatus] = useState('');
   const [boundSerials, setBoundSerials] = useState<Record<string, string>>({});
   const [resettingSerialId, setResettingSerialId] = useState<string | null>(null);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [activeBroadcast, setActiveBroadcast] = useState<{
     id: string;
     title: string;
@@ -494,25 +496,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
 
     const passwordHash = await sha256Hex(password);
+    const resolvedAccountType: AccountType =
+      accountType === 'reseller' ? 'reseller' : 'standard';
     const newAccount: CustomerAccount = {
       id: generateUUID(),
       tenantUuid: generateUUID(),
       username: cleanUser,
       passwordHash,
       customerName: cleanName,
-      accountType,
+      accountType: resolvedAccountType,
       maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
       expiryDate,
       status: 'active',
       createdAt: new Date().toISOString(),
     };
 
+    setSavingCustomer(true);
+    const cloudRes = await cloudPutTenant(newAccount);
+    setSavingCustomer(false);
+    setCloudState(cloudRes.ok ? 'synced' : 'offline');
+
     const nextList = [newAccount, ...customers];
     saveCustomers(nextList);
     setCustomers(nextList);
-
-    const cloudRes = await cloudPutTenant(newAccount);
-    setCloudState(cloudRes.ok ? 'synced' : 'offline');
 
     setLogs(
       appendAuditLog({
@@ -520,7 +526,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         tenantUuid: newAccount.tenantUuid,
         action: 'CUSTOMER_CREATED',
         severity: 'info',
-        details: `Created tenant ${cleanName} (${cleanUser}) · ${cloudRes.ok ? 'cloud synced' : 'local cache'}`,
+        details: `Created tenant ${cleanName} (${cleanUser}) [${resolvedAccountType}] · ${cloudRes.ok ? 'cloud synced' : 'local cache'}`,
       })
     );
     setStatusMsg(
@@ -548,10 +554,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setCustomers(nextList);
 
     const [cloudRes] = await Promise.all([
-      cloudPatchTenant(account.username, {
-        expiresAt: nextExpiry,
-        isActive: true,
-      }),
+      cloudPatchTenant(
+        account.username,
+        {
+          expiresAt: nextExpiry,
+          expiryDate: nextExpiry,
+          isActive: true,
+          status: 'active',
+        },
+        account.tenantUuid
+      ),
       cloudSyncTenantSubscriptionStatus(account.tenantUuid, 'active', nextExpiry),
     ]);
     setCloudState(cloudRes.ok ? 'synced' : 'offline');
@@ -623,9 +635,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       todayYmd
     );
     const [cloudRes] = await Promise.all([
-      cloudPatchTenant(account.username, {
-        isActive: nextStatus === 'active',
-      }),
+      cloudPatchTenant(
+        account.username,
+        {
+          isActive: nextStatus === 'active',
+          status: nextStatus,
+        },
+        account.tenantUuid
+      ),
       cloudSyncTenantSubscriptionStatus(account.tenantUuid, displayStatus, account.expiryDate),
     ]);
     setCloudState(cloudRes.ok ? 'synced' : 'offline');
@@ -642,12 +659,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   };
 
   const deleteCustomer = async (account: CustomerAccount) => {
+    setDeletingId(account.id);
+    const cloudRes = await cloudDeleteTenant(account.username, account.tenantUuid);
+    setDeletingId(null);
+
+    if (!cloudRes.ok) {
+      setCloudState('offline');
+      setStatusMsg(
+        lang === 'ar'
+          ? `تعذر حذف ${account.customerName} من سحابة Firebase (${cloudRes.error || 'خطأ شبكة'}) — أعد المحاولة.`
+          : `Failed to delete ${account.customerName} from Firebase Cloud (${cloudRes.error || 'network error'}).`
+      );
+      return;
+    }
+
     const nextList = customers.filter((c) => c.id !== account.id);
     saveCustomers(nextList);
     setCustomers(nextList);
-
-    const cloudRes = await cloudDeleteTenant(account.username);
-    setCloudState(cloudRes.ok ? 'synced' : 'offline');
+    setBoundSerials((prev) => {
+      const next = { ...prev };
+      delete next[account.tenantUuid];
+      return next;
+    });
+    setCloudState('synced');
 
     setLogs(
       appendAuditLog({
@@ -655,8 +689,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         tenantUuid: account.tenantUuid,
         action: 'CUSTOMER_DELETED',
         severity: 'critical',
-        details: `Removed tenant ${account.username} (${cloudRes.ok ? 'cloud synced' : 'local'})`,
+        details: `Permanently deleted tenant ${account.username} (${account.tenantUuid}) from /users, /tenants, and /radius_data`,
       })
+    );
+    setStatusMsg(
+      lang === 'ar'
+        ? `تم حذف حساب ${account.customerName} نهائياً من قاعدة البيانات ✅`
+        : `Permanently deleted ${account.customerName} from Firebase Cloud ✅`
     );
   };
 
@@ -1143,9 +1182,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           <div className="flex items-end gap-2">
             <button
               type="submit"
-              className="flex-1 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:brightness-110 cursor-pointer"
+              disabled={savingCustomer}
+              className="flex-1 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
-              {editingId ? t.save : lang === 'ar' ? 'إضافة العميل' : 'Add Tenant'}
+              {savingCustomer
+                ? lang === 'ar'
+                  ? 'جارٍ الحفظ...'
+                  : 'Saving...'
+                : editingId
+                ? t.save
+                : lang === 'ar'
+                ? 'إضافة العميل'
+                : 'Add Tenant'}
             </button>
             {editingId && (
               <button
@@ -1337,8 +1385,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={deletingId === c.id}
+                          data-testid={`admin-delete-${c.username}`}
                           onClick={() => deleteCustomer(c)}
-                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
                           title={t.delete}
                           aria-label={`Delete ${c.username}`}
                         >

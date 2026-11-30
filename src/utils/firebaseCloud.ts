@@ -21,29 +21,42 @@ export const FIREBASE_RTDB_URL = 'https://shaban-mikrocore-default-rtdb.firebase
 
 export interface CloudTenantRecord {
   id: string;
+  uid?: string;
   tenantUuid?: string;
   username: string;
   passwordHash: string;
   networkName: string;
+  customerName?: string;
   maxRouters: number;
   expiresAt: string; // YYYY-MM-DD
+  expiryDate?: string;
   isActive: boolean;
+  status?: 'active' | 'suspended';
   accountType?: AccountType;
   createdAt: string;
+  updatedAt?: number;
 }
 
 export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord {
+  const cleanName = sanitizeInput(account.customerName);
+  const resolvedAccountType: AccountType =
+    account.accountType === 'reseller' ? 'reseller' : 'standard';
   return {
     id: account.id,
+    uid: account.tenantUuid,
     tenantUuid: account.tenantUuid,
     username: sanitizeInput(account.username).toLowerCase(),
     passwordHash: account.passwordHash,
-    networkName: sanitizeInput(account.customerName),
+    networkName: cleanName,
+    customerName: cleanName,
     maxRouters: Math.max(1, Math.min(500, Number(account.maxRouters) || 1)),
     expiresAt: account.expiryDate,
+    expiryDate: account.expiryDate,
     isActive: account.status === 'active',
-    accountType: account.accountType === 'reseller' ? 'reseller' : 'standard',
+    status: account.status === 'suspended' ? 'suspended' : 'active',
+    accountType: resolvedAccountType,
     createdAt: account.createdAt,
+    updatedAt: Date.now(),
   };
 }
 
@@ -51,18 +64,27 @@ export function fromCloudTenantRecord(
   rec: Partial<CloudTenantRecord>,
   fallbackKey?: string
 ): CustomerAccount | null {
-  const uname = sanitizeInput(String(rec.username || fallbackKey || '')).toLowerCase();
+  const looksLikeUuid =
+    typeof fallbackKey === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fallbackKey.trim());
+  const uname = sanitizeInput(
+    String(rec.username || (!looksLikeUuid ? fallbackKey : '') || '')
+  ).toLowerCase();
   if (!uname || !rec.passwordHash) return null;
-  const id = String(rec.id || generateUUID());
+  const resolvedUuid = String(
+    rec.tenantUuid || rec.uid || rec.id || (looksLikeUuid ? fallbackKey : '') || generateUUID()
+  );
+  const id = String(rec.id || resolvedUuid);
+  const isSuspended = rec.isActive === false || rec.status === 'suspended';
   return {
     id,
-    tenantUuid: String(rec.tenantUuid || id),
+    tenantUuid: resolvedUuid,
     username: uname,
     passwordHash: String(rec.passwordHash),
-    customerName: sanitizeInput(String(rec.networkName || uname)),
+    customerName: sanitizeInput(String(rec.networkName || rec.customerName || uname)),
     maxRouters: Math.max(1, Math.min(500, Number(rec.maxRouters) || 1)),
-    expiryDate: String(rec.expiresAt || ''),
-    status: rec.isActive === false ? 'suspended' : 'active',
+    expiryDate: String(rec.expiresAt || rec.expiryDate || ''),
+    status: isSuspended ? 'suspended' : 'active',
     accountType: rec.accountType === 'reseller' ? 'reseller' : 'standard',
     createdAt: String(rec.createdAt || new Date().toISOString()),
   };
@@ -90,8 +112,8 @@ export function validateTenantLoginState(
   return { ok: true };
 }
 
-function getTenantEndpoint(usernameLower: string): string {
-  const clean = sanitizeInput(usernameLower).toLowerCase();
+function getTenantEndpoint(keyRaw: string): string {
+  const clean = sanitizeInput(keyRaw).toLowerCase();
   return `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(clean)}.json`;
 }
 
@@ -115,23 +137,63 @@ export async function cloudFetchAllTenants(): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/tenants.json`, {
-      method: 'GET',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      return { ok: false, tenants: [], error: `HTTP ${res.status}` };
+    const [tenantsRes, usersRes] = await Promise.all([
+      fetchWithTimeout(`${FIREBASE_RTDB_URL}/tenants.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      }),
+      fetchWithTimeout(`${FIREBASE_RTDB_URL}/users.json`, {
+        method: 'GET',
+        cache: 'no-store',
+      }).catch(() => null),
+    ]);
+
+    if (!tenantsRes.ok && (!usersRes || !usersRes.ok)) {
+      return { ok: false, tenants: [], error: `HTTP ${tenantsRes.status}` };
     }
-    const raw = (await res.json()) as Record<string, Partial<CloudTenantRecord>> | null;
-    if (!raw || typeof raw !== 'object') {
-      return { ok: true, tenants: [] };
+
+    const byKey = new Map<string, CustomerAccount>();
+    const mergeRecord = (mapped: CustomerAccount) => {
+      const dedupeKey = mapped.username.toLowerCase() || mapped.tenantUuid;
+      const existing = byKey.get(dedupeKey);
+      if (!existing) {
+        byKey.set(dedupeKey, mapped);
+        return;
+      }
+      // Merge so reseller role and complete fields are never lost across /tenants and /users
+      byKey.set(dedupeKey, {
+        ...existing,
+        ...mapped,
+        accountType:
+          existing.accountType === 'reseller' || mapped.accountType === 'reseller'
+            ? 'reseller'
+            : 'standard',
+      });
+    };
+
+    if (tenantsRes.ok) {
+      const rawTenants = (await tenantsRes.json()) as Record<string, Partial<CloudTenantRecord>> | null;
+      if (rawTenants && typeof rawTenants === 'object') {
+        for (const [key, val] of Object.entries(rawTenants)) {
+          if (!val || typeof val !== 'object') continue;
+          const mapped = fromCloudTenantRecord(val, key);
+          if (mapped) mergeRecord(mapped);
+        }
+      }
     }
-    const list: CustomerAccount[] = [];
-    for (const [key, val] of Object.entries(raw)) {
-      if (!val || typeof val !== 'object') continue;
-      const mapped = fromCloudTenantRecord(val, key);
-      if (mapped) list.push(mapped);
+
+    if (usersRes && usersRes.ok) {
+      const rawUsers = (await usersRes.json()) as Record<string, Partial<CloudTenantRecord>> | null;
+      if (rawUsers && typeof rawUsers === 'object') {
+        for (const [uid, val] of Object.entries(rawUsers)) {
+          if (!val || typeof val !== 'object') continue;
+          const mapped = fromCloudTenantRecord(val, uid);
+          if (mapped) mergeRecord(mapped);
+        }
+      }
     }
+
+    const list = Array.from(byKey.values());
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return { ok: true, tenants: list };
   } catch (err) {
@@ -160,10 +222,16 @@ export async function cloudFetchTenant(usernameLower: string): Promise<{
       return { ok: false, tenant: null, error: `HTTP ${res.status}` };
     }
     const raw = (await res.json()) as Partial<CloudTenantRecord> | null;
-    if (!raw || typeof raw !== 'object') {
-      return { ok: true, tenant: null };
+    if (raw && typeof raw === 'object') {
+      return { ok: true, tenant: fromCloudTenantRecord(raw, clean) };
     }
-    return { ok: true, tenant: fromCloudTenantRecord(raw, clean) };
+    // Fallback: check merged /tenants and /users (in case record was saved by tenantUuid/uid key)
+    const allRes = await cloudFetchAllTenants();
+    if (allRes.ok) {
+      const match = allRes.tenants.find((t) => t.username.toLowerCase() === clean) || null;
+      return { ok: true, tenant: match };
+    }
+    return { ok: true, tenant: null };
   } catch (err) {
     return {
       ok: false,
@@ -177,13 +245,40 @@ export async function cloudPutTenant(
   account: CustomerAccount
 ): Promise<{ ok: boolean; error?: string }> {
   const payload = toCloudTenantRecord(account);
+  const safeUid = sanitizeCliToken(account.tenantUuid, 'tenant');
+  const body = JSON.stringify(payload);
   try {
-    const res = await fetchWithTimeout(getTenantEndpoint(payload.username), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+    const requests: Promise<Response>[] = [
+      // Save complete user object (with accountType) to /users/{uid}.json without clobbering VPN/serial keys
+      fetchWithTimeout(getTenantUserCloudUrl(safeUid), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }),
+      // Save complete user object to /tenants/{tenantUuid}.json
+      fetchWithTimeout(
+        `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}.json`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        }
+      ),
+    ];
+    // Maintain username-keyed index at /tenants/{username}.json for fast login lookup
+    if (payload.username && payload.username !== safeUid.toLowerCase()) {
+      requests.push(
+        fetchWithTimeout(getTenantEndpoint(payload.username), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        })
+      );
+    }
+
+    const responses = await Promise.all(requests);
+    const failed = responses.find((r) => !r.ok);
+    return failed ? { ok: false, error: `HTTP ${failed.status}` } : { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
@@ -191,28 +286,93 @@ export async function cloudPutTenant(
 
 export async function cloudPatchTenant(
   usernameLower: string,
-  patch: Partial<CloudTenantRecord>
+  patch: Partial<CloudTenantRecord>,
+  tenantUuid?: string
 ): Promise<{ ok: boolean; error?: string }> {
+  const body = JSON.stringify({ ...patch, updatedAt: Date.now() });
   try {
-    const res = await fetchWithTimeout(getTenantEndpoint(usernameLower), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+    const requests: Promise<Response>[] = [];
+    const cleanUser = sanitizeInput(usernameLower).toLowerCase();
+    if (cleanUser) {
+      requests.push(
+        fetchWithTimeout(getTenantEndpoint(cleanUser), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        })
+      );
+    }
+    if (tenantUuid) {
+      const safeUid = sanitizeCliToken(tenantUuid, 'tenant');
+      requests.push(
+        fetchWithTimeout(getTenantUserCloudUrl(safeUid), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        })
+      );
+      if (safeUid.toLowerCase() !== cleanUser) {
+        requests.push(
+          fetchWithTimeout(
+            `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}.json`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body,
+            }
+          )
+        );
+      }
+    }
+    if (requests.length === 0) return { ok: true };
+    const responses = await Promise.all(requests);
+    const failed = responses.find((r) => !r.ok);
+    return failed ? { ok: false, error: `HTTP ${failed.status}` } : { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }
 
 export async function cloudDeleteTenant(
-  usernameLower: string
+  usernameLower: string,
+  tenantUuid?: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const res = await fetchWithTimeout(getTenantEndpoint(usernameLower), {
-      method: 'DELETE',
-    });
-    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+    const cleanUser = sanitizeInput(usernameLower).toLowerCase();
+    const requests: Promise<Response>[] = [];
+
+    if (tenantUuid) {
+      const safeUid = sanitizeCliToken(tenantUuid, 'tenant');
+      requests.push(
+        fetchWithTimeout(`${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeUid)}.json`, {
+          method: 'DELETE',
+        }),
+        fetchWithTimeout(`${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}.json`, {
+          method: 'DELETE',
+        }),
+        fetchWithTimeout(`${FIREBASE_RTDB_URL}/radius_data/${encodeURIComponent(safeUid)}.json`, {
+          method: 'DELETE',
+        })
+      );
+      if (cleanUser && cleanUser !== safeUid.toLowerCase()) {
+        requests.push(
+          fetchWithTimeout(getTenantEndpoint(cleanUser), {
+            method: 'DELETE',
+          })
+        );
+      }
+    } else if (cleanUser) {
+      requests.push(
+        fetchWithTimeout(getTenantEndpoint(cleanUser), {
+          method: 'DELETE',
+        })
+      );
+    }
+
+    if (requests.length === 0) return { ok: true };
+    const responses = await Promise.all(requests);
+    const failed = responses.find((r) => !r.ok);
+    return failed ? { ok: false, error: `HTTP ${failed.status}` } : { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
