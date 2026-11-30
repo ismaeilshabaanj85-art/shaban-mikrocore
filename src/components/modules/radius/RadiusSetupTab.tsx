@@ -21,8 +21,10 @@ import {
 } from '../../../engine/radiusEngine';
 import { fetchRouterSerialViaRest } from '../../../engine/networkEngine';
 import {
+  cloudBindBranchRouterSerialIfUnbound,
   cloudBindRouterSerialIfUnbound,
   cloudFetchBoundRouterSerial,
+  cloudFetchBranchBoundRouterSerial,
   cloudFetchRouterSerial,
   cloudSendAndAwaitRouterCommand,
 } from '../../../utils/firebaseCloud';
@@ -33,6 +35,7 @@ interface RadiusSetupTabProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
+  branchContext?: { parentTenantUuid: string; branchId: string };
   radiusSettings: SystemRadiusSettings;
   setup: RadiusSetupState;
   liveTelemetrySerial?: string | null;
@@ -47,6 +50,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   mode,
   activeRouter,
   tenantUuid,
+  branchContext,
   radiusSettings,
   setup,
   liveTelemetrySerial,
@@ -72,7 +76,12 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const res = await cloudFetchBoundRouterSerial(tenantUuid);
+      const res = branchContext
+        ? await cloudFetchBranchBoundRouterSerial(
+            branchContext.parentTenantUuid,
+            branchContext.branchId
+          )
+        : await cloudFetchBoundRouterSerial(tenantUuid);
       if (cancelled || !res.ok || !res.boundSerial) return;
       setDetectedSerial(res.boundSerial);
       onBoundSerialDetected?.(res.boundSerial);
@@ -80,7 +89,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [tenantUuid, onBoundSerialDetected]);
+  }, [tenantUuid, branchContext?.parentTenantUuid, branchContext?.branchId, onBoundSerialDetected]);
 
   const linkScript = useMemo(
     () =>
@@ -91,6 +100,8 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
         serialNumber: detectedSerial || undefined,
         settings: radiusSettings,
         bruteForceShield: setup.bruteForceShield,
+        parentTenantUuid: branchContext?.parentTenantUuid,
+        branchId: branchContext?.branchId,
       }),
     [
       activeRouter.osVersion,
@@ -99,6 +110,8 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
       detectedSerial,
       radiusSettings,
       setup.bruteForceShield,
+      branchContext?.parentTenantUuid,
+      branchContext?.branchId,
     ]
   );
 
@@ -157,6 +170,8 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
       serialNumber: resolvedSerial || undefined,
       settings: radiusSettings,
       bruteForceShield: setup.bruteForceShield,
+      parentTenantUuid: branchContext?.parentTenantUuid,
+      branchId: branchContext?.branchId,
     });
 
     const res = await cloudSendAndAwaitRouterCommand(
@@ -198,7 +213,13 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
     let effectiveBoundSerial = setup.boundRouterSerial;
 
     if (resolvedSerial) {
-      const bindRes = await cloudBindRouterSerialIfUnbound(tenantUuid, resolvedSerial);
+      const bindRes = branchContext
+        ? await cloudBindBranchRouterSerialIfUnbound(
+            branchContext.parentTenantUuid,
+            branchContext.branchId,
+            resolvedSerial
+          )
+        : await cloudBindRouterSerialIfUnbound(tenantUuid, resolvedSerial);
       if (bindRes.conflict && bindRes.boundSerial) {
         bindConflict = true;
         effectiveBoundSerial = bindRes.boundSerial;

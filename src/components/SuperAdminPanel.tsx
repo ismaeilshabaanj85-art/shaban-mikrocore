@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  AccountType,
   AuditLogEntry,
   CustomerAccount,
   Language,
@@ -34,6 +35,7 @@ import {
   cloudDeleteTenant,
   cloudFetchAllBoundRouterSerials,
   cloudFetchAllTenants,
+  cloudFetchSubReseller,
   cloudFetchSystemBroadcast,
   cloudFetchSystemRadiusSettings,
   cloudPatchTenant,
@@ -87,6 +89,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [customerName, setCustomerName] = useState('');
+  const [accountType, setAccountType] = useState<AccountType>('standard');
   const [maxRouters, setMaxRouters] = useState(5);
   const [expiryDate, setExpiryDate] = useState(() => {
     const d = new Date();
@@ -373,6 +376,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setUsername('');
     setPassword('');
     setCustomerName('');
+    setAccountType('standard');
     setMaxRouters(5);
   };
 
@@ -400,6 +404,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
     if (editingId) {
       const prevAccount = customers.find((c) => c.id === editingId);
+      if (prevAccount && prevAccount.username.toLowerCase() !== cleanUser) {
+        const subCheck = await cloudFetchSubReseller(cleanUser);
+        if (subCheck.ok && subCheck.subReseller) {
+          setStatusMsg(
+            lang === 'ar'
+              ? 'اسم المستخدم مستخدم مسبقاً لحساب موزع فرعي.'
+              : 'Username is already in use by a sub-reseller branch.'
+          );
+          return;
+        }
+      }
       const todayYmd = new Date().toISOString().slice(0, 10);
       let updatedAccount: CustomerAccount | null = null;
       const updated = await Promise.all(
@@ -412,6 +427,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             username: cleanUser,
             customerName: cleanName,
             passwordHash: nextHash,
+            accountType,
             maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
           };
           return updatedAccount;
@@ -467,6 +483,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       return;
     }
 
+    const subCollision = await cloudFetchSubReseller(cleanUser);
+    if (subCollision.ok && subCollision.subReseller) {
+      setStatusMsg(
+        lang === 'ar'
+          ? 'اسم المستخدم مستخدم مسبقاً لحساب موزع فرعي.'
+          : 'Username is already in use by a sub-reseller branch.'
+      );
+      return;
+    }
+
     const passwordHash = await sha256Hex(password);
     const newAccount: CustomerAccount = {
       id: generateUUID(),
@@ -474,6 +500,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       username: cleanUser,
       passwordHash,
       customerName: cleanName,
+      accountType,
       maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
       expiryDate,
       status: 'active',
@@ -637,6 +664,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setEditingId(account.id);
     setUsername(account.username);
     setCustomerName(account.customerName);
+    setAccountType(account.accountType === 'reseller' ? 'reseller' : 'standard');
     setMaxRouters(account.maxRouters);
     setExpiryDate(account.expiryDate);
     setPassword('');
@@ -1020,7 +1048,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSaveCustomer} className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <form onSubmit={handleSaveCustomer} className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-7 gap-3">
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-slate-400">
               {lang === 'ar' ? 'اسم العميل / الشبكة' : 'Customer Name'}
@@ -1060,6 +1088,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               dir="ltr"
               className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
             />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-customer-account-type"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'نوع الحساب' : 'Account Type'}
+            </label>
+            <select
+              id="admin-customer-account-type"
+              data-testid="admin-account-type-select"
+              value={accountType}
+              onChange={(e) => setAccountType(e.target.value === 'reseller' ? 'reseller' : 'standard')}
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs font-bold text-white outline-none focus:border-cyan-400"
+            >
+              <option value="standard">
+                {lang === 'ar' ? 'رسمي عادي' : 'Standard'}
+              </option>
+              <option value="reseller">
+                {lang === 'ar' ? 'موزع رئيسي' : 'Master Reseller'}
+              </option>
+            </select>
           </div>
 
           <div>
@@ -1138,6 +1189,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {lang === 'ar' ? 'العميل' : 'Customer'}
                   </th>
                   <th className="px-4 py-3 text-start font-semibold">{t.username}</th>
+                  <th className="px-4 py-3 text-start font-semibold">
+                    {lang === 'ar' ? 'نوع الحساب' : 'Type'}
+                  </th>
                   <th className="px-4 py-3 text-start font-semibold">Tenant UUID</th>
                   <th className="px-4 py-3 text-start font-semibold">
                     {lang === 'ar' ? 'سيريال الراوتر (Serial)' : 'Serial Number'}
@@ -1161,11 +1215,30 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   const todayYmd = new Date().toISOString().slice(0, 10);
                   const displayStatus = computeSubscriptionDisplayStatus(c, todayYmd);
                   const customerSerial = boundSerials[c.tenantUuid] || c.boundRouterSerial || '';
+                  const isMasterReseller = c.accountType === 'reseller';
                   return (
                   <tr key={c.id} className="hover:bg-cyan-500/5 transition">
                     <td className="px-4 py-3 font-semibold text-white">{c.customerName}</td>
                     <td className="px-4 py-3 font-mono text-cyan-300" dir="ltr">
                       {c.username}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        data-testid={`admin-account-type-${c.username}`}
+                        className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                          isMasterReseller
+                            ? 'border-indigo-400/45 bg-indigo-500/15 text-indigo-200'
+                            : 'border-slate-700 bg-slate-900/80 text-slate-300'
+                        }`}
+                      >
+                        {isMasterReseller
+                          ? lang === 'ar'
+                            ? 'موزع رئيسي'
+                            : 'Master Reseller'
+                          : lang === 'ar'
+                          ? 'رسمي عادي'
+                          : 'Standard'}
+                      </span>
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-slate-400" dir="ltr">
                       {c.tenantUuid.slice(0, 13)}...

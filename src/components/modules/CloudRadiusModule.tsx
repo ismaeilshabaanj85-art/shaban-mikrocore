@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Banknote,
   Cloud,
+  GitBranch,
   Layers,
   PlugZap,
   Store,
@@ -17,25 +18,42 @@ import {
   Language,
   ModuleId,
   RadiusCardDesignConfig,
+  RadiusCloudCardRecord,
   RadiusModuleTabId,
   RadiusPlan,
   RadiusPppoeSubscriber,
   RadiusReseller,
   RadiusSetupState,
+  RadiusSubBranch,
   RadiusTenantData,
   RadiusVoucher,
   RouterProfile,
+  SessionAccountType,
   SystemRadiusSettings,
 } from '../../types/mikrocore';
 import {
   computeRadiusKpis,
   createSeedRadiusTenantData,
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
+  sanitizeFirebaseCardKey,
 } from '../../engine/radiusEngine';
 import {
+  BranchTaggedPlan,
+  BranchTaggedVoucher,
+  aggregateMasterAndBranchPlans,
+  aggregateMasterAndBranchVouchers,
+  createCleanBranchRadiusData,
+} from '../../engine/branchEngine';
+import {
+  BranchLiveRouterStatus,
   RouterCloudInventory,
+  cloudBatchPatchRadiusCards,
+  cloudFetchAllBranches,
+  cloudFetchBranchData,
+  cloudFetchBranchLiveStatus,
   cloudFetchRadiusTenantData,
   cloudFetchSystemRadiusSettings,
+  cloudSaveBranchRadiusSection,
   cloudSaveRadiusSection,
 } from '../../utils/firebaseCloud';
 import {
@@ -50,6 +68,7 @@ import { RadiusVouchersTab } from './radius/RadiusVouchersTab';
 import { RadiusPppoeTab } from './radius/RadiusPppoeTab';
 import { RadiusResellersTab } from './radius/RadiusResellersTab';
 import { RadiusReportsTab } from './radius/RadiusReportsTab';
+import { RadiusBranchesTab } from './radius/RadiusBranchesTab';
 import { RadiusBackupImportPanel } from './radius/RadiusBackupImportPanel';
 
 interface CloudRadiusModuleProps {
@@ -59,12 +78,52 @@ interface CloudRadiusModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
+  accountType?: SessionAccountType;
+  parentTenantUuid?: string;
+  branchId?: string;
+  branchName?: string;
+  expiryDate?: string;
   portalNetworkName: string;
   portalSupportPhone: string;
   liveInventory: RouterCloudInventory | null;
   liveTelemetrySerial?: string | null;
   onRouterSerialBound?: (serial: string) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+}
+
+function buildCardsMapFromVouchers(
+  vouchers: RadiusVoucher[]
+): Record<string, RadiusCloudCardRecord> {
+  const map: Record<string, RadiusCloudCardRecord> = {};
+  const nowMs = Date.now();
+  for (const v of vouchers) {
+    const key = sanitizeFirebaseCardKey(v.code);
+    const totalBytes = v.dataQuotaGb > 0 ? Math.round(v.dataQuotaGb * 1024 ** 3) : 0;
+    const remBytes =
+      totalBytes > 0 ? Math.max(0, totalBytes - Math.max(0, Number(v.usedBytes) || 0)) : 0;
+    const remSec = Math.max(
+      0,
+      (Number(v.durationSeconds) || 0) - Math.max(0, Number(v.uptimeSeconds) || 0)
+    );
+    map[key] = {
+      username: v.code,
+      password: v.password || v.code,
+      package: v.planName,
+      service: v.serviceMode || 'hotspot',
+      status: v.status,
+      remaining_time_seconds: remSec,
+      remaining_data_bytes: remBytes,
+      expiration_date: v.expiresAt || '',
+      created_at: v.createdAt || new Date(nowMs).toISOString(),
+      planId: v.planId,
+      speedLabel: v.speedLabel,
+      price: v.price,
+      currency: v.currency,
+      paymentType: v.paymentType,
+      updatedAt: nowMs,
+    };
+  }
+  return map;
 }
 
 export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
@@ -74,6 +133,11 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   mode,
   activeRouter,
   tenantUuid,
+  accountType = 'standard',
+  parentTenantUuid,
+  branchId,
+  branchName,
+  expiryDate,
   portalNetworkName,
   portalSupportPhone,
   liveInventory,
@@ -81,29 +145,135 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   onRouterSerialBound,
   onSaveToVault,
 }) => {
+  const isSubReseller =
+    accountType === 'sub_reseller' && Boolean(parentTenantUuid && branchId);
+  const isMasterReseller = accountType === 'reseller' && !isSubReseller;
+  const branchContext = useMemo(
+    () =>
+      isSubReseller && parentTenantUuid && branchId
+        ? { parentTenantUuid, branchId }
+        : undefined,
+    [isSubReseller, parentTenantUuid, branchId]
+  );
+
+  const createInitialTenantData = useCallback((): RadiusTenantData => {
+    if (isSubReseller && branchId) {
+      return createCleanBranchRadiusData({
+        branchId,
+        branchName: branchName || portalNetworkName,
+        supportPhone: portalSupportPhone,
+      });
+    }
+    return createSeedRadiusTenantData(tenantUuid, portalNetworkName, portalSupportPhone);
+  }, [isSubReseller, branchId, branchName, tenantUuid, portalNetworkName, portalSupportPhone]);
+
   const [radiusSettings, setRadiusSettings] = useState<SystemRadiusSettings>(() =>
     loadSystemRadiusSettings()
   );
   const [tenantData, setTenantData] = useState<RadiusTenantData>(() =>
-    loadTenantRadiusData(tenantUuid, () =>
-      createSeedRadiusTenantData(tenantUuid, portalNetworkName, portalSupportPhone)
-    )
+    loadTenantRadiusData(tenantUuid, createInitialTenantData)
   );
   const [cloudSynced, setCloudSynced] = useState<boolean>(false);
 
-  // Reload isolated tenant namespace if tenantUuid changes
-  useEffect(() => {
-    setTenantData(
-      loadTenantRadiusData(tenantUuid, () =>
-        createSeedRadiusTenantData(tenantUuid, portalNetworkName, portalSupportPhone)
-      )
-    );
-  }, [tenantUuid, portalNetworkName, portalSupportPhone]);
+  // Master Reseller state (strictly inert for standard and sub_reseller accounts)
+  const [branches, setBranches] = useState<RadiusSubBranch[]>([]);
+  const [branchLiveStatuses, setBranchLiveStatuses] = useState<
+    Record<string, BranchLiveRouterStatus>
+  >({});
+  const [selectedBranchFilter, setSelectedBranchFilter] = useState<'all' | string>('all');
 
-  // Hydrate central VPS RADIUS settings & tenant /radius_data/{tenantUuid} from Firebase RTDB
+  // Reload isolated tenant/branch namespace if identity changes
+  useEffect(() => {
+    setTenantData(loadTenantRadiusData(tenantUuid, createInitialTenantData));
+    setSelectedBranchFilter('all');
+    setBranches([]);
+    setBranchLiveStatuses({});
+  }, [tenantUuid, createInitialTenantData]);
+
+  // Guard: non-reseller users must never sit on radius_branches
+  useEffect(() => {
+    if (activeTab === 'radius_branches' && !isMasterReseller) {
+      onSelectTab('radius_setup');
+    }
+  }, [activeTab, isMasterReseller, onSelectTab]);
+
+  const refreshBranchesAndLiveStatuses = useCallback(async () => {
+    if (!isMasterReseller) return;
+    const branchesRes = await cloudFetchAllBranches(tenantUuid);
+    if (!branchesRes.ok) return;
+    setBranches(branchesRes.branches);
+
+    const statusEntries = await Promise.all(
+      branchesRes.branches.map(async (b) => {
+        const stRes = await cloudFetchBranchLiveStatus(b.branchId);
+        return [b.branchId, stRes.ok ? stRes.status : null] as const;
+      })
+    );
+    setBranchLiveStatuses((prev) => {
+      const next = { ...prev };
+      for (const [bId, status] of statusEntries) {
+        if (status) next[bId] = status;
+      }
+      return next;
+    });
+  }, [isMasterReseller, tenantUuid]);
+
+  // Hydrate central VPS RADIUS settings & tenant/branch /radius_data from Firebase RTDB
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      if (isSubReseller && parentTenantUuid && branchId) {
+        const [sysRes, branchRes] = await Promise.all([
+          cloudFetchSystemRadiusSettings(),
+          cloudFetchBranchData(parentTenantUuid, branchId),
+        ]);
+        if (cancelled) return;
+
+        if (sysRes.ok && sysRes.settings) {
+          setRadiusSettings(sysRes.settings);
+          saveSystemRadiusSettings(sysRes.settings);
+        } else {
+          setRadiusSettings((prev) => prev || DEFAULT_SYSTEM_RADIUS_SETTINGS);
+        }
+
+        if (branchRes.ok) {
+          setCloudSynced(true);
+          if (branchRes.branch) {
+            const remote = branchRes.branch;
+            const merged: RadiusTenantData = {
+              setup: remote.setup
+                ? {
+                    linked: Boolean(remote.setup.linked),
+                    linkedRouterId: remote.setup.linkedRouterId,
+                    linkedAt: remote.setup.linkedAt,
+                    bruteForceShield: Boolean(remote.setup.bruteForceShield),
+                    boundRouterSerial: remote.setup.boundRouterSerial,
+                  }
+                : { linked: false, bruteForceShield: false },
+              plans: Array.isArray(remote.plans) ? remote.plans : [],
+              vouchers: Array.isArray(remote.vouchers) ? remote.vouchers : [],
+              subscribers: Array.isArray(remote.subscribers) ? remote.subscribers : [],
+              resellers: Array.isArray(remote.resellers) ? remote.resellers : [],
+              sessions: Array.isArray(remote.sessions) ? remote.sessions : [],
+              cardDesign: remote.cardDesign
+                ? { ...createInitialTenantData().cardDesign, ...remote.cardDesign }
+                : createInitialTenantData().cardDesign,
+              cards:
+                remote.cards && typeof remote.cards === 'object' && !Array.isArray(remote.cards)
+                  ? remote.cards
+                  : undefined,
+              bound_router_serial: remote.bound_router_serial,
+            };
+            saveTenantRadiusData(tenantUuid, merged);
+            setTenantData(merged);
+            if (remote.bound_router_serial) {
+              onRouterSerialBound?.(remote.bound_router_serial);
+            }
+          }
+        }
+        return;
+      }
+
       const [sysRes, dataRes] = await Promise.all([
         cloudFetchSystemRadiusSettings(),
         cloudFetchRadiusTenantData(tenantUuid),
@@ -151,16 +321,54 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
             saveTenantRadiusData(tenantUuid, merged);
             return merged;
           });
-          if (typeof dataRes.data.bound_router_serial === 'string' && dataRes.data.bound_router_serial.trim()) {
+          if (
+            typeof dataRes.data.bound_router_serial === 'string' &&
+            dataRes.data.bound_router_serial.trim()
+          ) {
             onRouterSerialBound?.(dataRes.data.bound_router_serial.trim());
           }
         }
+      }
+
+      if (isMasterReseller) {
+        await refreshBranchesAndLiveStatuses();
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [tenantUuid]);
+  }, [
+    tenantUuid,
+    isSubReseller,
+    isMasterReseller,
+    parentTenantUuid,
+    branchId,
+    createInitialTenantData,
+    refreshBranchesAndLiveStatuses,
+    onRouterSerialBound,
+  ]);
+
+  // Periodically refresh Master Reseller branch heartbeats (60s window) when viewing sub-branches
+  useEffect(() => {
+    if (!isMasterReseller || activeTab !== 'radius_branches') return;
+    void refreshBranchesAndLiveStatuses();
+    const timer = window.setInterval(() => {
+      void refreshBranchesAndLiveStatuses();
+    }, 15_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isMasterReseller, activeTab, refreshBranchesAndLiveStatuses]);
+
+  // Keep selectedBranchFilter valid if branches change
+  useEffect(() => {
+    if (
+      selectedBranchFilter !== 'all' &&
+      !branches.some((b) => b.branchId === selectedBranchFilter)
+    ) {
+      setSelectedBranchFilter('all');
+    }
+  }, [branches, selectedBranchFilter]);
 
   const updateSection = useCallback(
     <K extends keyof RadiusTenantData>(section: K, value: RadiusTenantData[K]) => {
@@ -169,21 +377,282 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         saveTenantRadiusData(tenantUuid, next);
         return next;
       });
-      void cloudSaveRadiusSection(tenantUuid, section, value);
+      if (isSubReseller && parentTenantUuid && branchId) {
+        void cloudSaveBranchRadiusSection(parentTenantUuid, branchId, section, value);
+      } else {
+        void cloudSaveRadiusSection(tenantUuid, section, value);
+      }
     },
-    [tenantUuid]
+    [tenantUuid, isSubReseller, parentTenantUuid, branchId]
   );
+
+  const selectedBranchObj = useMemo(
+    () =>
+      isMasterReseller && selectedBranchFilter !== 'all'
+        ? branches.find((b) => b.branchId === selectedBranchFilter) || null
+        : null,
+    [isMasterReseller, selectedBranchFilter, branches]
+  );
+
+  // Scoped plans & vouchers for Master Reseller branch filtering (100% transparent for standard & sub_reseller)
+  const visiblePlans: BranchTaggedPlan[] = useMemo(() => {
+    if (!isMasterReseller) return tenantData.plans;
+    return aggregateMasterAndBranchPlans({
+      masterPlans: tenantData.plans,
+      branches,
+      filterBranchId: selectedBranchFilter,
+    });
+  }, [isMasterReseller, tenantData.plans, branches, selectedBranchFilter]);
+
+  const visibleVouchers: BranchTaggedVoucher[] = useMemo(() => {
+    if (!isMasterReseller) return tenantData.vouchers;
+    return aggregateMasterAndBranchVouchers({
+      masterVouchers: tenantData.vouchers,
+      branches,
+      filterBranchId: selectedBranchFilter,
+    });
+  }, [isMasterReseller, tenantData.vouchers, branches, selectedBranchFilter]);
+
+  const visibleSubscribers: RadiusPppoeSubscriber[] = useMemo(() => {
+    if (!isMasterReseller) return tenantData.subscribers;
+    if (selectedBranchObj) return selectedBranchObj.subscribers || [];
+    return [
+      ...tenantData.subscribers,
+      ...branches.flatMap((b) => b.subscribers || []),
+    ];
+  }, [isMasterReseller, selectedBranchObj, tenantData.subscribers, branches]);
+
+  const visibleSessions = useMemo(() => {
+    if (!isMasterReseller) return tenantData.sessions;
+    if (selectedBranchObj) return selectedBranchObj.sessions || [];
+    return [
+      ...tenantData.sessions,
+      ...branches.flatMap((b) => b.sessions || []),
+    ];
+  }, [isMasterReseller, selectedBranchObj, tenantData.sessions, branches]);
+
+  const visibleCards = useMemo(() => {
+    if (!isMasterReseller) return tenantData.cards;
+    if (selectedBranchObj) return selectedBranchObj.cards;
+    const merged: Record<string, RadiusCloudCardRecord> = { ...(tenantData.cards || {}) };
+    for (const b of branches) {
+      if (b.cards) {
+        Object.assign(merged, b.cards);
+      }
+    }
+    return merged;
+  }, [isMasterReseller, selectedBranchObj, tenantData.cards, branches]);
+
+  // Master Reseller bidirectional plan handlers
+  const handleUpsertPlan = useCallback(
+    (plan: RadiusPlan, isEdit: boolean, targetBranchId?: string) => {
+      if (!isMasterReseller) {
+        const next = isEdit
+          ? tenantData.plans.map((p) => (p.id === plan.id ? plan : p))
+          : [plan, ...tenantData.plans];
+        updateSection('plans', next);
+        return;
+      }
+
+      const effectiveBranchId = isEdit
+        ? targetBranchId
+        : selectedBranchFilter !== 'all'
+        ? selectedBranchFilter
+        : undefined;
+
+      if (effectiveBranchId) {
+        let nextBranchPlans: RadiusPlan[] = [];
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== effectiveBranchId) return b;
+            nextBranchPlans = isEdit
+              ? (b.plans || []).map((p) => (p.id === plan.id ? plan : p))
+              : [plan, ...(b.plans || [])];
+            return { ...b, plans: nextBranchPlans };
+          })
+        );
+        void cloudSaveBranchRadiusSection(tenantUuid, effectiveBranchId, 'plans', nextBranchPlans);
+        return;
+      }
+
+      const nextMasterPlans = isEdit
+        ? tenantData.plans.map((p) => (p.id === plan.id ? plan : p))
+        : [plan, ...tenantData.plans];
+      updateSection('plans', nextMasterPlans);
+    },
+    [isMasterReseller, selectedBranchFilter, tenantData.plans, tenantUuid, updateSection]
+  );
+
+  const handleDeleteTaggedPlan = useCallback(
+    (plan: BranchTaggedPlan) => {
+      if (isMasterReseller && plan.branchId) {
+        let nextBranchPlans: RadiusPlan[] = [];
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== plan.branchId) return b;
+            nextBranchPlans = (b.plans || []).filter((p) => p.id !== plan.id);
+            return { ...b, plans: nextBranchPlans };
+          })
+        );
+        void cloudSaveBranchRadiusSection(tenantUuid, plan.branchId, 'plans', nextBranchPlans);
+        return;
+      }
+      updateSection(
+        'plans',
+        tenantData.plans.filter((p) => p.id !== plan.id)
+      );
+    },
+    [isMasterReseller, tenantUuid, tenantData.plans, updateSection]
+  );
+
+  // Bidirectional voucher batch generation (standard, sub_reseller, or Master Reseller targeting branch or root)
+  const handleGenerateVouchersBatch = useCallback(
+    (generated: RadiusVoucher[]) => {
+      const cardsPatch = buildCardsMapFromVouchers(generated);
+
+      if (isMasterReseller && selectedBranchFilter !== 'all') {
+        let nextBranchVouchers: RadiusVoucher[] = [];
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== selectedBranchFilter) return b;
+            nextBranchVouchers = [...generated, ...(b.vouchers || [])].slice(0, 5000);
+            return {
+              ...b,
+              vouchers: nextBranchVouchers,
+              cards: { ...(b.cards || {}), ...cardsPatch },
+            };
+          })
+        );
+        void cloudSaveBranchRadiusSection(
+          tenantUuid,
+          selectedBranchFilter,
+          'vouchers',
+          nextBranchVouchers
+        );
+        void cloudBatchPatchRadiusCards(tenantUuid, cardsPatch, 4000, {
+          parentTenantUuid: tenantUuid,
+          branchId: selectedBranchFilter,
+        });
+        return;
+      }
+
+      let nextVouchers: RadiusVoucher[] = [];
+      setTenantData((prev) => {
+        nextVouchers = [...generated, ...prev.vouchers].slice(0, 5000);
+        const next: RadiusTenantData = {
+          ...prev,
+          vouchers: nextVouchers,
+          cards: { ...(prev.cards || {}), ...cardsPatch },
+        };
+        saveTenantRadiusData(tenantUuid, next);
+        return next;
+      });
+
+      if (isSubReseller && parentTenantUuid && branchId) {
+        void cloudSaveBranchRadiusSection(parentTenantUuid, branchId, 'vouchers', nextVouchers);
+        void cloudBatchPatchRadiusCards(tenantUuid, cardsPatch, 4000, branchContext);
+      } else {
+        void cloudSaveRadiusSection(tenantUuid, 'vouchers', nextVouchers);
+        void cloudBatchPatchRadiusCards(tenantUuid, cardsPatch, 4000);
+      }
+    },
+    [
+      isMasterReseller,
+      isSubReseller,
+      selectedBranchFilter,
+      tenantUuid,
+      parentTenantUuid,
+      branchId,
+      branchContext,
+    ]
+  );
+
+  const handleUpdateTaggedVoucher = useCallback(
+    (updated: BranchTaggedVoucher) => {
+      const { branchId: tagBranchId, branchName: _tagName, ...cleanVoucher } = updated;
+      const cardPatch = buildCardsMapFromVouchers([cleanVoucher]);
+
+      if (isMasterReseller && tagBranchId) {
+        let nextBranchVouchers: RadiusVoucher[] = [];
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== tagBranchId) return b;
+            nextBranchVouchers = (b.vouchers || []).map((v) =>
+              v.id === cleanVoucher.id ? cleanVoucher : v
+            );
+            return {
+              ...b,
+              vouchers: nextBranchVouchers,
+              cards: { ...(b.cards || {}), ...cardPatch },
+            };
+          })
+        );
+        void cloudSaveBranchRadiusSection(tenantUuid, tagBranchId, 'vouchers', nextBranchVouchers);
+        void cloudBatchPatchRadiusCards(tenantUuid, cardPatch, 4000, {
+          parentTenantUuid: tenantUuid,
+          branchId: tagBranchId,
+        });
+        return;
+      }
+
+      const nextVouchers = tenantData.vouchers.map((v) =>
+        v.id === cleanVoucher.id ? cleanVoucher : v
+      );
+      updateSection('vouchers', nextVouchers);
+      void cloudBatchPatchRadiusCards(tenantUuid, cardPatch, 4000, branchContext);
+    },
+    [isMasterReseller, tenantUuid, tenantData.vouchers, updateSection, branchContext]
+  );
+
+  const handleClearVisibleVouchers = useCallback(() => {
+    if (isMasterReseller && selectedBranchFilter !== 'all') {
+      setBranches((prev) =>
+        prev.map((b) => (b.branchId === selectedBranchFilter ? { ...b, vouchers: [] } : b))
+      );
+      void cloudSaveBranchRadiusSection(tenantUuid, selectedBranchFilter, 'vouchers', []);
+      return;
+    }
+    updateSection('vouchers', []);
+  }, [isMasterReseller, selectedBranchFilter, tenantUuid, updateSection]);
 
   const handleImportedCards = useCallback(
     (imported: {
       vouchers: RadiusVoucher[];
-      cardsMap: Record<string, import('../../types/mikrocore').RadiusCloudCardRecord>;
+      cardsMap: Record<string, RadiusCloudCardRecord>;
     }) => {
+      const importedByCode = new Map(
+        imported.vouchers.map((v) => [v.code.trim().toLowerCase(), v])
+      );
+
+      if (isMasterReseller && selectedBranchFilter !== 'all') {
+        let nextBranchVouchers: RadiusVoucher[] = [];
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== selectedBranchFilter) return b;
+            const kept = (b.vouchers || []).filter(
+              (v) => !importedByCode.has(v.code.trim().toLowerCase())
+            );
+            nextBranchVouchers = [...imported.vouchers, ...kept].slice(0, 5000);
+            return {
+              ...b,
+              vouchers: nextBranchVouchers,
+              cards: { ...(b.cards || {}), ...imported.cardsMap },
+            };
+          })
+        );
+        if (nextBranchVouchers.length > 0) {
+          void cloudSaveBranchRadiusSection(
+            tenantUuid,
+            selectedBranchFilter,
+            'vouchers',
+            nextBranchVouchers
+          );
+        }
+        return;
+      }
+
       let nextVouchersSnapshot: RadiusVoucher[] = [];
       setTenantData((prev) => {
-        const importedByCode = new Map(
-          imported.vouchers.map((v) => [v.code.trim().toLowerCase(), v])
-        );
         const keptExisting = prev.vouchers.filter(
           (v) => !importedByCode.has(v.code.trim().toLowerCase())
         );
@@ -200,35 +669,135 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         return next;
       });
       if (nextVouchersSnapshot.length > 0) {
-        void cloudSaveRadiusSection(tenantUuid, 'vouchers', nextVouchersSnapshot);
+        if (isSubReseller && parentTenantUuid && branchId) {
+          void cloudSaveBranchRadiusSection(
+            parentTenantUuid,
+            branchId,
+            'vouchers',
+            nextVouchersSnapshot
+          );
+        } else {
+          void cloudSaveRadiusSection(tenantUuid, 'vouchers', nextVouchersSnapshot);
+        }
       }
     },
-    [tenantUuid]
+    [
+      isMasterReseller,
+      isSubReseller,
+      selectedBranchFilter,
+      tenantUuid,
+      parentTenantUuid,
+      branchId,
+    ]
   );
 
   const kpis = useMemo(
     () =>
       computeRadiusKpis({
-        vouchers: tenantData.vouchers,
-        subscribers: tenantData.subscribers,
-        sessions: tenantData.sessions,
+        vouchers: visibleVouchers,
+        subscribers: visibleSubscribers,
+        sessions: visibleSessions,
       }),
-    [tenantData.vouchers, tenantData.subscribers, tenantData.sessions]
+    [visibleVouchers, visibleSubscribers, visibleSessions]
   );
 
-  const subTabs: Array<{
-    id: RadiusModuleTabId;
-    labelAr: string;
-    labelEn: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'radius_setup', labelAr: 'ربط السيرفر بالراديوس', labelEn: 'RADIUS Setup', icon: PlugZap },
-    { id: 'radius_profiles', labelAr: 'البروفايلات والباقات', labelEn: 'Profiles & Plans', icon: Layers },
-    { id: 'radius_vouchers', labelAr: 'بطاقات الهوتسبوت والطباعة', labelEn: 'Hotspot Vouchers', icon: Ticket },
-    { id: 'radius_pppoe', labelAr: 'مشتركو PPPoE', labelEn: 'PPPoE Subscribers', icon: Users },
-    { id: 'radius_resellers', labelAr: 'الموزعون ونقاط البيع', labelEn: 'Resellers & POS', icon: Store },
-    { id: 'radius_reports', labelAr: 'الجلسات والتقارير', labelEn: 'Sessions & Reports', icon: Activity },
-  ];
+  const subTabs = useMemo(() => {
+    const base: Array<{
+      id: RadiusModuleTabId;
+      labelAr: string;
+      labelEn: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [
+      { id: 'radius_setup', labelAr: 'ربط السيرفر بالراديوس', labelEn: 'RADIUS Setup', icon: PlugZap },
+      { id: 'radius_profiles', labelAr: 'البروفايلات والباقات', labelEn: 'Profiles & Plans', icon: Layers },
+      { id: 'radius_vouchers', labelAr: 'بطاقات الهوتسبوت والطباعة', labelEn: 'Hotspot Vouchers', icon: Ticket },
+      { id: 'radius_pppoe', labelAr: 'مشتركو PPPoE', labelEn: 'PPPoE Subscribers', icon: Users },
+      { id: 'radius_resellers', labelAr: 'الموزعون ونقاط البيع', labelEn: 'Resellers & POS', icon: Store },
+      { id: 'radius_reports', labelAr: 'الجلسات والتقارير', labelEn: 'Sessions & Reports', icon: Activity },
+    ];
+    if (isMasterReseller) {
+      base.push({
+        id: 'radius_branches',
+        labelAr: '🌐 الشبكات الفرعية',
+        labelEn: '🌐 Sub-Branches',
+        icon: GitBranch,
+      });
+    }
+    return base;
+  }, [isMasterReseller]);
+
+  // Clean Branch Filter Bar (ONLY rendered when accountType === 'reseller')
+  const branchFilterBar = isMasterReseller ? (
+    <div className="noc-glass no-print rounded-2xl border border-indigo-400/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <GitBranch className="h-4 w-4 text-cyan-400 shrink-0" />
+        <label
+          htmlFor="master-branch-filter"
+          className="text-xs font-bold text-slate-200"
+        >
+          {lang === 'ar' ? 'نطاق العرض والإنشاء (الفرع):' : 'Branch Filter:'}
+        </label>
+        <select
+          id="master-branch-filter"
+          data-testid="master-branch-filter"
+          value={selectedBranchFilter}
+          onChange={(e) => setSelectedBranchFilter(e.target.value)}
+          className="rounded-xl border border-indigo-400/35 bg-[#050A18]/90 px-3 py-1.5 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400"
+        >
+          <option value="all">
+            {lang === 'ar'
+              ? 'الكل (الشبكة الرئيسية + جميع الفروع)'
+              : 'All (Master + All Branches)'}
+          </option>
+          {branches.map((b) => (
+            <option key={b.branchId} value={b.branchId}>
+              {b.branchName} (@{b.username})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        {selectedBranchObj ? (
+          <>
+            <span className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 font-bold text-cyan-200">
+              {lang === 'ar'
+                ? `الإدارة المباشرة لفرع: ${selectedBranchObj.branchName}`
+                : `Managing Branch: ${selectedBranchObj.branchName}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedBranchFilter('all')}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-bold text-slate-300 hover:text-white cursor-pointer"
+            >
+              {lang === 'ar' ? 'عرض الكل' : 'Show All'}
+            </button>
+          </>
+        ) : (
+          <span className="text-slate-400">
+            {lang === 'ar'
+              ? 'الإنشاء المباشر يحفظ في الشبكة الرئيسية · اختر فرعاً لاستهدافه'
+              : 'New items save to Master Root · Select a branch to target it'}
+          </span>
+        )}
+      </div>
+    </div>
+  ) : undefined;
+
+  const activeBranchContext =
+    isMasterReseller && selectedBranchFilter !== 'all'
+      ? { parentTenantUuid: tenantUuid, branchId: selectedBranchFilter }
+      : branchContext;
+
+  const voucherAssignablePlans = useMemo(() => {
+    if (!isMasterReseller) return tenantData.plans;
+    if (selectedBranchObj) {
+      return selectedBranchObj.plans && selectedBranchObj.plans.length > 0
+        ? selectedBranchObj.plans
+        : tenantData.plans;
+    }
+    return tenantData.plans.length > 0 ? tenantData.plans : visiblePlans;
+  }, [isMasterReseller, selectedBranchObj, tenantData.plans, visiblePlans]);
 
   const revenueEntries = (['USD', 'SYP', 'TRY'] as CurrencyCode[]).filter(
     (cur) =>
@@ -288,7 +857,10 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-[11px]">
-          <span className="rounded-xl border border-indigo-500/30 bg-[#050A18]/80 px-3 py-1.5 font-mono text-indigo-300" dir="ltr">
+          <span
+            className="rounded-xl border border-indigo-500/30 bg-[#050A18]/80 px-3 py-1.5 font-mono text-indigo-300"
+            dir="ltr"
+          >
             NAS: {tenantUuid.slice(0, 14)}
           </span>
           {cloudSynced && (
@@ -308,7 +880,9 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         <div className="noc-glass rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'المتصلون الآن (Subscribers + Vouchers)' : 'Online Subscribers & Vouchers'}
+              {lang === 'ar'
+                ? 'المتصلون الآن (Subscribers + Vouchers)'
+                : 'Online Subscribers & Vouchers'}
             </p>
             <p className="font-mono text-2xl font-black text-emerald-300 tabular-nums" dir="ltr">
               {kpis.onlineTotal}
@@ -371,7 +945,11 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
                 const cash = kpis.cashRevenueByCurrency[cur] || 0;
                 const debt = kpis.debtRevenueByCurrency[cur] || 0;
                 return (
-                  <p key={cur} className="font-mono text-xs font-extrabold text-white tabular-nums" dir="ltr">
+                  <p
+                    key={cur}
+                    className="font-mono text-xs font-extrabold text-white tabular-nums"
+                    dir="ltr"
+                  >
                     <span className="text-emerald-300">{cash.toLocaleString()}</span>{' '}
                     <span className="text-slate-500">+</span>{' '}
                     <span className="text-amber-300">{debt.toLocaleString()}</span>{' '}
@@ -390,7 +968,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
       </div>
 
-      {/* 6 Specialized Sub-Tabs Navigation */}
+      {/* Specialized Sub-Tabs Navigation */}
       <div
         role="tablist"
         aria-label={lang === 'ar' ? 'أقسام الراديوس السحابي' : 'Cloud RADIUS Tabs'}
@@ -419,16 +997,19 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         })}
       </div>
 
-      {/* Backup & Bulk Import Panel (Excel & DMA) */}
-      <RadiusBackupImportPanel
-        lang={lang}
-        tenantUuid={tenantUuid}
-        plans={tenantData.plans}
-        vouchers={tenantData.vouchers}
-        subscribers={tenantData.subscribers}
-        cards={tenantData.cards}
-        onImportedCards={handleImportedCards}
-      />
+      {/* Backup & Bulk Import Panel (Excel & DMA) — hidden on Sub-Branches management view to keep it uncluttered */}
+      {activeTab !== 'radius_branches' && (
+        <RadiusBackupImportPanel
+          lang={lang}
+          tenantUuid={tenantUuid}
+          branchContext={activeBranchContext}
+          plans={voucherAssignablePlans}
+          vouchers={visibleVouchers}
+          subscribers={visibleSubscribers}
+          cards={visibleCards}
+          onImportedCards={handleImportedCards}
+        />
+      )}
 
       {/* Active Sub-Tab Content */}
       {activeTab === 'radius_setup' && (
@@ -437,6 +1018,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
+          branchContext={branchContext}
           radiusSettings={radiusSettings}
           setup={tenantData.setup}
           liveTelemetrySerial={liveTelemetrySerial}
@@ -450,21 +1032,28 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       {activeTab === 'radius_profiles' && (
         <RadiusProfilesTab
           lang={lang}
-          plans={tenantData.plans}
+          plans={visiblePlans}
           onSavePlans={(next: RadiusPlan[]) => updateSection('plans', next)}
+          branchFilterBar={branchFilterBar}
+          onUpsertPlan={isMasterReseller ? handleUpsertPlan : undefined}
+          onDeleteTaggedPlan={isMasterReseller ? handleDeleteTaggedPlan : undefined}
         />
       )}
 
       {activeTab === 'radius_vouchers' && (
         <RadiusVouchersTab
           lang={lang}
-          plans={tenantData.plans}
-          vouchers={tenantData.vouchers}
+          plans={voucherAssignablePlans}
+          vouchers={visibleVouchers}
           onSaveVouchers={(next: RadiusVoucher[]) => updateSection('vouchers', next)}
           resellers={tenantData.resellers}
           onSaveResellers={(next: RadiusReseller[]) => updateSection('resellers', next)}
           cardDesign={tenantData.cardDesign}
           onUpdateCardDesign={(next: RadiusCardDesignConfig) => updateSection('cardDesign', next)}
+          branchFilterBar={branchFilterBar}
+          onGenerateVouchersBatch={handleGenerateVouchersBatch}
+          onUpdateTaggedVoucher={handleUpdateTaggedVoucher}
+          onClearVisibleVouchers={handleClearVisibleVouchers}
         />
       )}
 
@@ -496,11 +1085,33 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       {activeTab === 'radius_reports' && (
         <RadiusReportsTab
           lang={lang}
-          sessions={tenantData.sessions}
-          vouchers={tenantData.vouchers}
-          subscribers={tenantData.subscribers}
+          sessions={visibleSessions}
+          vouchers={visibleVouchers}
+          subscribers={visibleSubscribers}
+        />
+      )}
+
+      {activeTab === 'radius_branches' && isMasterReseller && (
+        <RadiusBranchesTab
+          lang={lang}
+          parentTenantUuid={tenantUuid}
+          parentExpiryDate={expiryDate}
+          masterPlans={tenantData.plans}
+          radiusSettings={radiusSettings}
+          branches={branches}
+          branchLiveStatuses={branchLiveStatuses}
+          onRefreshBranches={refreshBranchesAndLiveStatuses}
+          onBranchesChanged={setBranches}
+          onBranchLiveStatusUpdated={(bId, status) =>
+            setBranchLiveStatuses((prev) => ({ ...prev, [bId]: status }))
+          }
+          onOpenBranchRadius={(bId) => {
+            setSelectedBranchFilter(bId);
+            onSelectTab('radius_vouchers');
+          }}
         />
       )}
     </div>
   );
 };
+

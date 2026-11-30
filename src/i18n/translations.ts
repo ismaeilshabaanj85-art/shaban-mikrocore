@@ -29,6 +29,7 @@ export const TRANSLATIONS = {
     errInvalidCreds: 'بيانات الدخول غير صحيحة.',
     errSuspended: 'هذا الحساب موقوف حالياً. يرجى التواصل مع المالك إسماعيل شعبان لتفعيل أو تجديد الاشتراك.',
     errExpired: 'انتهت صلاحية الاشتراك. يرجى التواصل مع المالك إسماعيل شعبان لتجديد الاشتراك.',
+    errBranchPaused: 'تم إيقاف هذه الشبكة الفرعية مؤقتاً. يرجى التواصل مع الموزع الرئيسي.',
     attemptsLeft: 'المحاولات المتبقية:',
     // Navigation Sections & Modules
     navSectionMikroTik: 'قسم مايكروتك (MikroTik)',
@@ -44,6 +45,7 @@ export const TRANSLATIONS = {
     navRadiusPppoe: 'مشتركو المنازل والـ PPPoE',
     navRadiusResellers: 'الموزعون ونقاط البيع',
     navRadiusReports: 'سجل الجلسات والتقارير المالية',
+    navRadiusBranches: '🌐 الشبكات الفرعية',
     navPccSecurity: 'دمج الخطوط والحماية',
     navIsmaeilLb: 'طريقة اسماعيل بالدمج',
     navSpeedTest: 'قياس السرعة (SpeedTest Pro)',
@@ -115,6 +117,7 @@ export const TRANSLATIONS = {
     errInvalidCreds: 'Invalid username or password.',
     errSuspended: 'Account is currently suspended. Please contact Ismaeil Shaban to activate or renew your subscription.',
     errExpired: 'Subscription expired. Please contact Ismaeil Shaban to renew your subscription.',
+    errBranchPaused: 'This sub-branch is currently paused by the Master Reseller.',
     attemptsLeft: 'Attempts remaining:',
     // Navigation Sections & Modules
     navSectionMikroTik: 'MikroTik Section',
@@ -130,6 +133,7 @@ export const TRANSLATIONS = {
     navRadiusPppoe: 'PPPoE Subscribers',
     navRadiusResellers: 'Resellers & POS',
     navRadiusReports: 'Sessions & Reports',
+    navRadiusBranches: '🌐 Sub-Branches',
     navPccSecurity: 'PCC & Security',
     navIsmaeilLb: "Ismaeil's Load Balancing",
     navSpeedTest: 'SpeedTest Pro',

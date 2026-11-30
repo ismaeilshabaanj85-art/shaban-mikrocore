@@ -32,6 +32,7 @@ import {
   RouterCloudInventory,
   RouterCloudTelemetry,
   cloudFetchBoundRouterSerial,
+  cloudFetchBranchBoundRouterSerial,
   cloudFetchRouterInventory,
   cloudFetchRouterPublicInfo,
   cloudFetchRouterSerial,
@@ -355,7 +356,10 @@ export default function App() {
     if (!user) return;
     let cancelled = false;
     (async () => {
-      const boundRes = await cloudFetchBoundRouterSerial(user.tenantUuid);
+      const boundRes =
+        user.accountType === 'sub_reseller' && user.parentTenantUuid && user.branchId
+          ? await cloudFetchBranchBoundRouterSerial(user.parentTenantUuid, user.branchId)
+          : await cloudFetchBoundRouterSerial(user.tenantUuid);
       if (cancelled) return;
       if (boundRes.ok && boundRes.boundSerial) {
         setBoundRouterSerial(boundRes.boundSerial);
@@ -889,7 +893,8 @@ export default function App() {
               activeModule === 'radius_vouchers' ||
               activeModule === 'radius_pppoe' ||
               activeModule === 'radius_resellers' ||
-              activeModule === 'radius_reports') && (
+              activeModule === 'radius_reports' ||
+              activeModule === 'radius_branches') && (
               <CloudRadiusModule
                 activeTab={activeModule as RadiusModuleTabId}
                 onSelectTab={setActiveModule}
@@ -897,6 +902,11 @@ export default function App() {
                 mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
+                accountType={user.accountType}
+                parentTenantUuid={user.parentTenantUuid}
+                branchId={user.branchId}
+                branchName={user.branchName}
+                expiryDate={user.expiryDate}
                 portalNetworkName={portal.networkTitle}
                 portalSupportPhone={portal.supportPhone1}
                 liveInventory={liveInventory}

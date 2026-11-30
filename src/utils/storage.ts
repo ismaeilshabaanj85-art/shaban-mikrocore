@@ -20,6 +20,7 @@ import {
   ADMIN_INACTIVITY_TIMEOUT_MS,
   AdminLockoutState,
   LockoutState,
+  constantTimeEqual,
   createEmptyAdminLockoutState,
   generateUUID,
   getTenantStorageKey,
@@ -29,6 +30,8 @@ import {
 } from './security';
 import {
   cloudFetchAdminCredentials,
+  cloudFetchBranchData,
+  cloudFetchSubReseller,
   cloudFetchTenant,
   validateTenantLoginState,
   verifyAdminCredentialsAgainstRecord,
@@ -162,6 +165,14 @@ export function loadSession(): SessionUser | null {
     }
     return session;
   }
+  const today = new Date().toISOString().slice(0, 10);
+  if (session.accountType === 'sub_reseller' && session.branchId && session.parentTenantUuid) {
+    if (session.expiryDate && session.expiryDate < today) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    return session;
+  }
   const customers = loadCustomers();
   const found = customers.find(
     (c) =>
@@ -172,7 +183,6 @@ export function loadSession(): SessionUser | null {
     localStorage.removeItem(SESSION_KEY);
     return null;
   }
-  const today = new Date().toISOString().slice(0, 10);
   if (found.expiryDate && found.expiryDate < today) {
     localStorage.removeItem(SESSION_KEY);
     return null;
@@ -196,7 +206,10 @@ export function saveSession(user: SessionUser | null): void {
 
 export type AuthResult =
   | { ok: true; user: SessionUser }
-  | { ok: false; reason: 'invalid' | 'suspended' | 'expired' | 'admin_unconfigured' | 'network' };
+  | {
+      ok: false;
+      reason: 'invalid' | 'suspended' | 'expired' | 'branch_paused' | 'admin_unconfigured' | 'network';
+    };
 
 export async function authenticateUser(
   usernameRaw: string,
@@ -260,6 +273,66 @@ export async function authenticateUser(
       if (pruned.length !== localCustomers.length) {
         saveCustomers(pruned);
       }
+
+      // Check whether username belongs to a Master Reseller Sub-Branch (/sub_resellers/{username})
+      const subRes = await cloudFetchSubReseller(username);
+      if (subRes.ok && subRes.subReseller) {
+        const sub = subRes.subReseller;
+        if (!constantTimeEqual(passwordHash, sub.passwordHash)) {
+          appendAuditLog({
+            actor: sub.username,
+            tenantUuid: sub.branchId,
+            action: 'SUB_RESELLER_BAD_PASS',
+            severity: 'warning',
+            details: 'Incorrect password entered for sub-reseller account',
+          });
+          return { ok: false, reason: 'invalid' };
+        }
+        let branchPaused = sub.status === 'paused';
+        if (!branchPaused) {
+          const branchRes = await cloudFetchBranchData(sub.parentTenantUuid, sub.branchId);
+          if (branchRes.ok && branchRes.branch?.status === 'paused') {
+            branchPaused = true;
+          }
+        }
+        if (branchPaused) {
+          appendAuditLog({
+            actor: sub.username,
+            tenantUuid: sub.branchId,
+            action: 'SUB_RESELLER_BLOCKED_PAUSED',
+            severity: 'warning',
+            details: `Paused branch ${sub.branchName} attempted login`,
+          });
+          return { ok: false, reason: 'branch_paused' };
+        }
+        const todayYmd = new Date().toISOString().slice(0, 10);
+        if (sub.expiryDate && sub.expiryDate < todayYmd) {
+          return { ok: false, reason: 'expired' };
+        }
+        appendAuditLog({
+          actor: sub.username,
+          tenantUuid: sub.branchId,
+          action: 'SUB_RESELLER_LOGIN',
+          severity: 'info',
+          details: `Sub-reseller branch ${sub.branchName} signed in under parent ${sub.parentTenantUuid}`,
+        });
+        return {
+          ok: true,
+          user: {
+            role: 'customer',
+            accountType: 'sub_reseller',
+            username: sub.username,
+            displayName: sub.branchName,
+            tenantUuid: sub.branchId,
+            parentTenantUuid: sub.parentTenantUuid,
+            branchId: sub.branchId,
+            branchName: sub.branchName,
+            maxRouters: 5,
+            expiryDate: sub.expiryDate,
+          },
+        };
+      }
+
       appendAuditLog({
         actor: username || 'unknown',
         tenantUuid: 'system',
@@ -350,6 +423,7 @@ export async function authenticateUser(
     ok: true,
     user: {
       role: 'customer',
+      accountType: syncedAccount.accountType === 'reseller' ? 'reseller' : 'standard',
       username: syncedAccount.username,
       displayName: syncedAccount.customerName,
       tenantUuid: syncedAccount.tenantUuid,

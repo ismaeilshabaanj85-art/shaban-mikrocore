@@ -296,7 +296,9 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     setLockout(updatedLockout);
     setLockSeconds(getRemainingLockoutSeconds(updatedLockout));
 
-    if (result.reason === 'suspended') {
+    if (result.reason === 'branch_paused') {
+      setErrorMsg(t.errBranchPaused);
+    } else if (result.reason === 'suspended') {
       setErrorMsg(t.errSuspended);
     } else if (result.reason === 'expired') {
       setErrorMsg(t.errExpired);

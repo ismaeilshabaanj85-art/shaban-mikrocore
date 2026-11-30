@@ -31,6 +31,7 @@ import { downloadExportFile } from '../../../utils/fileDownload';
 interface RadiusBackupImportPanelProps {
   lang: Language;
   tenantUuid: string;
+  branchContext?: { parentTenantUuid: string; branchId: string };
   plans: RadiusPlan[];
   vouchers: RadiusVoucher[];
   subscribers: RadiusPppoeSubscriber[];
@@ -46,6 +47,7 @@ type ImportModeTab = 'dma' | 'excel';
 export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = ({
   lang,
   tenantUuid,
+  branchContext,
   plans,
   vouchers,
   subscribers,
@@ -236,7 +238,9 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
     try {
       const patchRes = await cloudBatchPatchRadiusCards(
         tenantUuid,
-        parsedImport.cardsMap
+        parsedImport.cardsMap,
+        4000,
+        branchContext
       );
       onImportedCards({
         vouchers: parsedImport.vouchers,

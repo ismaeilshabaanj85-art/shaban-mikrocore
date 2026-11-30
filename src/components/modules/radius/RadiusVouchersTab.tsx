@@ -20,17 +20,22 @@ import {
   formatRadiusDurationLabel,
   generateRadiusVoucherBatch,
 } from '../../../engine/radiusEngine';
+import { BranchTaggedVoucher } from '../../../engine/branchEngine';
 import { RadiusPrintDesigner } from './RadiusPrintDesigner';
 
 interface RadiusVouchersTabProps {
   lang: Language;
   plans: RadiusPlan[];
-  vouchers: RadiusVoucher[];
+  vouchers: BranchTaggedVoucher[];
   onSaveVouchers: (next: RadiusVoucher[]) => void;
   resellers: RadiusReseller[];
   onSaveResellers: (next: RadiusReseller[]) => void;
   cardDesign: RadiusCardDesignConfig;
   onUpdateCardDesign: (next: RadiusCardDesignConfig) => void;
+  branchFilterBar?: React.ReactNode;
+  onGenerateVouchersBatch?: (generated: RadiusVoucher[]) => void;
+  onUpdateTaggedVoucher?: (voucher: BranchTaggedVoucher) => void;
+  onClearVisibleVouchers?: () => void;
 }
 
 export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
@@ -42,6 +47,10 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   onSaveResellers,
   cardDesign,
   onUpdateCardDesign,
+  branchFilterBar,
+  onGenerateVouchersBatch,
+  onUpdateTaggedVoucher,
+  onClearVisibleVouchers,
 }) => {
   const availablePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'hotspot' || p.serviceMode === 'both'),
@@ -85,8 +94,12 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
       existingCodes,
     });
 
-    const nextVouchers = [...generated, ...vouchers].slice(0, 1000);
-    onSaveVouchers(nextVouchers);
+    if (onGenerateVouchersBatch) {
+      onGenerateVouchersBatch(generated);
+    } else {
+      const nextVouchers = [...generated, ...vouchers].slice(0, 1000);
+      onSaveVouchers(nextVouchers);
+    }
 
     if (assignedReseller) {
       const addedValue = generated.reduce((s, v) => s + (Number(v.price) || 0), 0);
@@ -113,29 +126,35 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
     setTimeout(() => setBatchNotice(''), 4000);
   };
 
-  const handleToggleBlock = (voucher: RadiusVoucher) => {
+  const handleToggleBlock = (voucher: BranchTaggedVoucher) => {
     const nextStatus: RadiusVoucherStatus =
       voucher.status === 'blocked' ? 'new' : 'blocked';
-    onSaveVouchers(
-      vouchers.map((v) => (v.id === voucher.id ? { ...v, status: nextStatus } : v))
-    );
+    const updated: BranchTaggedVoucher = { ...voucher, status: nextStatus };
+    if (onUpdateTaggedVoucher) {
+      onUpdateTaggedVoucher(updated);
+    } else {
+      onSaveVouchers(
+        vouchers.map((v) => (v.id === voucher.id ? updated : v))
+      );
+    }
   };
 
-  const handleResetVoucher = (voucher: RadiusVoucher) => {
-    onSaveVouchers(
-      vouchers.map((v) =>
-        v.id === voucher.id
-          ? {
-              ...v,
-              status: 'new',
-              usedBytes: 0,
-              uptimeSeconds: 0,
-              firstLoginAt: undefined,
-              expiresAt: undefined,
-            }
-          : v
-      )
-    );
+  const handleResetVoucher = (voucher: BranchTaggedVoucher) => {
+    const resetItem: BranchTaggedVoucher = {
+      ...voucher,
+      status: 'new',
+      usedBytes: 0,
+      uptimeSeconds: 0,
+      firstLoginAt: undefined,
+      expiresAt: undefined,
+    };
+    if (onUpdateTaggedVoucher) {
+      onUpdateTaggedVoucher(resetItem);
+    } else {
+      onSaveVouchers(
+        vouchers.map((v) => (v.id === voucher.id ? resetItem : v))
+      );
+    }
   };
 
   const filteredVouchers = useMemo(() => {
@@ -260,8 +279,11 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                   onChange={(e) => setSelectedPlanId(e.target.value)}
                   className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white"
                 >
-                  {selectablePlans.map((p) => (
-                    <option key={p.id} value={p.id}>
+                  {selectablePlans.map((p, idx) => (
+                    <option
+                      key={`${(p as { branchId?: string }).branchId || 'root'}_${p.id}_${idx}`}
+                      value={p.id}
+                    >
                       {p.name} ({p.downloadMbps}M/{p.uploadMbps}M · {p.price} {p.currency})
                     </option>
                   ))}
@@ -409,6 +431,9 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
             )}
           </form>
 
+          {/* Optional Master Reseller Branch Filter Bar */}
+          {branchFilterBar}
+
           {/* Searchable Vouchers Table */}
           <div className="noc-glass rounded-2xl overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 px-4 py-3">
@@ -458,7 +483,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                 {vouchers.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => onSaveVouchers([])}
+                    onClick={() => (onClearVisibleVouchers ? onClearVisibleVouchers() : onSaveVouchers([]))}
                     className="flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/20 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -489,10 +514,17 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {filteredVouchers.slice(0, 150).map((v) => (
-                      <tr key={v.id} className="hover:bg-indigo-500/5">
+                    {filteredVouchers.slice(0, 150).map((v, idx) => (
+                      <tr key={`${v.branchId || 'root'}_${v.id}_${idx}`} className="hover:bg-indigo-500/5">
                         <td className="px-4 py-2.5 font-mono font-bold text-cyan-300" dir="ltr">
-                          {v.code}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{v.code}</span>
+                            {v.branchName && (
+                              <span className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-sans text-[10px] font-bold text-cyan-200">
+                                {v.branchName}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-2.5 font-mono text-slate-300" dir="ltr">
                           {v.usernameOnly ? '—' : v.password}

@@ -73,6 +73,8 @@ export function buildRadiusLinkScript(params: {
   serialNumber?: string;
   settings?: SystemRadiusSettings;
   bruteForceShield?: boolean;
+  parentTenantUuid?: string;
+  branchId?: string;
 }): string {
   const cfg = params.settings || DEFAULT_SYSTEM_RADIUS_SETTINGS;
   const serverIp = sanitizeCliToken(cfg.serverIp || DEFAULT_SYSTEM_RADIUS_SETTINGS.serverIp, '204.152.220.44');
@@ -81,6 +83,8 @@ export function buildRadiusLinkScript(params: {
   const safeTenant = sanitizeCliToken(params.tenantUuid, 'tenant');
   const safeRouterId = params.routerId ? sanitizeCliToken(params.routerId, '') : '';
   const safePresetSerial = params.serialNumber ? sanitizeCliToken(params.serialNumber, '') : '';
+  const safeParent = params.parentTenantUuid ? sanitizeCliToken(params.parentTenantUuid, '') : '';
+  const safeBranch = params.branchId ? sanitizeCliToken(params.branchId, '') : '';
 
   const lines: string[] = [
     `# === Shaban Cloud RADIUS | Universal Link (${params.osVersion.toUpperCase()}) ===`,
@@ -106,6 +110,13 @@ export function buildRadiusLinkScript(params: {
     const serialUploadUrl = `https://shaban-mikrocore-default-rtdb.firebaseio.com/routers/${safeTenant}/${safeRouterId}/serial.json`;
     lines.push(
       `:if ([:len $rSerial] > 0 && $rSerial != "none") do={ :do { /tool fetch mode=https url="${serialUploadUrl}" http-method=put http-header-field="Content-Type: application/json" http-data=("\\"" . $rSerial . "\\"") output=none } on-error={} }`
+    );
+  }
+
+  if (safeParent && safeBranch) {
+    const branchSerialUrl = `https://shaban-mikrocore-default-rtdb.firebaseio.com/radius_data/${safeParent}/branches/${safeBranch}/bound_router_serial.json`;
+    lines.push(
+      `:if ([:len $rSerial] > 0 && $rSerial != "none") do={ :do { /tool fetch mode=https url="${branchSerialUrl}" http-method=put http-header-field="Content-Type: application/json" http-data=("\\"" . $rSerial . "\\"") output=none } on-error={} }`
     );
   }
 

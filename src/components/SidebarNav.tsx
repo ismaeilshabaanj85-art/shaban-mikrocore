@@ -11,6 +11,7 @@ import {
   Cpu,
   FlaskConical,
   Gauge,
+  GitBranch,
   GitMerge,
   Globe,
   KeyRound,
@@ -109,6 +110,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     { id: 'radius_resellers', label: t.navRadiusResellers, icon: <Store className="h-4 w-4 shrink-0" /> },
     { id: 'radius_reports', label: t.navRadiusReports, icon: <ReceiptText className="h-4 w-4 shrink-0" /> },
   ];
+
+  if (user.accountType === 'reseller' && !user.branchId) {
+    radiusItems.push({
+      id: 'radius_branches',
+      label: t.navRadiusBranches,
+      icon: <GitBranch className="h-4 w-4 shrink-0" />,
+    });
+  }
 
   const ciscoItems: NavItem[] = [
     { id: 'cisco_vlans', label: t.navCiscoVlans, icon: <Cpu className="h-4 w-4 shrink-0" /> },

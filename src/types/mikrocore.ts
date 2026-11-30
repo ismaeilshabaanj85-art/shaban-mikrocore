@@ -23,6 +23,7 @@ export type ModuleId =
   | 'radius_pppoe'
   | 'radius_resellers'
   | 'radius_reports'
+  | 'radius_branches'
   | 'cisco'
   | 'cisco_vlans'
   | 'cisco_l2'
@@ -43,12 +44,16 @@ export interface SubscriptionSettings {
   whatsappNumber: string;
 }
 
+export type AccountType = 'standard' | 'reseller';
+export type SessionAccountType = 'standard' | 'reseller' | 'sub_reseller';
+
 export interface CustomerAccount {
   id: string;
   tenantUuid: string;
   username: string;
   passwordHash: string;
   customerName: string;
+  accountType?: AccountType;
   maxRouters: number;
   expiryDate: string; // YYYY-MM-DD
   status: 'active' | 'suspended';
@@ -59,9 +64,13 @@ export interface CustomerAccount {
 
 export interface SessionUser {
   role: 'superadmin' | 'customer';
+  accountType?: SessionAccountType;
   username: string;
   displayName: string;
   tenantUuid: string;
+  parentTenantUuid?: string;
+  branchId?: string;
+  branchName?: string;
   maxRouters: number;
   expiryDate?: string;
   lastActivityAt?: number;
@@ -480,7 +489,8 @@ export type RadiusModuleTabId =
   | 'radius_vouchers'
   | 'radius_pppoe'
   | 'radius_resellers'
-  | 'radius_reports';
+  | 'radius_reports'
+  | 'radius_branches';
 
 export interface SystemRadiusSettings {
   serverIp: string;
@@ -666,6 +676,37 @@ export interface RadiusCloudCardRecord extends RadiusBackupCardRow {
   updatedAt: number;
 }
 
+export interface SubResellerAuthRecord {
+  username: string;
+  passwordHash: string;
+  branchName: string;
+  parentTenantUuid: string;
+  branchId: string;
+  status: 'active' | 'paused';
+  expiryDate?: string;
+  createdAt: string;
+}
+
+export interface RadiusSubBranch {
+  branchId: string;
+  branchName: string;
+  username: string;
+  parentTenantUuid: string;
+  status: 'active' | 'paused';
+  bound_router_serial?: string;
+  routerId?: string;
+  setup?: RadiusSetupState;
+  plans?: RadiusPlan[];
+  vouchers?: RadiusVoucher[];
+  subscribers?: RadiusPppoeSubscriber[];
+  resellers?: RadiusReseller[];
+  sessions?: RadiusSessionLog[];
+  cardDesign?: RadiusCardDesignConfig;
+  cards?: Record<string, RadiusCloudCardRecord>;
+  createdAt: string;
+  updatedAt?: number;
+}
+
 export interface RadiusTenantData {
   setup: RadiusSetupState;
   plans: RadiusPlan[];
@@ -675,6 +716,7 @@ export interface RadiusTenantData {
   sessions: RadiusSessionLog[];
   cardDesign: RadiusCardDesignConfig;
   cards?: Record<string, RadiusCloudCardRecord>;
+  branches?: Record<string, RadiusSubBranch>;
   bound_router_serial?: string;
   subscriptionStatus?: 'active' | 'expired' | 'suspended';
 }

@@ -4,24 +4,35 @@ import {
   FIREBASE_RTDB_URL,
   applySubscriptionExtension,
   cloudBatchPatchRadiusCards,
+  cloudBindBranchRouterSerialIfUnbound,
   cloudBindRouterSerialIfUnbound,
   cloudClearAdminRateLimit,
   cloudFetchAdminCredentials,
   cloudFetchAdminRateLimit,
   cloudFetchAllBoundRouterSerials,
+  cloudFetchAllBranches,
   cloudFetchAllTenantUidsShallow,
+  cloudFetchBranchBoundRouterSerial,
+  cloudFetchBranchData,
+  cloudFetchBranchLiveStatus,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
   cloudFetchRouterTopology,
+  cloudFetchSubReseller,
   cloudFetchSystemBroadcast,
   cloudFetchSystemWireGuardConfig,
   cloudFetchTenantVpnRecord,
   cloudInitializeAdminCredentials,
   cloudLogAdminFailedAttempt,
+  cloudPatchBranch,
+  cloudPatchSubReseller,
   cloudPublishSystemBroadcast,
+  cloudPutBranch,
+  cloudPutSubReseller,
   cloudRequestInventorySync,
   cloudResetBoundRouterSerial,
   cloudSaveAdminRateLimit,
+  cloudSaveBranchRadiusSection,
   cloudSaveSystemWireGuardConfig,
   cloudSaveTenantVpnRecord,
   cloudSaveTenantWgPublicKey,
@@ -32,6 +43,7 @@ import {
   detectIpConflicts,
   evaluateRouterAlerts,
   fromCloudTenantRecord,
+  getRadiusBranchCloudBase,
   getRouterCloudBase,
   getTenantUserCloudUrl,
   isTelemetryFresh,
@@ -827,7 +839,211 @@ test('Firebase admin_security salted credentials initialize, verify, update, and
   }
 });
 
+test('Master Reseller accountType, Sub-Reseller auth, branch RTDB sync, live 60s status, and branch serial binding work cleanly', async () => {
+  const originalFetch = globalThis.fetch;
+  const subResellers: Record<string, Record<string, unknown>> = {};
+  const branches: Record<string, Record<string, unknown>> = {};
+  const routersByBranch: Record<string, Record<string, unknown>> = {};
 
+  const resellerAccount: CustomerAccount = {
+    id: 'res-1',
+    tenantUuid: 'master-uuid-1',
+    username: 'MasterISP',
+    passwordHash: 'hash-master',
+    customerName: 'Master Network',
+    maxRouters: 20,
+    expiryDate: '2027-12-31',
+    status: 'active',
+    accountType: 'reseller',
+    createdAt: '2026-11-30T00:00:00.000Z',
+  };
+  const cloudRec = toCloudTenantRecord(resellerAccount);
+  assert.equal(cloudRec.accountType, 'reseller');
+  const restoredReseller = fromCloudTenantRecord(cloudRec, 'masterisp');
+  assert.equal(restoredReseller?.accountType, 'reseller');
 
+  const standardRec = toCloudTenantRecord({ ...resellerAccount, accountType: undefined });
+  assert.equal(standardRec.accountType, 'standard');
+  assert.equal(fromCloudTenantRecord({ ...cloudRec, accountType: undefined }, 'std')?.accountType, 'standard');
 
+  assert.equal(
+    getRadiusBranchCloudBase('master-uuid-1', 'br_north'),
+    'https://shaban-mikrocore-default-rtdb.firebaseio.com/radius_data/master-uuid-1/branches/br_north'
+  );
 
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+
+    const subMatch = url.match(/\/sub_resellers\/([^/.]+)\.json$/);
+    if (subMatch) {
+      const key = decodeURIComponent(subMatch[1]);
+      if (method === 'PUT') {
+        subResellers[key] = JSON.parse(String(init?.body || '{}'));
+        return new Response(JSON.stringify(subResellers[key]), { status: 200 });
+      }
+      if (method === 'PATCH') {
+        subResellers[key] = { ...(subResellers[key] || {}), ...JSON.parse(String(init?.body || '{}')) };
+        return new Response(JSON.stringify(subResellers[key]), { status: 200 });
+      }
+      if (method === 'GET') {
+        return new Response(JSON.stringify(subResellers[key] || null), { status: 200 });
+      }
+    }
+
+    if (url.endsWith('/radius_data/master-uuid-1/branches.json') && method === 'GET') {
+      return new Response(JSON.stringify(branches), { status: 200 });
+    }
+
+    const brSectionMatch = url.match(/\/radius_data\/master-uuid-1\/branches\/([^/]+)\/([^/.]+)\.json$/);
+    if (brSectionMatch) {
+      const bId = decodeURIComponent(brSectionMatch[1]);
+      const sec = decodeURIComponent(brSectionMatch[2]);
+      if (method === 'GET') {
+        return new Response(JSON.stringify(branches[bId]?.[sec] ?? null), { status: 200 });
+      }
+      if (method === 'PUT') {
+        branches[bId] = { ...(branches[bId] || {}), [sec]: JSON.parse(String(init?.body || 'null')) };
+        return new Response(JSON.stringify(branches[bId][sec]), { status: 200 });
+      }
+    }
+
+    const brRootMatch = url.match(/\/radius_data\/master-uuid-1\/branches\/([^/.]+)\.json$/);
+    if (brRootMatch) {
+      const bId = decodeURIComponent(brRootMatch[1]);
+      if (method === 'GET') {
+        return new Response(JSON.stringify(branches[bId] || null), { status: 200 });
+      }
+      if (method === 'PUT') {
+        branches[bId] = JSON.parse(String(init?.body || '{}'));
+        return new Response(JSON.stringify(branches[bId]), { status: 200 });
+      }
+      if (method === 'PATCH') {
+        branches[bId] = { ...(branches[bId] || {}), ...JSON.parse(String(init?.body || '{}')) };
+        return new Response(JSON.stringify(branches[bId]), { status: 200 });
+      }
+    }
+
+    if (url.endsWith('/routers/br_north.json') && method === 'GET') {
+      return new Response(JSON.stringify(routersByBranch['br_north'] || null), { status: 200 });
+    }
+
+    return new Response('null', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const putSub = await cloudPutSubReseller({
+      username: 'north_sub',
+      passwordHash: 'sub-hash-1',
+      parentTenantUuid: 'master-uuid-1',
+      branchId: 'br_north',
+      branchName: 'North Branch',
+      status: 'active',
+      expiryDate: '2027-12-31',
+      createdAt: '2026-11-30T00:00:00.000Z',
+    });
+    assert.equal(putSub.ok, true);
+
+    const putBranch = await cloudPutBranch('master-uuid-1', {
+      branchId: 'br_north',
+      parentTenantUuid: 'master-uuid-1',
+      branchName: 'North Branch',
+      username: 'north_sub',
+      status: 'active',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      setup: { linked: false, bruteForceShield: false },
+      plans: [],
+      vouchers: [],
+      subscribers: [],
+      resellers: [],
+      sessions: [],
+      cardDesign: {
+        template: 'cyber_modern',
+        paperMode: 'a4_24',
+        networkName: 'North Branch',
+        supportPhone: '',
+        hotspotDns: 'login.mikrocore.net',
+        textColor: '#FFFFFF',
+        accentColor: '#00E5FF',
+        positions: {
+          creds: { x: 8, y: 36 },
+          speed: { x: 8, y: 18 },
+          validity: { x: 8, y: 66 },
+          price: { x: 74, y: 12 },
+          qr: { x: 68, y: 40 },
+        },
+      },
+    });
+    assert.equal(putBranch.ok, true);
+
+    const fetchedSub = await cloudFetchSubReseller('north_sub');
+    assert.equal(fetchedSub.ok, true);
+    assert.equal(fetchedSub.subReseller?.branchId, 'br_north');
+    assert.equal(fetchedSub.subReseller?.status, 'active');
+
+    const allBranches = await cloudFetchAllBranches('master-uuid-1');
+    assert.equal(allBranches.ok, true);
+    assert.equal(allBranches.branches.length, 1);
+
+    await cloudPatchSubReseller('north_sub', { status: 'paused' });
+    await cloudPatchBranch('master-uuid-1', 'br_north', { status: 'paused' });
+    assert.equal((await cloudFetchSubReseller('north_sub')).subReseller?.status, 'paused');
+    assert.equal((await cloudFetchBranchData('master-uuid-1', 'br_north')).branch?.status, 'paused');
+
+    await cloudSaveBranchRadiusSection('master-uuid-1', 'br_north', 'vouchers', [
+      {
+        id: 'bv1',
+        code: 'BR-1001',
+        password: 'BR-1001',
+        usernameOnly: true,
+        planId: 'p1',
+        planName: '4M-Day',
+        serviceMode: 'hotspot',
+        speedLabel: '4M/2M',
+        validityMode: 'calendar',
+        durationLabelAr: '1 يوم',
+        durationLabelEn: '1d',
+        durationSeconds: 86400,
+        dataQuotaGb: 2,
+        price: 2,
+        currency: 'USD',
+        paymentType: 'cash',
+        status: 'new',
+        usedBytes: 0,
+        uptimeSeconds: 0,
+        createdAt: '2026-11-30T00:00:00.000Z',
+      },
+    ]);
+    const refreshedBranch = await cloudFetchBranchData('master-uuid-1', 'br_north');
+    assert.equal(refreshedBranch.branch?.vouchers?.length, 1);
+    assert.equal(refreshedBranch.branch?.vouchers?.[0]?.code, 'BR-1001');
+
+    const now = 1_700_000_000_000;
+    routersByBranch['br_north'] = {
+      router_sandbox_1: {
+        serial: 'BR-SERIAL-7788',
+        telemetry: {
+          board: 'hAP ac2',
+          timestamp: now - 25_000,
+        },
+      },
+    };
+    const liveOnline = await cloudFetchBranchLiveStatus('br_north', now);
+    assert.equal(liveOnline.ok, true);
+    assert.equal(liveOnline.status.online, true);
+    assert.equal(liveOnline.status.serialNumber, 'BR-SERIAL-7788');
+
+    const liveOffline = await cloudFetchBranchLiveStatus('br_north', now + 90_000);
+    assert.equal(liveOffline.status.online, false);
+
+    const bBind1 = await cloudBindBranchRouterSerialIfUnbound('master-uuid-1', 'br_north', 'BR-SERIAL-7788');
+    assert.equal(bBind1.ok, true);
+    assert.equal((await cloudFetchBranchBoundRouterSerial('master-uuid-1', 'br_north')).boundSerial, 'BR-SERIAL-7788');
+
+    const bConflict = await cloudBindBranchRouterSerialIfUnbound('master-uuid-1', 'br_north', 'OTHER-999');
+    assert.equal(bConflict.ok, false);
+    assert.equal(bConflict.conflict, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

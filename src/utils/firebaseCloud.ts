@@ -1,4 +1,10 @@
-import { CustomerAccount } from '../types/mikrocore';
+import {
+  AccountType,
+  CustomerAccount,
+  RadiusSubBranch,
+  RadiusTenantData,
+  SubResellerAuthRecord,
+} from '../types/mikrocore';
 import {
   AdminLockoutState,
   constantTimeEqual,
@@ -22,6 +28,7 @@ export interface CloudTenantRecord {
   maxRouters: number;
   expiresAt: string; // YYYY-MM-DD
   isActive: boolean;
+  accountType?: AccountType;
   createdAt: string;
 }
 
@@ -35,6 +42,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
     maxRouters: Math.max(1, Math.min(500, Number(account.maxRouters) || 1)),
     expiresAt: account.expiryDate,
     isActive: account.status === 'active',
+    accountType: account.accountType === 'reseller' ? 'reseller' : 'standard',
     createdAt: account.createdAt,
   };
 }
@@ -55,6 +63,7 @@ export function fromCloudTenantRecord(
     maxRouters: Math.max(1, Math.min(500, Number(rec.maxRouters) || 1)),
     expiryDate: String(rec.expiresAt || ''),
     status: rec.isActive === false ? 'suspended' : 'active',
+    accountType: rec.accountType === 'reseller' ? 'reseller' : 'standard',
     createdAt: String(rec.createdAt || new Date().toISOString()),
   };
 }
@@ -1004,7 +1013,8 @@ export async function cloudSaveRadiusSection<
 export async function cloudBatchPatchRadiusCards(
   tenantUuid: string,
   cardsMap: Record<string, import('../types/mikrocore').RadiusCloudCardRecord>,
-  chunkSize: number = 4000
+  chunkSize: number = 4000,
+  branchContext?: { parentTenantUuid: string; branchId: string }
 ): Promise<{
   ok: boolean;
   count: number;
@@ -1018,7 +1028,9 @@ export async function cloudBatchPatchRadiusCards(
     return { ok: true, count: 0, batches: 0, elapsedMs: 0 };
   }
 
-  const endpoint = `${getRadiusTenantCloudBase(tenantUuid)}/cards.json`;
+  const endpoint = branchContext
+    ? `${getRadiusBranchCloudBase(branchContext.parentTenantUuid, branchContext.branchId)}/cards.json`
+    : `${getRadiusTenantCloudBase(tenantUuid)}/cards.json`;
   const effectiveChunk = Math.max(100, chunkSize);
   const chunks: Array<Record<string, import('../types/mikrocore').RadiusCloudCardRecord>> = [];
 
@@ -1834,6 +1846,397 @@ export async function cloudClearAdminRateLimit(): Promise<{ ok: boolean; error?:
   } catch (err) {
     return {
       ok: false,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+// === Master Reseller & Sub-Branch RTDB Helpers ===
+
+function getSubResellerEndpoint(usernameLower: string): string {
+  const clean = sanitizeInput(usernameLower).toLowerCase();
+  return `${FIREBASE_RTDB_URL}/sub_resellers/${encodeURIComponent(clean)}.json`;
+}
+
+export function getRadiusBranchCloudBase(parentTenantUuid: string, branchId: string): string {
+  const safeParent = sanitizeCliToken(parentTenantUuid, 'parent');
+  const safeBranch = sanitizeCliToken(branchId, 'branch');
+  return `${getRadiusTenantCloudBase(safeParent)}/branches/${encodeURIComponent(safeBranch)}`;
+}
+
+export async function cloudFetchSubReseller(usernameLower: string): Promise<{
+  ok: boolean;
+  subReseller: SubResellerAuthRecord | null;
+  error?: string;
+}> {
+  const clean = sanitizeInput(usernameLower).toLowerCase();
+  if (!clean) return { ok: true, subReseller: null };
+  try {
+    const res = await fetchWithTimeout(getSubResellerEndpoint(clean), {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, subReseller: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<SubResellerAuthRecord> | null;
+    if (!raw || typeof raw !== 'object' || !raw.passwordHash || !raw.parentTenantUuid || !raw.branchId) {
+      return { ok: true, subReseller: null };
+    }
+    return {
+      ok: true,
+      subReseller: {
+        username: sanitizeInput(String(raw.username || clean)).toLowerCase(),
+        passwordHash: String(raw.passwordHash),
+        parentTenantUuid: sanitizeCliToken(String(raw.parentTenantUuid), 'parent'),
+        branchId: sanitizeCliToken(String(raw.branchId), 'branch'),
+        branchName: sanitizeInput(String(raw.branchName || clean)),
+        status: raw.status === 'paused' ? 'paused' : 'active',
+        expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
+        createdAt: String(raw.createdAt || new Date().toISOString()),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      subReseller: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudPutSubReseller(
+  record: SubResellerAuthRecord
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanUser = sanitizeInput(record.username).toLowerCase();
+  const payload: SubResellerAuthRecord = {
+    ...record,
+    username: cleanUser,
+    parentTenantUuid: sanitizeCliToken(record.parentTenantUuid, 'parent'),
+    branchId: sanitizeCliToken(record.branchId, 'branch'),
+    branchName: sanitizeInput(record.branchName) || cleanUser,
+    status: record.status === 'paused' ? 'paused' : 'active',
+  };
+  try {
+    const res = await fetchWithTimeout(getSubResellerEndpoint(cleanUser), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudPatchSubReseller(
+  usernameLower: string,
+  patch: Partial<SubResellerAuthRecord>
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(getSubResellerEndpoint(usernameLower), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: string): RadiusSubBranch | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const branchId = sanitizeCliToken(String(raw.branchId || fallbackBranchId), fallbackBranchId);
+  const parentTenantUuid = sanitizeCliToken(String(raw.parentTenantUuid || ''), 'parent');
+  return {
+    branchId,
+    parentTenantUuid,
+    branchName: sanitizeInput(String(raw.branchName || branchId)),
+    username: sanitizeInput(String(raw.username || branchId)).toLowerCase(),
+    status: raw.status === 'paused' ? 'paused' : 'active',
+    bound_router_serial:
+      typeof raw.bound_router_serial === 'string' && raw.bound_router_serial.trim()
+        ? raw.bound_router_serial.trim()
+        : undefined,
+    createdAt: String(raw.createdAt || new Date().toISOString()),
+    setup: raw.setup
+      ? {
+          linked: Boolean(raw.setup.linked),
+          linkedRouterId: raw.setup.linkedRouterId,
+          linkedAt: raw.setup.linkedAt,
+          bruteForceShield: Boolean(raw.setup.bruteForceShield),
+          boundRouterSerial: raw.setup.boundRouterSerial,
+        }
+      : { linked: false, bruteForceShield: false },
+    plans: Array.isArray(raw.plans) ? raw.plans : [],
+    vouchers: Array.isArray(raw.vouchers) ? raw.vouchers : [],
+    subscribers: Array.isArray(raw.subscribers) ? raw.subscribers : [],
+    resellers: Array.isArray(raw.resellers) ? raw.resellers : [],
+    sessions: Array.isArray(raw.sessions) ? raw.sessions : [],
+    cardDesign: raw.cardDesign,
+    cards: raw.cards && typeof raw.cards === 'object' && !Array.isArray(raw.cards) ? raw.cards : undefined,
+  };
+}
+
+export async function cloudFetchAllBranches(parentTenantUuid: string): Promise<{
+  ok: boolean;
+  branches: RadiusSubBranch[];
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${getRadiusTenantCloudBase(parentTenantUuid)}/branches.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, branches: [], error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, Partial<RadiusSubBranch>> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, branches: [] };
+    }
+    const branches: RadiusSubBranch[] = [];
+    for (const [key, val] of Object.entries(raw)) {
+      const normalized = normalizeBranchRecord(val, key);
+      if (normalized) {
+        branches.push({
+          ...normalized,
+          parentTenantUuid: normalized.parentTenantUuid || sanitizeCliToken(parentTenantUuid, 'parent'),
+        });
+      }
+    }
+    branches.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return { ok: true, branches };
+  } catch (err) {
+    return {
+      ok: false,
+      branches: [],
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudFetchBranchData(
+  parentTenantUuid: string,
+  branchId: string
+): Promise<{
+  ok: boolean;
+  branch: RadiusSubBranch | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${getRadiusBranchCloudBase(parentTenantUuid, branchId)}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, branch: null, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<RadiusSubBranch> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, branch: null };
+    }
+    return { ok: true, branch: normalizeBranchRecord(raw, branchId) };
+  } catch (err) {
+    return {
+      ok: false,
+      branch: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudPutBranch(
+  parentTenantUuid: string,
+  branch: RadiusSubBranch
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${getRadiusBranchCloudBase(parentTenantUuid, branch.branchId)}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(branch),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudPatchBranch(
+  parentTenantUuid: string,
+  branchId: string,
+  patch: Partial<RadiusSubBranch>
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(`${getRadiusBranchCloudBase(parentTenantUuid, branchId)}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudSaveBranchRadiusSection<K extends keyof RadiusTenantData>(
+  parentTenantUuid: string,
+  branchId: string,
+  section: K,
+  value: RadiusTenantData[K]
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getRadiusBranchCloudBase(parentTenantUuid, branchId)}/${encodeURIComponent(String(section))}.json`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudFetchBranchBoundRouterSerial(
+  parentTenantUuid: string,
+  branchId: string
+): Promise<{ ok: boolean; boundSerial: string | null; error?: string }> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getRadiusBranchCloudBase(parentTenantUuid, branchId)}/bound_router_serial.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!res.ok) {
+      return { ok: false, boundSerial: null, error: `HTTP ${res.status}` };
+    }
+    return { ok: true, boundSerial: normalizeSerialValue(await res.json()) };
+  } catch (err) {
+    return {
+      ok: false,
+      boundSerial: null,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudBindBranchRouterSerialIfUnbound(
+  parentTenantUuid: string,
+  branchId: string,
+  serialNumber: string
+): Promise<{
+  ok: boolean;
+  conflict?: boolean;
+  boundSerial?: string;
+  attemptedSerial?: string;
+  error?: string;
+}> {
+  const cleanSerial = normalizeSerialValue(serialNumber);
+  if (!cleanSerial) {
+    return { ok: false, error: 'Invalid or empty router serial number' };
+  }
+  try {
+    const existingRes = await cloudFetchBranchBoundRouterSerial(parentTenantUuid, branchId);
+    if (!existingRes.ok) {
+      return { ok: false, error: existingRes.error || 'Failed to check branch serial' };
+    }
+    if (
+      existingRes.boundSerial &&
+      existingRes.boundSerial.toLowerCase() !== cleanSerial.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        boundSerial: existingRes.boundSerial,
+        attemptedSerial: cleanSerial,
+      };
+    }
+    const patchBody = JSON.stringify({
+      bound_router_serial: cleanSerial,
+      serialUpdatedAt: Date.now(),
+    });
+    const res = await fetchWithTimeout(`${getRadiusBranchCloudBase(parentTenantUuid, branchId)}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: patchBody,
+    });
+    return res.ok ? { ok: true, boundSerial: cleanSerial } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export interface BranchLiveRouterStatus {
+  online: boolean;
+  routerId: string | null;
+  serialNumber: string | null;
+  board: string | null;
+  lastHeartbeatMs: number | null;
+}
+
+export async function cloudFetchBranchLiveStatus(
+  branchId: string,
+  nowMs: number = Date.now()
+): Promise<{ ok: boolean; status: BranchLiveRouterStatus; error?: string }> {
+  const safeBranch = sanitizeCliToken(branchId, 'branch');
+  const empty: BranchLiveRouterStatus = {
+    online: false,
+    routerId: null,
+    serialNumber: null,
+    board: null,
+    lastHeartbeatMs: null,
+  };
+  try {
+    const res = await fetchWithTimeout(
+      `${FIREBASE_RTDB_URL}/routers/${encodeURIComponent(safeBranch)}.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!res.ok) {
+      return { ok: false, status: empty, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Record<string, Record<string, unknown>> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, status: empty };
+    }
+
+    let best: BranchLiveRouterStatus = empty;
+    for (const [routerId, node] of Object.entries(raw)) {
+      if (!node || typeof node !== 'object') continue;
+      const telemetry =
+        node.telemetry && typeof node.telemetry === 'object'
+          ? (node.telemetry as Partial<RouterCloudTelemetry> & { serial?: string })
+          : null;
+      const ts = typeof telemetry?.timestamp === 'number' ? telemetry.timestamp : 0;
+      const serialCandidate =
+        normalizeSerialValue(node.serial) ||
+        normalizeSerialValue(telemetry?.serialNumber) ||
+        normalizeSerialValue(telemetry?.serial);
+      const boardCandidate =
+        typeof telemetry?.board === 'string' && telemetry.board.trim() ? telemetry.board.trim() : null;
+      const online = isTelemetryFresh(telemetry, nowMs, 60_000);
+
+      if (
+        !best.routerId ||
+        (online && !best.online) ||
+        ts > (best.lastHeartbeatMs || 0)
+      ) {
+        best = {
+          online,
+          routerId,
+          serialNumber: serialCandidate,
+          board: boardCandidate,
+          lastHeartbeatMs: ts || null,
+        };
+      }
+    }
+    return { ok: true, status: best };
+  } catch (err) {
+    return {
+      ok: false,
+      status: empty,
       error: err instanceof Error ? err.message : 'Network error',
     };
   }

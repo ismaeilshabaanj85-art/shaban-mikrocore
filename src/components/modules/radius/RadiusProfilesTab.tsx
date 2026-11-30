@@ -21,18 +21,25 @@ import {
   computePlanRateLimitString,
   formatRadiusDurationLabel,
 } from '../../../engine/radiusEngine';
+import { BranchTaggedPlan } from '../../../engine/branchEngine';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
 interface RadiusProfilesTabProps {
   lang: Language;
-  plans: RadiusPlan[];
+  plans: BranchTaggedPlan[];
   onSavePlans: (plans: RadiusPlan[]) => void;
+  branchFilterBar?: React.ReactNode;
+  onUpsertPlan?: (plan: RadiusPlan, isEdit: boolean, targetBranchId?: string) => void;
+  onDeleteTaggedPlan?: (plan: BranchTaggedPlan) => void;
 }
 
 export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
   lang,
   plans,
   onSavePlans,
+  branchFilterBar,
+  onUpsertPlan,
+  onDeleteTaggedPlan,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -137,10 +144,15 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
         plans.find((p) => p.id === editingId)?.createdAt || new Date().toISOString(),
     };
 
-    const next = editingId
-      ? plans.map((p) => (p.id === editingId ? plan : p))
-      : [plan, ...plans];
-    onSavePlans(next);
+    if (onUpsertPlan) {
+      const existingPlan = editingId ? plans.find((p) => p.id === editingId) : undefined;
+      onUpsertPlan(plan, Boolean(editingId), existingPlan?.branchId);
+    } else {
+      const next = editingId
+        ? plans.map((p) => (p.id === editingId ? plan : p))
+        : [plan, ...plans];
+      onSavePlans(next);
+    }
     setFormNotice(
       editingId
         ? lang === 'ar'
@@ -154,7 +166,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
     setTimeout(() => setFormNotice(''), 3500);
   };
 
-  const handleEdit = (p: RadiusPlan) => {
+  const handleEdit = (p: BranchTaggedPlan) => {
     setEditingId(p.id);
     setName(p.name);
     setServiceMode(p.serviceMode);
@@ -182,8 +194,12 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
     }
   };
 
-  const handleDelete = (id: string) => {
-    onSavePlans(plans.filter((p) => p.id !== id));
+  const handleDelete = (plan: BranchTaggedPlan) => {
+    if (onDeleteTaggedPlan) {
+      onDeleteTaggedPlan(plan);
+    } else {
+      onSavePlans(plans.filter((p) => p.id !== plan.id));
+    }
   };
 
   const serviceModeBadge = (mode: RadiusServiceMode) => {
@@ -595,6 +611,8 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
       </form>
 
       {/* Created Profiles Grid */}
+      {branchFilterBar}
+
       <div className="noc-glass rounded-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-cyan-500/20 px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -614,9 +632,9 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 p-4">
-            {plans.map((p) => (
+            {plans.map((p, idx) => (
               <div
-                key={p.id}
+                key={`${p.branchId || 'root'}_${p.id}_${idx}`}
                 className="rounded-2xl border border-slate-800 bg-[#050A18]/80 p-4 space-y-2.5 hover:border-indigo-400/40 transition"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -627,6 +645,11 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                     <p className="mt-0.5 text-[11px] font-semibold text-indigo-300">
                       {serviceModeBadge(p.serviceMode)}
                     </p>
+                    {p.branchName && (
+                      <span className="mt-1 inline-block rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                        {p.branchName}
+                      </span>
+                    )}
                   </div>
                   <span className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-xs font-extrabold text-emerald-300 tabular-nums shrink-0">
                     {p.price} {p.currency}
@@ -697,7 +720,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(p.id)}
+                    onClick={() => handleDelete(p)}
                     aria-label={`Delete profile ${p.name}`}
                     className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
                   >
