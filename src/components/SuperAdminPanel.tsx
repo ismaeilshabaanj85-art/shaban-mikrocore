@@ -46,6 +46,7 @@ import {
   cloudSyncTenantSubscriptionStatus,
   cloudUpdateAdminCredentials,
   computeSubscriptionDisplayStatus,
+  sanitizeFirebasePathKey,
 } from '../utils/firebaseCloud';
 import {
   appendAuditLog,
@@ -440,7 +441,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
       let cloudOk = true;
       if (updatedAccount) {
-        if (prevAccount && prevAccount.username.toLowerCase() !== cleanUser) {
+        if (
+          prevAccount &&
+          sanitizeFirebasePathKey(prevAccount.username.toLowerCase(), 'user') !==
+            sanitizeFirebasePathKey(cleanUser, 'user')
+        ) {
           await cloudDeleteTenant(prevAccount.username);
         }
         const resolvedSubStatus = computeSubscriptionDisplayStatus(updatedAccount, todayYmd);

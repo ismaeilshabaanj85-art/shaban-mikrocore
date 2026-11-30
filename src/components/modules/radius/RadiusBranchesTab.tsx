@@ -110,13 +110,13 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
       return;
     }
 
-    if (cleanUser.length < 3 || !/^[a-z0-9._-]+$/.test(cleanUser)) {
+    if (cleanUser.length < 3) {
       setNotice({
         ok: false,
         text:
           lang === 'ar'
-            ? 'اسم المستخدم يجب أن يحتوي على 3 أحرف إنجليزية أو أرقام على الأقل بدون مسافات.'
-            : 'Username must be at least 3 valid alphanumeric/._- characters.',
+            ? 'اسم المستخدم يجب أن يتكون من 3 أحرف على الأقل.'
+            : 'Username must be at least 3 characters.',
       });
       return;
     }

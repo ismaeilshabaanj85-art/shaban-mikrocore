@@ -54,6 +54,7 @@ import {
   isTelemetryFresh,
   parseRouterOsPingMs,
   parseTelemetryNumber,
+  sanitizeFirebasePathKey,
   toCloudTenantRecord,
   validateTenantLoginState,
   verifyAdminCredentialsAgainstRecord,
@@ -1236,6 +1237,225 @@ test('Super Admin tenant persistence writes /users/{uid} + /tenants/{uid}, prese
     const lookupDeleted = await cloudFetchTenant('std_user');
     assert.equal(lookupDeleted.ok, true);
     assert.equal(lookupDeleted.tenant, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sanitizeFirebasePathKey and tenant/sub-reseller RTDB helpers support dots, spaces, Arabic, and special symbols while preserving exact username', async () => {
+  const originalFetch = globalThis.fetch;
+  const usersStore: Record<string, Record<string, unknown>> = {};
+  const tenantsStore: Record<string, Record<string, unknown>> = {};
+  const subResellersStore: Record<string, Record<string, unknown>> = {};
+  const requestedKeys: string[] = [];
+
+  // Unit checks for sanitizeFirebasePathKey
+  assert.equal(sanitizeFirebasePathKey('ali.shaban'), 'ali_shaban');
+  assert.equal(sanitizeFirebasePathKey('ali shaban 2026'), 'ali_shaban_2026');
+  assert.equal(sanitizeFirebasePathKey('أحمد.الشبكة 1'), 'أحمد_الشبكة_1');
+  assert.equal(sanitizeFirebasePathKey('net#1$[test]/v2\\x'), 'net_1_test_v2_x');
+  assert.equal(/[.$#[\]/\\\s]/.test(sanitizeFirebasePathKey('a.b#c$d[e]/f g')), false);
+
+  const assertValidRtdbKey = (key: string) => {
+    assert.equal(/[.$#[\]/\\\s\u0000-\u001f\u007f]/.test(key), false, `Forbidden char in RTDB key: ${key}`);
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    if (url === `${FIREBASE_RTDB_URL}/tenants.json` && method === 'GET') {
+      return jsonRes(tenantsStore);
+    }
+    if (url === `${FIREBASE_RTDB_URL}/users.json` && method === 'GET') {
+      return jsonRes(usersStore);
+    }
+    if (url === `${FIREBASE_RTDB_URL}/sub_resellers.json` && method === 'GET') {
+      return jsonRes(subResellersStore);
+    }
+
+    const userMatch = url.match(/\/users\/([^/]+)\.json$/);
+    if (userMatch) {
+      const key = decodeURIComponent(userMatch[1]);
+      assertValidRtdbKey(key);
+      requestedKeys.push(`/users/${key}`);
+      if (method === 'PATCH') {
+        usersStore[key] = { ...(usersStore[key] || {}), ...JSON.parse(String(init?.body || '{}')) };
+        return jsonRes(usersStore[key]);
+      }
+      if (method === 'PUT') {
+        usersStore[key] = JSON.parse(String(init?.body || '{}'));
+        return jsonRes(usersStore[key]);
+      }
+      if (method === 'DELETE') {
+        delete usersStore[key];
+        return jsonRes(null);
+      }
+      if (method === 'GET') return jsonRes(usersStore[key] ?? null);
+    }
+
+    const tenantMatch = url.match(/\/tenants\/([^/]+)\.json$/);
+    if (tenantMatch) {
+      const key = decodeURIComponent(tenantMatch[1]);
+      assertValidRtdbKey(key);
+      requestedKeys.push(`/tenants/${key}`);
+      if (method === 'PUT') {
+        tenantsStore[key] = JSON.parse(String(init?.body || '{}'));
+        return jsonRes(tenantsStore[key]);
+      }
+      if (method === 'PATCH') {
+        tenantsStore[key] = { ...(tenantsStore[key] || {}), ...JSON.parse(String(init?.body || '{}')) };
+        return jsonRes(tenantsStore[key]);
+      }
+      if (method === 'DELETE') {
+        delete tenantsStore[key];
+        return jsonRes(null);
+      }
+      if (method === 'GET') return jsonRes(tenantsStore[key] ?? null);
+    }
+
+    const subMatch = url.match(/\/sub_resellers\/([^/]+)\.json$/);
+    if (subMatch) {
+      const key = decodeURIComponent(subMatch[1]);
+      assertValidRtdbKey(key);
+      requestedKeys.push(`/sub_resellers/${key}`);
+      if (method === 'PUT') {
+        subResellersStore[key] = JSON.parse(String(init?.body || '{}'));
+        return jsonRes(subResellersStore[key]);
+      }
+      if (method === 'PATCH') {
+        subResellersStore[key] = { ...(subResellersStore[key] || {}), ...JSON.parse(String(init?.body || '{}')) };
+        return jsonRes(subResellersStore[key]);
+      }
+      if (method === 'GET') return jsonRes(subResellersStore[key] ?? null);
+    }
+
+    const radiusMatch = url.match(/\/radius_data\/([^/]+)\.json$/);
+    if (radiusMatch && method === 'DELETE') {
+      return jsonRes(null);
+    }
+
+    return jsonRes(null, 404);
+  }) as typeof fetch;
+
+  try {
+    const passHash = await sha256Hex('Pass#2026');
+    const specialTenants: CustomerAccount[] = [
+      {
+        id: 't-dot',
+        tenantUuid: 'uuid.with.dots',
+        username: 'Ali.Shaban',
+        passwordHash: passHash,
+        customerName: 'شبكة علي',
+        maxRouters: 5,
+        expiryDate: '2027-12-31',
+        status: 'active',
+        accountType: 'standard',
+        createdAt: '2026-11-30T00:00:00.000Z',
+      },
+      {
+        id: 't-ar',
+        tenantUuid: '33333333-3333-4333-8333-333333333333',
+        username: 'أحمد.نت 2026',
+        passwordHash: passHash,
+        customerName: 'شبكة أحمد',
+        maxRouters: 8,
+        expiryDate: '2027-12-31',
+        status: 'active',
+        accountType: 'reseller',
+        createdAt: '2026-11-30T01:00:00.000Z',
+      },
+      {
+        id: 't-sym',
+        tenantUuid: '44444444-4444-4444-8444-444444444444',
+        username: 'net#1$[core]/v2',
+        passwordHash: passHash,
+        customerName: 'Core Sym',
+        maxRouters: 3,
+        expiryDate: '2027-12-31',
+        status: 'active',
+        accountType: 'standard',
+        createdAt: '2026-11-30T02:00:00.000Z',
+      },
+    ];
+
+    for (const acc of specialTenants) {
+      const res = await cloudPutTenant(acc);
+      assert.equal(res.ok, true);
+    }
+
+    // Saved keys are sanitized, while exact `username` inside each record is preserved
+    assert.equal(usersStore['uuid_with_dots']?.username, 'ali.shaban');
+    assert.equal(tenantsStore['ali_shaban']?.username, 'ali.shaban');
+    assert.equal(tenantsStore['أحمد_نت_2026']?.username, 'أحمد.نت 2026');
+    assert.equal(tenantsStore['net_1_core_v2']?.username, 'net#1$[core]/v2');
+
+    // Login lookups match exact preserved username
+    const fetchDot = await cloudFetchTenant('ali.shaban');
+    assert.equal(fetchDot.ok, true);
+    assert.equal(fetchDot.tenant?.username, 'ali.shaban');
+
+    const fetchAr = await cloudFetchTenant('أحمد.نت 2026');
+    assert.equal(fetchAr.ok, true);
+    assert.equal(fetchAr.tenant?.username, 'أحمد.نت 2026');
+    assert.equal(fetchAr.tenant?.accountType, 'reseller');
+
+    const fetchSym = await cloudFetchTenant('net#1$[core]/v2');
+    assert.equal(fetchSym.ok, true);
+    assert.equal(fetchSym.tenant?.username, 'net#1$[core]/v2');
+
+    // Collision guard: querying 'ali_shaban' must NOT falsely return 'ali.shaban'
+    const fetchColliding = await cloudFetchTenant('ali_shaban');
+    assert.equal(fetchColliding.ok, true);
+    assert.equal(fetchColliding.tenant, null);
+
+    // Sub-Reseller with dots, spaces, Arabic, and special symbols
+    const subPutAr = await cloudPutSubReseller({
+      username: 'فرع.الشمال 1',
+      passwordHash: passHash,
+      parentTenantUuid: '33333333-3333-4333-8333-333333333333',
+      branchId: 'br_ar_1',
+      branchName: 'فرع الشمال',
+      status: 'active',
+      createdAt: '2026-11-30T03:00:00.000Z',
+    });
+    assert.equal(subPutAr.ok, true);
+    assert.equal(subResellersStore['فرع_الشمال_1']?.username, 'فرع.الشمال 1');
+
+    const subPutSym = await cloudPutSubReseller({
+      username: 'sub.user #1$[a]/b',
+      passwordHash: passHash,
+      parentTenantUuid: '33333333-3333-4333-8333-333333333333',
+      branchId: 'br_sym_1',
+      branchName: 'Sym Branch',
+      status: 'active',
+      createdAt: '2026-11-30T04:00:00.000Z',
+    });
+    assert.equal(subPutSym.ok, true);
+    assert.equal(subResellersStore['sub_user_1_a_b']?.username, 'sub.user #1$[a]/b');
+
+    const subFetchAr = await cloudFetchSubReseller('فرع.الشمال 1');
+    assert.equal(subFetchAr.ok, true);
+    assert.equal(subFetchAr.subReseller?.username, 'فرع.الشمال 1');
+
+    const subFetchSym = await cloudFetchSubReseller('sub.user #1$[a]/b');
+    assert.equal(subFetchSym.ok, true);
+    assert.equal(subFetchSym.subReseller?.username, 'sub.user #1$[a]/b');
+
+    // Patch and delete work on sanitized paths
+    const patchSym = await cloudPatchSubReseller('sub.user #1$[a]/b', { status: 'paused' });
+    assert.equal(patchSym.ok, true);
+    assert.equal((await cloudFetchSubReseller('sub.user #1$[a]/b')).subReseller?.status, 'paused');
+
+    const delSym = await cloudDeleteTenant('net#1$[core]/v2', '44444444-4444-4444-8444-444444444444');
+    assert.equal(delSym.ok, true);
+    assert.equal((await cloudFetchTenant('net#1$[core]/v2')).tenant, null);
+    assert.ok(requestedKeys.length > 0);
   } finally {
     globalThis.fetch = originalFetch;
   }

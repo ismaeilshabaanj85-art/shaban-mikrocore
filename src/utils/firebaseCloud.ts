@@ -112,9 +112,22 @@ export function validateTenantLoginState(
   return { ok: true };
 }
 
+/**
+ * Sanitizes a Firebase Realtime Database path key by replacing forbidden characters
+ * (., #, $, [, ], /, \, whitespace, and ASCII control chars) with underscores (_)
+ * while preserving UTF-8 characters (e.g. Arabic) and keeping the exact `username`
+ * field inside the saved record for login matching.
+ */
+export function sanitizeFirebasePathKey(rawKey: string, fallback = 'user'): string {
+  const cleaned = sanitizeInput(String(rawKey || ''))
+    .trim()
+    .replace(/[.$#[\]/\\\s\u0000-\u001f\u007f]+/g, '_');
+  return cleaned || fallback;
+}
+
 function getTenantEndpoint(keyRaw: string): string {
-  const clean = sanitizeInput(keyRaw).toLowerCase();
-  return `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(clean)}.json`;
+  const safeKey = sanitizeFirebasePathKey(String(keyRaw || '').toLowerCase(), 'user');
+  return `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeKey)}.json`;
 }
 
 async function fetchWithTimeout(
@@ -223,9 +236,12 @@ export async function cloudFetchTenant(usernameLower: string): Promise<{
     }
     const raw = (await res.json()) as Partial<CloudTenantRecord> | null;
     if (raw && typeof raw === 'object') {
-      return { ok: true, tenant: fromCloudTenantRecord(raw, clean) };
+      const mapped = fromCloudTenantRecord(raw, clean);
+      if (mapped && mapped.username.toLowerCase() === clean) {
+        return { ok: true, tenant: mapped };
+      }
     }
-    // Fallback: check merged /tenants and /users (in case record was saved by tenantUuid/uid key)
+    // Fallback: check merged /tenants and /users (in case record was saved by tenantUuid/uid key or sanitized-key collision)
     const allRes = await cloudFetchAllTenants();
     if (allRes.ok) {
       const match = allRes.tenants.find((t) => t.username.toLowerCase() === clean) || null;
@@ -245,7 +261,8 @@ export async function cloudPutTenant(
   account: CustomerAccount
 ): Promise<{ ok: boolean; error?: string }> {
   const payload = toCloudTenantRecord(account);
-  const safeUid = sanitizeCliToken(account.tenantUuid, 'tenant');
+  const safeUid = sanitizeFirebasePathKey(sanitizeCliToken(account.tenantUuid, 'tenant'), 'tenant');
+  const safeUserKey = sanitizeFirebasePathKey(payload.username, 'user');
   const body = JSON.stringify(payload);
   try {
     const requests: Promise<Response>[] = [
@@ -265,8 +282,8 @@ export async function cloudPutTenant(
         }
       ),
     ];
-    // Maintain username-keyed index at /tenants/{username}.json for fast login lookup
-    if (payload.username && payload.username !== safeUid.toLowerCase()) {
+    // Maintain sanitized username-keyed index at /tenants/{sanitizedKey}.json for fast login lookup
+    if (payload.username && safeUserKey.toLowerCase() !== safeUid.toLowerCase()) {
       requests.push(
         fetchWithTimeout(getTenantEndpoint(payload.username), {
           method: 'PUT',
@@ -293,6 +310,7 @@ export async function cloudPatchTenant(
   try {
     const requests: Promise<Response>[] = [];
     const cleanUser = sanitizeInput(usernameLower).toLowerCase();
+    const safeUserKey = cleanUser ? sanitizeFirebasePathKey(cleanUser, 'user') : '';
     if (cleanUser) {
       requests.push(
         fetchWithTimeout(getTenantEndpoint(cleanUser), {
@@ -303,7 +321,7 @@ export async function cloudPatchTenant(
       );
     }
     if (tenantUuid) {
-      const safeUid = sanitizeCliToken(tenantUuid, 'tenant');
+      const safeUid = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
       requests.push(
         fetchWithTimeout(getTenantUserCloudUrl(safeUid), {
           method: 'PATCH',
@@ -311,7 +329,7 @@ export async function cloudPatchTenant(
           body,
         })
       );
-      if (safeUid.toLowerCase() !== cleanUser) {
+      if (safeUid.toLowerCase() !== safeUserKey.toLowerCase()) {
         requests.push(
           fetchWithTimeout(
             `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}.json`,
@@ -339,10 +357,11 @@ export async function cloudDeleteTenant(
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const cleanUser = sanitizeInput(usernameLower).toLowerCase();
+    const safeUserKey = cleanUser ? sanitizeFirebasePathKey(cleanUser, 'user') : '';
     const requests: Promise<Response>[] = [];
 
     if (tenantUuid) {
-      const safeUid = sanitizeCliToken(tenantUuid, 'tenant');
+      const safeUid = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
       requests.push(
         fetchWithTimeout(`${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeUid)}.json`, {
           method: 'DELETE',
@@ -354,7 +373,7 @@ export async function cloudDeleteTenant(
           method: 'DELETE',
         })
       );
-      if (cleanUser && cleanUser !== safeUid.toLowerCase()) {
+      if (cleanUser && safeUserKey.toLowerCase() !== safeUid.toLowerCase()) {
         requests.push(
           fetchWithTimeout(getTenantEndpoint(cleanUser), {
             method: 'DELETE',
@@ -1251,7 +1270,7 @@ export interface TenantVpnRecord {
 }
 
 export function getTenantUserCloudUrl(tenantUuid: string): string {
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   return `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}.json`;
 }
 
@@ -1416,7 +1435,7 @@ export async function cloudSaveTenantWgPublicKey(
   tenantUuid: string,
   wgPublicKey: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   const trimmed = (wgPublicKey || '').trim();
   if (!trimmed) return { ok: false, error: 'Empty wgPublicKey' };
   try {
@@ -1505,7 +1524,7 @@ export async function cloudFetchRouterSerial(
 export async function cloudFetchBoundRouterSerial(
   tenantUuid: string
 ): Promise<{ ok: boolean; boundSerial: string | null; error?: string }> {
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   try {
     const userRes = await fetchWithTimeout(
       `${FIREBASE_RTDB_URL}/users/${encodeURIComponent(safeTenant)}/bound_router_serial.json`,
@@ -1554,7 +1573,7 @@ export async function cloudBindRouterSerialIfUnbound(
   if (!cleanSerial) {
     return { ok: false, error: 'Invalid or empty router serial number' };
   }
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
 
   try {
     const existingRes = await cloudFetchBoundRouterSerial(safeTenant);
@@ -1613,7 +1632,7 @@ export async function cloudBindRouterSerialIfUnbound(
 export async function cloudResetBoundRouterSerial(
   tenantUuid: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   try {
     const [uRes, rRes] = await Promise.all([
       fetchWithTimeout(
@@ -1703,7 +1722,7 @@ export async function cloudSyncTenantSubscriptionStatus(
   subscriptionStatus: 'active' | 'expired' | 'suspended',
   expiryDate: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const safeTenant = sanitizeCliToken(tenantUuid, 'tenant');
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   const body = JSON.stringify({
     subscriptionStatus,
     subscriptionExpiryDate: expiryDate,
@@ -2014,14 +2033,36 @@ export async function cloudClearAdminRateLimit(): Promise<{ ok: boolean; error?:
 // === Master Reseller & Sub-Branch RTDB Helpers ===
 
 function getSubResellerEndpoint(usernameLower: string): string {
-  const clean = sanitizeInput(usernameLower).toLowerCase();
-  return `${FIREBASE_RTDB_URL}/sub_resellers/${encodeURIComponent(clean)}.json`;
+  const safeKey = sanitizeFirebasePathKey(String(usernameLower || '').toLowerCase(), 'sub_reseller');
+  return `${FIREBASE_RTDB_URL}/sub_resellers/${encodeURIComponent(safeKey)}.json`;
 }
 
 export function getRadiusBranchCloudBase(parentTenantUuid: string, branchId: string): string {
-  const safeParent = sanitizeCliToken(parentTenantUuid, 'parent');
-  const safeBranch = sanitizeCliToken(branchId, 'branch');
+  const safeParent = sanitizeFirebasePathKey(sanitizeCliToken(parentTenantUuid, 'parent'), 'parent');
+  const safeBranch = sanitizeFirebasePathKey(sanitizeCliToken(branchId, 'branch'), 'branch');
   return `${getRadiusTenantCloudBase(safeParent)}/branches/${encodeURIComponent(safeBranch)}`;
+}
+
+function mapSubResellerRecord(
+  raw: Partial<SubResellerAuthRecord>,
+  fallbackUsername: string
+): SubResellerAuthRecord | null {
+  if (!raw || typeof raw !== 'object' || !raw.passwordHash || !raw.parentTenantUuid || !raw.branchId) {
+    return null;
+  }
+  return {
+    username: sanitizeInput(String(raw.username || fallbackUsername)).toLowerCase(),
+    passwordHash: String(raw.passwordHash),
+    parentTenantUuid: sanitizeFirebasePathKey(
+      sanitizeCliToken(String(raw.parentTenantUuid), 'parent'),
+      'parent'
+    ),
+    branchId: sanitizeFirebasePathKey(sanitizeCliToken(String(raw.branchId), 'branch'), 'branch'),
+    branchName: sanitizeInput(String(raw.branchName || fallbackUsername)),
+    status: raw.status === 'paused' ? 'paused' : 'active',
+    expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
+    createdAt: String(raw.createdAt || new Date().toISOString()),
+  };
 }
 
 export async function cloudFetchSubReseller(usernameLower: string): Promise<{
@@ -2040,22 +2081,33 @@ export async function cloudFetchSubReseller(usernameLower: string): Promise<{
       return { ok: false, subReseller: null, error: `HTTP ${res.status}` };
     }
     const raw = (await res.json()) as Partial<SubResellerAuthRecord> | null;
-    if (!raw || typeof raw !== 'object' || !raw.passwordHash || !raw.parentTenantUuid || !raw.branchId) {
-      return { ok: true, subReseller: null };
+    const direct = raw ? mapSubResellerRecord(raw, clean) : null;
+    if (direct && direct.username === clean) {
+      return { ok: true, subReseller: direct };
     }
-    return {
-      ok: true,
-      subReseller: {
-        username: sanitizeInput(String(raw.username || clean)).toLowerCase(),
-        passwordHash: String(raw.passwordHash),
-        parentTenantUuid: sanitizeCliToken(String(raw.parentTenantUuid), 'parent'),
-        branchId: sanitizeCliToken(String(raw.branchId), 'branch'),
-        branchName: sanitizeInput(String(raw.branchName || clean)),
-        status: raw.status === 'paused' ? 'paused' : 'active',
-        expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
-        createdAt: String(raw.createdAt || new Date().toISOString()),
-      },
-    };
+    if (direct && direct.username !== clean) {
+      // Sanitized key collision with another username: fallback scan /sub_resellers.json for exact match
+      try {
+        const allRes = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/sub_resellers.json`, {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (allRes.ok) {
+          const allRaw = (await allRes.json()) as Record<string, Partial<SubResellerAuthRecord>> | null;
+          if (allRaw && typeof allRaw === 'object') {
+            for (const [k, val] of Object.entries(allRaw)) {
+              const candidate = val ? mapSubResellerRecord(val, k) : null;
+              if (candidate && candidate.username === clean) {
+                return { ok: true, subReseller: candidate };
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore fallback scan failure
+      }
+    }
+    return { ok: true, subReseller: null };
   } catch (err) {
     return {
       ok: false,
@@ -2072,8 +2124,11 @@ export async function cloudPutSubReseller(
   const payload: SubResellerAuthRecord = {
     ...record,
     username: cleanUser,
-    parentTenantUuid: sanitizeCliToken(record.parentTenantUuid, 'parent'),
-    branchId: sanitizeCliToken(record.branchId, 'branch'),
+    parentTenantUuid: sanitizeFirebasePathKey(
+      sanitizeCliToken(record.parentTenantUuid, 'parent'),
+      'parent'
+    ),
+    branchId: sanitizeFirebasePathKey(sanitizeCliToken(record.branchId, 'branch'), 'branch'),
     branchName: sanitizeInput(record.branchName) || cleanUser,
     status: record.status === 'paused' ? 'paused' : 'active',
   };
@@ -2093,8 +2148,9 @@ export async function cloudPatchSubReseller(
   usernameLower: string,
   patch: Partial<SubResellerAuthRecord>
 ): Promise<{ ok: boolean; error?: string }> {
+  const cleanUser = sanitizeInput(usernameLower).toLowerCase();
   try {
-    const res = await fetchWithTimeout(getSubResellerEndpoint(usernameLower), {
+    const res = await fetchWithTimeout(getSubResellerEndpoint(cleanUser), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
