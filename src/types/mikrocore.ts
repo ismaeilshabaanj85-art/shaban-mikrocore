@@ -558,6 +558,7 @@ export interface RadiusVoucher {
   firstLoginAt?: string;
   expiresAt?: string;
   createdAt: string;
+  branchId?: string;
 }
 
 export interface RadiusPppoeSubscriber {
@@ -665,6 +666,7 @@ export interface RadiusBackupCardRow {
   remaining_data_bytes: number;
   expiration_date: string;
   created_at: string;
+  branchId?: string;
 }
 
 export interface RadiusCloudCardRecord extends RadiusBackupCardRow {
@@ -673,6 +675,7 @@ export interface RadiusCloudCardRecord extends RadiusBackupCardRow {
   price?: number;
   currency?: CurrencyCode;
   paymentType?: 'cash' | 'debt';
+  branchId?: string;
   updatedAt: number;
 }
 

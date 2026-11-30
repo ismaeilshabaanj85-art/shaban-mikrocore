@@ -956,6 +956,19 @@ const KNOWN_HEADER_TOKENS = new Set([
   'الكود',
   'كلمةالمرور',
   'الباقة',
+  'branch',
+  'branchname',
+  'branchid',
+  'subbranch',
+  'comment',
+  'comments',
+  'note',
+  'notes',
+  'الفرع',
+  'اسمالفرع',
+  'الشبكةالفرعية',
+  'ملاحظات',
+  'تعليق',
 ]);
 
 function normalizeHeaderKey(raw: string): string {
@@ -997,7 +1010,7 @@ export function parseDmaDelimitedText(text: string): Record<string, string>[] {
   }
 
   // Headerless DMA / voucher list fallback:
-  // Supports: "CODE" OR "USER,PASS,PACKAGE,TIME,DATA,EXPIRY" OR "USER:PASS"
+  // Supports: "CODE" OR "USER,PASS,PACKAGE,TIME,DATA,EXPIRY[,BRANCH]" OR "USER:PASS"
   return lines.map((line) => {
     const lineDelim = detectDelimiter(line);
     const cells = lineDelim === ',' && !line.includes(',') ? [line] : splitDelimitedLine(line, lineDelim);
@@ -1008,6 +1021,7 @@ export function parseDmaDelimitedText(text: string): Record<string, string>[] {
       remaining_time_seconds: cells[3] || '',
       remaining_data_bytes: cells[4] || '',
       expiration_date: cells[5] || '',
+      ...(cells[6] ? { branch: cells[6] } : {}),
     };
   });
 }

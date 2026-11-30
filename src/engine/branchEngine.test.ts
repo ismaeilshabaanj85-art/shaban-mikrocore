@@ -8,7 +8,10 @@ import {
   computeBranchStats,
   createCleanBranchRadiusData,
   isBranchRouterOnline,
+  matchBranchFromImportRow,
+  routeImportedCardsToBranches,
 } from './branchEngine';
+import { normalizeImportedCardRows, parseDmaDelimitedText } from './radiusEngine';
 import { RadiusPlan, RadiusSubBranch, RadiusVoucher } from '../types/mikrocore';
 
 const samplePlan: RadiusPlan = {
@@ -206,4 +209,111 @@ test('buildBranchOneLineConnectorScript binds Cloud Agent, Cloud RADIUS 204.152.
   assert.ok(script.includes('/routers/br_uuid_99/router_sandbox_1/telemetry.json'));
   assert.ok(script.includes('204.152.220.44'));
   assert.ok(script.includes('/radius_data/master-uuid-1/branches/br_uuid_99/bound_router_serial.json'));
+});
+
+test('matchBranchFromImportRow matches exact branchName, @username, branchId, and longest comment substring', () => {
+  const candidates = [
+    { branchId: 'br_north_1', branchName: 'فرع الشمال', username: 'north_sub' },
+    { branchId: 'br_north_2', branchName: 'فرع الشمال 2', username: 'north2_sub' },
+    { branchId: 'br_south_1', branchName: 'South Tower', username: 'south_reseller' },
+  ];
+
+  assert.equal(
+    matchBranchFromImportRow({ username: 'U1', branch: 'فرع الشمال' }, candidates)?.branchId,
+    'br_north_1'
+  );
+  assert.equal(
+    matchBranchFromImportRow({ username: 'U2', comment: 'Imported from @south_reseller batch' }, candidates)?.branchId,
+    'br_south_1'
+  );
+  assert.equal(
+    matchBranchFromImportRow({ username: 'U3', notes: 'دفعة بطاقات فرع الشمال 2 لشهر 11' }, candidates)?.branchId,
+    'br_north_2'
+  );
+  assert.equal(
+    matchBranchFromImportRow({ username: 'U4', branch_id: 'br_south_1' }, candidates)?.branchId,
+    'br_south_1'
+  );
+  assert.equal(matchBranchFromImportRow({ username: 'U5', comment: 'General main pool' }, candidates), null);
+});
+
+test('routeImportedCardsToBranches auto-routes CSV/Excel rows by branch/comment and falls back to selected target', () => {
+  const branches = [
+    { branchId: 'br_north', branchName: 'فرع الشمال', username: 'north_sub' },
+    { branchId: 'br_east', branchName: 'فرع الشرق', username: 'east_sub' },
+  ];
+
+  const csv = [
+    'username,password,package,comment',
+    'CARD-N1,1111,Gold-8M,فرع الشمال',
+    'CARD-E1,2222,Gold-8M,Batch for @east_sub',
+    'CARD-M1,3333,Gold-8M,Unassigned card',
+  ].join('\n');
+
+  const rawRows = parseDmaDelimitedText(csv);
+  const normalized = normalizeImportedCardRows({ rawRows, plans: [samplePlan] });
+
+  // Case 1: Dropdown set to 'main' -> matched rows auto-route to branches, unmatched goes to main
+  const routedToMainFallback = routeImportedCardsToBranches({
+    rawRows,
+    normalized,
+    branches,
+    selectedTargetBranchId: 'main',
+  });
+
+  assert.equal(routedToMainFallback.autoMatchedCount, 2);
+  assert.equal(routedToMainFallback.main.vouchers.length, 1);
+  assert.equal(routedToMainFallback.main.vouchers[0].code, 'CARD-M1');
+  assert.equal(routedToMainFallback.main.vouchers[0].branchId, undefined);
+
+  assert.equal(routedToMainFallback.byBranch['br_north']?.vouchers.length, 1);
+  assert.equal(routedToMainFallback.byBranch['br_north']?.vouchers[0].code, 'CARD-N1');
+  assert.equal(routedToMainFallback.byBranch['br_north']?.vouchers[0].branchId, 'br_north');
+  assert.equal(routedToMainFallback.byBranch['br_north']?.cardsMap['CARD-N1']?.branchId, 'br_north');
+  // Sub-branch voucher object should NOT have branchName persisted (clean sub-reseller UI)
+  assert.equal((routedToMainFallback.byBranch['br_north']?.vouchers[0] as { branchName?: string }).branchName, undefined);
+
+  assert.equal(routedToMainFallback.byBranch['br_east']?.vouchers.length, 1);
+  assert.equal(routedToMainFallback.byBranch['br_east']?.vouchers[0].code, 'CARD-E1');
+  assert.equal(routedToMainFallback.byBranch['br_east']?.vouchers[0].branchId, 'br_east');
+
+  // Case 2: Dropdown set to 'br_north' -> unmatched CARD-M1 routes to 'br_north', while CARD-E1 still auto-routes to 'br_east'
+  const routedWithBranchDefault = routeImportedCardsToBranches({
+    rawRows,
+    normalized,
+    branches,
+    selectedTargetBranchId: 'br_north',
+  });
+  assert.equal(routedWithBranchDefault.main.vouchers.length, 0);
+  assert.equal(routedWithBranchDefault.byBranch['br_north']?.vouchers.length, 2);
+  assert.equal(routedWithBranchDefault.byBranch['br_east']?.vouchers.length, 1);
+
+  // Verify aggregateMasterAndBranchVouchers sees all imported cards in 'All' view with their branchName tags
+  const branchObjs: RadiusSubBranch[] = [
+    {
+      branchId: 'br_north',
+      branchName: 'فرع الشمال',
+      username: 'north_sub',
+      parentTenantUuid: 'master-1',
+      status: 'active',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      vouchers: routedWithBranchDefault.byBranch['br_north'].vouchers,
+    },
+    {
+      branchId: 'br_east',
+      branchName: 'فرع الشرق',
+      username: 'east_sub',
+      parentTenantUuid: 'master-1',
+      status: 'active',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      vouchers: routedWithBranchDefault.byBranch['br_east'].vouchers,
+    },
+  ];
+  const allAggregated = aggregateMasterAndBranchVouchers({
+    masterVouchers: routedWithBranchDefault.main.vouchers,
+    branches: branchObjs,
+    filterBranchId: 'all',
+  });
+  assert.equal(allAggregated.length, 3);
+  assert.equal(allAggregated.find((v) => v.code === 'CARD-E1')?.branchName, 'فرع الشرق');
 });

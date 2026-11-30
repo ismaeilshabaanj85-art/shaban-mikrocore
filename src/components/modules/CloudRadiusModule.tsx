@@ -40,6 +40,7 @@ import {
 import {
   BranchTaggedPlan,
   BranchTaggedVoucher,
+  RoutedImportBatch,
   aggregateMasterAndBranchPlans,
   aggregateMasterAndBranchVouchers,
   createCleanBranchRadiusData,
@@ -691,6 +692,78 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
     ]
   );
 
+  const handleImportedRoutedCards = useCallback(
+    (routed: RoutedImportBatch) => {
+      if (routed.main.vouchers.length > 0) {
+        const mainImportedCodes = new Set(
+          routed.main.vouchers.map((v) => v.code.trim().toLowerCase())
+        );
+        const keptMain = tenantData.vouchers.filter(
+          (v) => !mainImportedCodes.has(v.code.trim().toLowerCase())
+        );
+        const nextMainVouchers = [...routed.main.vouchers, ...keptMain].slice(0, 5000);
+        setTenantData((prev) => {
+          const prevKept = prev.vouchers.filter(
+            (v) => !mainImportedCodes.has(v.code.trim().toLowerCase())
+          );
+          const next: RadiusTenantData = {
+            ...prev,
+            vouchers: [...routed.main.vouchers, ...prevKept].slice(0, 5000),
+            cards: {
+              ...(prev.cards || {}),
+              ...routed.main.cardsMap,
+            },
+          };
+          saveTenantRadiusData(tenantUuid, next);
+          return next;
+        });
+        void cloudSaveRadiusSection(tenantUuid, 'vouchers', nextMainVouchers);
+      }
+
+      const branchBuckets = Object.values(routed.byBranch).filter(
+        (b) => b.vouchers.length > 0
+      );
+      if (branchBuckets.length > 0) {
+        const bucketMap = new Map(branchBuckets.map((b) => [b.branchId, b]));
+        for (const bucket of branchBuckets) {
+          const existingBranch = branches.find((b) => b.branchId === bucket.branchId);
+          const importedCodes = new Set(
+            bucket.vouchers.map((v) => v.code.trim().toLowerCase())
+          );
+          const kept = (existingBranch?.vouchers || []).filter(
+            (v) => !importedCodes.has(v.code.trim().toLowerCase())
+          );
+          const nextBranchVouchers = [...bucket.vouchers, ...kept].slice(0, 5000);
+          void cloudSaveBranchRadiusSection(
+            tenantUuid,
+            bucket.branchId,
+            'vouchers',
+            nextBranchVouchers
+          );
+        }
+
+        setBranches((prev) =>
+          prev.map((b) => {
+            const bucket = bucketMap.get(b.branchId);
+            if (!bucket) return b;
+            const importedCodes = new Set(
+              bucket.vouchers.map((v) => v.code.trim().toLowerCase())
+            );
+            const kept = (b.vouchers || []).filter(
+              (v) => !importedCodes.has(v.code.trim().toLowerCase())
+            );
+            return {
+              ...b,
+              vouchers: [...bucket.vouchers, ...kept].slice(0, 5000),
+              cards: { ...(b.cards || {}), ...bucket.cardsMap },
+            };
+          })
+        );
+      }
+    },
+    [tenantUuid, tenantData.vouchers, branches]
+  );
+
   const kpis = useMemo(
     () =>
       computeRadiusKpis({
@@ -1003,11 +1076,15 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           lang={lang}
           tenantUuid={tenantUuid}
           branchContext={activeBranchContext}
-          plans={voucherAssignablePlans}
+          isMasterReseller={isMasterReseller}
+          branches={isMasterReseller ? branches : undefined}
+          selectedBranchFilter={isMasterReseller ? selectedBranchFilter : undefined}
+          plans={isMasterReseller ? visiblePlans : voucherAssignablePlans}
           vouchers={visibleVouchers}
           subscribers={visibleSubscribers}
           cards={visibleCards}
           onImportedCards={handleImportedCards}
+          onImportedRoutedCards={isMasterReseller ? handleImportedRoutedCards : undefined}
         />
       )}
 

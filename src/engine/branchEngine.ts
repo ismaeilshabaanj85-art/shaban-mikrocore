@@ -1,5 +1,7 @@
 import {
   CurrencyCode,
+  RadiusBackupCardRow,
+  RadiusCloudCardRecord,
   RadiusPlan,
   RadiusSubBranch,
   RadiusTenantData,
@@ -13,6 +15,7 @@ import {
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
   buildRadiusLinkScript,
   createDefaultRadiusCardDesign,
+  sanitizeFirebaseCardKey,
 } from './radiusEngine';
 import { generateOneLineConnector } from './networkEngine';
 
@@ -250,4 +253,272 @@ export function buildBranchOneLineConnectorScript(params: {
     '',
     radiusScript,
   ].join('\n');
+}
+
+export type BranchImportCandidate = Pick<
+  RadiusSubBranch,
+  'branchId' | 'branchName' | 'username'
+>;
+
+export interface RoutedImportRowTarget {
+  username: string;
+  branchId: string | 'main';
+  branchName: string;
+  matchedByRow: boolean;
+}
+
+export interface RoutedBranchImportBucket {
+  branchId: string;
+  branchName: string;
+  vouchers: RadiusVoucher[];
+  cardsMap: Record<string, RadiusCloudCardRecord>;
+}
+
+export interface RoutedImportBatch {
+  main: {
+    vouchers: RadiusVoucher[];
+    cardsMap: Record<string, RadiusCloudCardRecord>;
+  };
+  byBranch: Record<string, RoutedBranchImportBucket>;
+  rowTargets: RoutedImportRowTarget[];
+  autoMatchedCount: number;
+}
+
+function normalizeImportHeader(raw: string): string {
+  return String(raw || '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+const IMPORT_USERNAME_KEYS = new Set([
+  'username',
+  'user',
+  'name',
+  'card',
+  'code',
+  'pin',
+  'serial',
+  'login',
+  'اسمالمستخدم',
+  'الكود',
+]);
+
+const IMPORT_BRANCH_KEYS_PRIORITY = [
+  'branch',
+  'branchname',
+  'branchid',
+  'subbranch',
+  'comment',
+  'comments',
+  'note',
+  'notes',
+  'reseller',
+  'location',
+  'الفرع',
+  'اسمالفرع',
+  'الشبكةالفرعية',
+  'ملاحظة',
+  'ملاحظات',
+  'تعليق',
+];
+
+function extractFirstMatchingUsername(row: Record<string, unknown>): string {
+  for (const [k, v] of Object.entries(row)) {
+    if (IMPORT_USERNAME_KEYS.has(normalizeImportHeader(k))) {
+      const clean = sanitizeInput(String(v || '')).trim().toLowerCase();
+      if (clean) return clean;
+    }
+  }
+  return '';
+}
+
+function extractBranchCommentCandidates(row: Record<string, unknown>): string[] {
+  const byNormKey = new Map<string, string>();
+  for (const [k, v] of Object.entries(row)) {
+    const val = sanitizeInput(String(v ?? '')).trim();
+    if (val) {
+      byNormKey.set(normalizeImportHeader(k), val);
+    }
+  }
+  const out: string[] = [];
+  for (const key of IMPORT_BRANCH_KEYS_PRIORITY) {
+    const found = byNormKey.get(key);
+    if (found) out.push(found);
+  }
+  return out;
+}
+
+/**
+ * Matches a CSV/Excel row's branch/comment/notes column against the Master Reseller's sub-branches.
+ * Prefers exact match (branchId, branchName, or @username), then longest comment substring match.
+ */
+export function matchBranchFromImportRow(
+  rawRow: Record<string, unknown>,
+  branches: BranchImportCandidate[]
+): { branchId: string; branchName: string } | null {
+  if (!rawRow || typeof rawRow !== 'object' || branches.length === 0) return null;
+  const candidates = extractBranchCommentCandidates(rawRow);
+  if (candidates.length === 0) return null;
+
+  // Pass 1: exact match against branchId, branchName, or username
+  for (const rawVal of candidates) {
+    const lower = rawVal.trim().toLowerCase();
+    const withoutAt = lower.replace(/^@+/, '');
+    if (!withoutAt) continue;
+
+    for (const b of branches) {
+      const bId = b.branchId.trim().toLowerCase();
+      const bName = b.branchName.trim().toLowerCase();
+      const bUser = b.username.trim().toLowerCase().replace(/^@+/, '');
+      if (lower === bId || lower === bName || withoutAt === bUser) {
+        return { branchId: b.branchId, branchName: b.branchName };
+      }
+    }
+  }
+
+  // Pass 2: comment/note substring match (longest branchName / username wins)
+  let bestMatch: { branchId: string; branchName: string; score: number } | null = null;
+  for (const rawVal of candidates) {
+    const lower = rawVal.trim().toLowerCase();
+    for (const b of branches) {
+      const bId = b.branchId.trim().toLowerCase();
+      const bName = b.branchName.trim().toLowerCase();
+      const bUser = b.username.trim().toLowerCase().replace(/^@+/, '');
+
+      if (bId.length >= 4 && lower.includes(bId)) {
+        const score = 1000 + bId.length;
+        if (!bestMatch || score > bestMatch.score) {
+          bestMatch = { branchId: b.branchId, branchName: b.branchName, score };
+        }
+      }
+      if (bName.length >= 2 && lower.includes(bName)) {
+        const score = 500 + bName.length;
+        if (!bestMatch || score > bestMatch.score) {
+          bestMatch = { branchId: b.branchId, branchName: b.branchName, score };
+        }
+      }
+      if (bUser.length >= 2 && (lower.includes(`@${bUser}`) || lower.split(/[\s,;|:/()[\]]+/).includes(bUser))) {
+        const score = 400 + bUser.length;
+        if (!bestMatch || score > bestMatch.score) {
+          bestMatch = { branchId: b.branchId, branchName: b.branchName, score };
+        }
+      }
+    }
+  }
+
+  return bestMatch ? { branchId: bestMatch.branchId, branchName: bestMatch.branchName } : null;
+}
+
+/**
+ * Splits normalized imported cards/vouchers into Master root vs specific sub-branches.
+ * Row-level branch/comment matches take priority so mixed multi-branch backups auto-route
+ * each card to its exact original branch; unmatched rows fall back to `selectedTargetBranchId`.
+ */
+export function routeImportedCardsToBranches(params: {
+  rawRows: Record<string, unknown>[];
+  normalized: {
+    rows: RadiusBackupCardRow[];
+    vouchers: RadiusVoucher[];
+    cardsMap: Record<string, RadiusCloudCardRecord>;
+  };
+  branches: BranchImportCandidate[];
+  selectedTargetBranchId: 'main' | string;
+  mainLabel?: string;
+}): RoutedImportBatch {
+  const {
+    rawRows,
+    normalized,
+    branches,
+    selectedTargetBranchId,
+    mainLabel = 'الشبكة الرئيسية',
+  } = params;
+
+  const rawByUsername = new Map<string, Record<string, unknown>>();
+  for (const raw of rawRows) {
+    if (!raw || typeof raw !== 'object') continue;
+    const uname = extractFirstMatchingUsername(raw);
+    if (uname && !rawByUsername.has(uname)) {
+      rawByUsername.set(uname, raw);
+    }
+  }
+
+  const fallbackBranch =
+    selectedTargetBranchId !== 'main'
+      ? branches.find((b) => b.branchId === selectedTargetBranchId) || null
+      : null;
+
+  const mainVouchers: RadiusVoucher[] = [];
+  const mainCardsMap: Record<string, RadiusCloudCardRecord> = {};
+  const byBranch: Record<string, RoutedBranchImportBucket> = {};
+  const rowTargets: RoutedImportRowTarget[] = [];
+  let autoMatchedCount = 0;
+
+  for (const voucher of normalized.vouchers) {
+    const unameLower = voucher.code.trim().toLowerCase();
+    const rawRow = rawByUsername.get(unameLower);
+    const matched = rawRow ? matchBranchFromImportRow(rawRow, branches) : null;
+
+    const firebaseKey = sanitizeFirebaseCardKey(voucher.code);
+    const sourceCard = normalized.cardsMap[firebaseKey];
+
+    const targetBranch = matched || (fallbackBranch ? { branchId: fallbackBranch.branchId, branchName: fallbackBranch.branchName } : null);
+    if (matched) {
+      autoMatchedCount += 1;
+    }
+
+    if (targetBranch) {
+      if (!byBranch[targetBranch.branchId]) {
+        byBranch[targetBranch.branchId] = {
+          branchId: targetBranch.branchId,
+          branchName: targetBranch.branchName,
+          vouchers: [],
+          cardsMap: {},
+        };
+      }
+      const routedVoucher: RadiusVoucher = {
+        ...voucher,
+        branchId: targetBranch.branchId,
+      };
+      byBranch[targetBranch.branchId].vouchers.push(routedVoucher);
+      if (sourceCard) {
+        byBranch[targetBranch.branchId].cardsMap[firebaseKey] = {
+          ...sourceCard,
+          branchId: targetBranch.branchId,
+        };
+      }
+      rowTargets.push({
+        username: voucher.code,
+        branchId: targetBranch.branchId,
+        branchName: targetBranch.branchName,
+        matchedByRow: Boolean(matched),
+      });
+    } else {
+      const cleanMainVoucher: RadiusVoucher = { ...voucher };
+      delete cleanMainVoucher.branchId;
+      mainVouchers.push(cleanMainVoucher);
+      if (sourceCard) {
+        const cleanMainCard: RadiusCloudCardRecord = { ...sourceCard };
+        delete cleanMainCard.branchId;
+        mainCardsMap[firebaseKey] = cleanMainCard;
+      }
+      rowTargets.push({
+        username: voucher.code,
+        branchId: 'main',
+        branchName: mainLabel,
+        matchedByRow: false,
+      });
+    }
+  }
+
+  return {
+    main: {
+      vouchers: mainVouchers,
+      cardsMap: mainCardsMap,
+    },
+    byBranch,
+    rowTargets,
+    autoMatchedCount,
+  };
 }

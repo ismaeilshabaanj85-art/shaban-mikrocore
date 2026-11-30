@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  GitBranch,
   Loader2,
   Upload,
   Zap,
@@ -17,6 +18,7 @@ import {
   RadiusCloudCardRecord,
   RadiusPlan,
   RadiusPppoeSubscriber,
+  RadiusSubBranch,
   RadiusVoucher,
 } from '../../../types/mikrocore';
 import {
@@ -25,6 +27,11 @@ import {
   parseDmaDelimitedText,
   serializeRadiusDmaCsv,
 } from '../../../engine/radiusEngine';
+import {
+  RoutedImportBatch,
+  RoutedImportRowTarget,
+  routeImportedCardsToBranches,
+} from '../../../engine/branchEngine';
 import { cloudBatchPatchRadiusCards } from '../../../utils/firebaseCloud';
 import { downloadExportFile } from '../../../utils/fileDownload';
 
@@ -32,6 +39,9 @@ interface RadiusBackupImportPanelProps {
   lang: Language;
   tenantUuid: string;
   branchContext?: { parentTenantUuid: string; branchId: string };
+  isMasterReseller?: boolean;
+  branches?: RadiusSubBranch[];
+  selectedBranchFilter?: 'all' | string;
   plans: RadiusPlan[];
   vouchers: RadiusVoucher[];
   subscribers: RadiusPppoeSubscriber[];
@@ -40,6 +50,7 @@ interface RadiusBackupImportPanelProps {
     vouchers: RadiusVoucher[];
     cardsMap: Record<string, RadiusCloudCardRecord>;
   }) => void;
+  onImportedRoutedCards?: (routed: RoutedImportBatch) => void;
 }
 
 type ImportModeTab = 'dma' | 'excel';
@@ -48,15 +59,22 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   lang,
   tenantUuid,
   branchContext,
+  isMasterReseller = false,
+  branches = [],
+  selectedBranchFilter = 'all',
   plans,
   vouchers,
   subscribers,
   cards,
   onImportedCards,
+  onImportedRoutedCards,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [importTab, setImportTab] = useState<ImportModeTab>('dma');
   const [overridePlanId, setOverridePlanId] = useState<string>('');
+  const [targetBranchRoute, setTargetBranchRoute] = useState<'main' | string>(() =>
+    selectedBranchFilter && selectedBranchFilter !== 'all' ? selectedBranchFilter : 'main'
+  );
   const [dmaRawText, setDmaRawText] = useState<string>('');
   const [excelRawRows, setExcelRawRows] = useState<Record<string, unknown>[]>([]);
   const [selectedFileName, setSelectedFileName] = useState<string>('');
@@ -67,15 +85,24 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   const dmaFileInputRef = useRef<HTMLInputElement | null>(null);
   const excelFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    setTargetBranchRoute(
+      selectedBranchFilter && selectedBranchFilter !== 'all' ? selectedBranchFilter : 'main'
+    );
+  }, [selectedBranchFilter]);
+
   const exportRows = useMemo(
     () => buildRadiusExportRows({ vouchers, subscribers, cards }),
     [vouchers, subscribers, cards]
   );
 
+  const activeRawRows = useMemo<Record<string, unknown>[]>(
+    () => (importTab === 'dma' ? parseDmaDelimitedText(dmaRawText) : excelRawRows),
+    [importTab, dmaRawText, excelRawRows]
+  );
+
   const parsedImport = useMemo(() => {
-    const rawRows: Record<string, unknown>[] =
-      importTab === 'dma' ? parseDmaDelimitedText(dmaRawText) : excelRawRows;
-    if (rawRows.length === 0) {
+    if (activeRawRows.length === 0) {
       return {
         rows: [] as RadiusBackupCardRow[],
         vouchers: [] as RadiusVoucher[],
@@ -84,11 +111,31 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
       };
     }
     return normalizeImportedCardRows({
-      rawRows,
+      rawRows: activeRawRows,
       plans,
       overridePlanId: overridePlanId || undefined,
     });
-  }, [importTab, dmaRawText, excelRawRows, plans, overridePlanId]);
+  }, [activeRawRows, plans, overridePlanId]);
+
+  const routedImport = useMemo(() => {
+    if (!isMasterReseller || parsedImport.rows.length === 0) return null;
+    return routeImportedCardsToBranches({
+      rawRows: activeRawRows,
+      normalized: parsedImport,
+      branches,
+      selectedTargetBranchId: targetBranchRoute,
+      mainLabel: lang === 'ar' ? 'الشبكة الرئيسية' : 'Master Root',
+    });
+  }, [isMasterReseller, activeRawRows, parsedImport, branches, targetBranchRoute, lang]);
+
+  const routedTargetByUsername = useMemo(() => {
+    const map = new Map<string, RoutedImportRowTarget>();
+    if (!routedImport) return map;
+    for (const item of routedImport.rowTargets) {
+      map.set(item.username.trim().toLowerCase(), item);
+    }
+    return map;
+  }, [routedImport]);
 
   const showTempNotice = (type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
@@ -236,6 +283,60 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
     if (parsedImport.rows.length === 0) return;
     setImporting(true);
     try {
+      if (isMasterReseller && routedImport && onImportedRoutedCards) {
+        const patchPromises: Array<Promise<{ ok: boolean; elapsedMs: number; error?: string }>> = [];
+        if (routedImport.main.vouchers.length > 0) {
+          patchPromises.push(
+            cloudBatchPatchRadiusCards(tenantUuid, routedImport.main.cardsMap, 4000)
+          );
+        }
+        for (const bucket of Object.values(routedImport.byBranch)) {
+          if (bucket.vouchers.length === 0) continue;
+          patchPromises.push(
+            cloudBatchPatchRadiusCards(tenantUuid, bucket.cardsMap, 4000, {
+              parentTenantUuid: tenantUuid,
+              branchId: bucket.branchId,
+            })
+          );
+        }
+
+        const results = await Promise.all(patchPromises);
+        onImportedRoutedCards(routedImport);
+
+        const allOk = results.every((r) => r.ok);
+        const maxElapsedMs = results.reduce((acc, r) => Math.max(acc, r.elapsedMs), 100);
+        const secLabel = (maxElapsedMs / 1000).toFixed(2);
+
+        const breakdownParts: string[] = [];
+        for (const bucket of Object.values(routedImport.byBranch)) {
+          breakdownParts.push(`${bucket.branchName}: ${bucket.vouchers.length}`);
+        }
+        if (routedImport.main.vouchers.length > 0) {
+          breakdownParts.push(
+            `${lang === 'ar' ? 'الشبكة الرئيسية' : 'Master Root'}: ${routedImport.main.vouchers.length}`
+          );
+        }
+        const summarySuffix = breakdownParts.length > 0 ? ` (${breakdownParts.join(' · ')})` : '';
+
+        if (allOk) {
+          showTempNotice(
+            'ok',
+            lang === 'ar'
+              ? `تم استيراد ${parsedImport.rows.length.toLocaleString()} بطاقة${summarySuffix} وحفظها ذرياً في السحابة خلال ${secLabel} ثانية ✅`
+              : `Imported ${parsedImport.rows.length.toLocaleString()} cards${summarySuffix} via atomic PATCH in ${secLabel}s ✅`
+          );
+        } else {
+          const firstErr = results.find((r) => !r.ok)?.error || 'Network error';
+          showTempNotice(
+            'err',
+            lang === 'ar'
+              ? `تم تحديث البطاقات محلياً (${parsedImport.rows.length}) ولكن تعذر المزامنة السحابية: ${firstErr}`
+              : `Updated locally (${parsedImport.rows.length}), cloud PATCH failed: ${firstErr}`
+          );
+        }
+        return;
+      }
+
       const patchRes = await cloudBatchPatchRadiusCards(
         tenantUuid,
         parsedImport.cardsMap,
@@ -416,7 +517,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
       {/* Expanded Bulk Import Workspace */}
       {expanded && (
         <div className="rounded-2xl border border-indigo-500/25 bg-[#050A18]/70 p-4 space-y-4">
-          {/* Active Mode Summary + Package Mapping */}
+          {/* Active Mode Summary + Package & Branch Routing */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-bold text-cyan-300">
               {importTab === 'dma'
@@ -428,30 +529,64 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                 : 'Excel Workbook Import Mode (.xlsx / .xls)'}
             </span>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label
-                htmlFor="radius-import-pkg-map"
-                className="text-[11px] font-semibold text-slate-300"
-              >
-                {lang === 'ar' ? 'تعيين الباقة:' : 'Package Mapping:'}
-              </label>
-              <select
-                id="radius-import-pkg-map"
-                value={overridePlanId}
-                onChange={(e) => setOverridePlanId(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-[#0B142B] px-3 py-1.5 text-xs text-white"
-              >
-                <option value="">
-                  {lang === 'ar'
-                    ? 'مطابقة تلقائية (الاحتفاظ بباقة الملف)'
-                    : 'Auto-match package from file'}
-                </option>
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.downloadMbps}M/{p.uploadMbps}M)
+            <div className="flex flex-wrap items-center gap-3">
+              {isMasterReseller && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="radius-import-target-branch"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-200"
+                  >
+                    <GitBranch className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                    <span>
+                      {lang === 'ar' ? 'توجيه الاستيراد إلى:' : 'Route Import To:'}
+                    </span>
+                  </label>
+                  <select
+                    id="radius-import-target-branch"
+                    data-testid="import-target-branch-select"
+                    value={targetBranchRoute}
+                    onChange={(e) => setTargetBranchRoute(e.target.value)}
+                    className="rounded-xl border border-indigo-400/40 bg-[#0B142B] px-3 py-1.5 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400"
+                  >
+                    <option value="main">
+                      {lang === 'ar'
+                        ? 'الرئيسي / الكل (الشبكة الرئيسية)'
+                        : 'Main / All (Master Root)'}
+                    </option>
+                    {branches.map((b) => (
+                      <option key={b.branchId} value={b.branchId}>
+                        {b.branchName} (@{b.username})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="radius-import-pkg-map"
+                  className="text-[11px] font-semibold text-slate-300"
+                >
+                  {lang === 'ar' ? 'تعيين الباقة:' : 'Package Mapping:'}
+                </label>
+                <select
+                  id="radius-import-pkg-map"
+                  value={overridePlanId}
+                  onChange={(e) => setOverridePlanId(e.target.value)}
+                  className="rounded-xl border border-slate-700 bg-[#0B142B] px-3 py-1.5 text-xs text-white"
+                >
+                  <option value="">
+                    {lang === 'ar'
+                      ? 'مطابقة تلقائية (الاحتفاظ بباقة الملف)'
+                      : 'Auto-match package from file'}
                   </option>
-                ))}
-              </select>
+                  {plans.map((p, idx) => (
+                    <option key={`${p.id}_${idx}`} value={p.id}>
+                      {p.name} ({p.downloadMbps}M/{p.uploadMbps}M)
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -558,6 +693,33 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                       ? `جاهز للاستيراد: ${parsedImport.rows.length.toLocaleString()} بطاقة`
                       : `Ready to import: ${parsedImport.rows.length.toLocaleString()} cards`}
                   </span>
+                  {isMasterReseller && routedImport && (
+                    <span
+                      data-testid="import-routing-summary"
+                      className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
+                    >
+                      <GitBranch className="h-3 w-3 text-cyan-400 shrink-0" />
+                      <span>
+                        {[
+                          ...Object.values(routedImport.byBranch).map(
+                            (b) => `${b.branchName}: ${b.vouchers.length}`
+                          ),
+                          ...(routedImport.main.vouchers.length > 0
+                            ? [
+                                `${lang === 'ar' ? 'الشبكة الرئيسية' : 'Master Root'}: ${routedImport.main.vouchers.length}`,
+                              ]
+                            : []),
+                        ].join(' · ')}
+                      </span>
+                      {routedImport.autoMatchedCount > 0 && (
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                          {lang === 'ar'
+                            ? `توجيه تلقائي: ${routedImport.autoMatchedCount}`
+                            : `Auto-matched: ${routedImport.autoMatchedCount}`}
+                        </span>
+                      )}
+                    </span>
+                  )}
                   {parsedImport.skippedCount > 0 && (
                     <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300 tabular-nums">
                       {lang === 'ar'
@@ -571,6 +733,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                   type="button"
                   onClick={handleCommitBulkImport}
                   disabled={importing}
+                  data-testid="commit-bulk-import-btn"
                   className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 via-indigo-400 to-emerald-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
                 >
                   {importing ? (
@@ -594,6 +757,11 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                       <th className="px-3 py-2 text-start">username</th>
                       <th className="px-3 py-2 text-start">password</th>
                       <th className="px-3 py-2 text-start">package</th>
+                      {isMasterReseller && (
+                        <th className="px-3 py-2 text-start">
+                          {lang === 'ar' ? 'الفرع / التوجيه' : 'branch'}
+                        </th>
+                      )}
                       <th className="px-3 py-2 text-start">status</th>
                       <th className="px-3 py-2 text-start">time (s)</th>
                       <th className="px-3 py-2 text-start">data (bytes)</th>
@@ -601,17 +769,38 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 font-mono" dir="ltr">
-                    {parsedImport.rows.slice(0, 5).map((r) => (
-                      <tr key={r.username} className="bg-[#0B142B]/50 text-slate-200">
-                        <td className="px-3 py-1.5 font-bold text-cyan-300">{r.username}</td>
-                        <td className="px-3 py-1.5">{r.password}</td>
-                        <td className="px-3 py-1.5 text-indigo-300">{r.package}</td>
-                        <td className="px-3 py-1.5">{r.status}</td>
-                        <td className="px-3 py-1.5 tabular-nums">{r.remaining_time_seconds}</td>
-                        <td className="px-3 py-1.5 tabular-nums">{r.remaining_data_bytes}</td>
-                        <td className="px-3 py-1.5 text-slate-400">{r.expiration_date || '—'}</td>
-                      </tr>
-                    ))}
+                    {parsedImport.rows.slice(0, 5).map((r) => {
+                      const targetInfo = isMasterReseller
+                        ? routedTargetByUsername.get(r.username.trim().toLowerCase())
+                        : undefined;
+                      return (
+                        <tr key={r.username} className="bg-[#0B142B]/50 text-slate-200">
+                          <td className="px-3 py-1.5 font-bold text-cyan-300">{r.username}</td>
+                          <td className="px-3 py-1.5">{r.password}</td>
+                          <td className="px-3 py-1.5 text-indigo-300">{r.package}</td>
+                          {isMasterReseller && (
+                            <td className="px-3 py-1.5 font-sans">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  targetInfo && targetInfo.branchId !== 'main'
+                                    ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                                    : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                                }`}
+                              >
+                                <span>{targetInfo?.branchName || '—'}</span>
+                                {targetInfo?.matchedByRow && (
+                                  <span className="text-[9px] text-emerald-300">Auto</span>
+                                )}
+                              </span>
+                            </td>
+                          )}
+                          <td className="px-3 py-1.5">{r.status}</td>
+                          <td className="px-3 py-1.5 tabular-nums">{r.remaining_time_seconds}</td>
+                          <td className="px-3 py-1.5 tabular-nums">{r.remaining_data_bytes}</td>
+                          <td className="px-3 py-1.5 text-slate-400">{r.expiration_date || '—'}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
