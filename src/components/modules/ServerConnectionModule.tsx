@@ -35,7 +35,7 @@ import {
   cloudFetchRouterTelemetry,
   cloudFetchTenantVpnRecord,
   cloudSaveTenantVpnRecord,
-  cloudSendAndAwaitRouterCommand,
+  cloudSendRouterCommand,
 } from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
@@ -374,31 +374,19 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
       return;
     }
 
-    const res = await cloudSendAndAwaitRouterCommand(user.tenantUuid, activeRouter.id, script);
+    const res = await cloudSendRouterCommand(user.tenantUuid, activeRouter.id, script);
     setVpnBusy(null);
-    if (res.ok && res.executed) {
+    if (res.ok) {
       setVpnNotice({
         ok: true,
         text:
           action === 'connect'
             ? lang === 'ar'
-              ? 'تم تفعيل نفق MikroCore-VPN وتوجيه العودة (MikroCore_VPN_RT) وتسجيل TR-069 بنجاح ✅'
-              : 'MikroCore-VPN tunnel, return-path policy routing, and TR-069 auto-enroll applied ✅'
+              ? 'تم إرسال أمر ربط MikroCore-VPN (v6/v7 + TR-069) للتنفيذ الفوري على الراوتر ✅'
+              : 'MikroCore-VPN connect script (v6/v7 + TR-069) dispatched via cloudSendRouterCommand ✅'
             : lang === 'ar'
-            ? 'تم فصل وإلغاء ربط MikroCore_VPN وإزالة قواعده من الميكروتك بأمان ✅'
-            : 'Disconnected & unlinked MikroCore_VPN items safely from MikroTik ✅',
-      });
-    } else if (res.ok) {
-      setVpnNotice({
-        ok: true,
-        text:
-          action === 'connect'
-            ? lang === 'ar'
-              ? 'تم إرسال أمر ربط MikroCore_VPN إلى طابور السحابة (سينفذه الوكيل خلال ثوانٍ).'
-              : 'MikroCore_VPN connect command queued for Cloud Agent execution.'
-            : lang === 'ar'
-            ? 'تم إرسال أمر فصل وإلغاء ربط MikroCore_VPN إلى طابور السحابة.'
-            : 'Disconnect & Unlink VPN command queued for Cloud Agent execution.',
+            ? 'تم إرسال أمر فصل وإلغاء ربط MikroCore_VPN لإزالة قواعده بأمان ✅'
+            : 'Disconnect & Unlink MikroCore_VPN command dispatched safely ✅',
       });
     } else {
       setVpnNotice({
@@ -795,8 +783,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
                   ? 'جارٍ تطبيق نفق VPN...'
                   : 'Applying VPN Tunnel...'
                 : lang === 'ar'
-                ? 'ربط وتفعيل نفق MikroCore_VPN 🚀'
-                : 'Connect & Apply MikroCore_VPN 🚀'}
+                ? 'ربط VPN 🚀'
+                : 'Connect VPN 🚀'}
             </span>
           </button>
 

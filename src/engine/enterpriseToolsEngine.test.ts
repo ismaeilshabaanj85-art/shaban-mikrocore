@@ -270,53 +270,27 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
       routerUser: id.routerUser,
       vpnPass: 'Pass1234567890',
     });
-    for (const line of cmd.split('\n')) {
-      assert.match(line, /^:do \{ .* \} on-error=\{\}$/);
-    }
-    assert.match(cmd, /\/interface l2tp-client remove \[find name="MikroCore-VPN"\]/);
-    assert.match(cmd, /\/routing table add name="MikroCore_VPN_RT" fib/);
-    assert.match(cmd, /\/interface l2tp-client add name="MikroCore-VPN"/);
-    assert.match(cmd, /connect-to=204\.152\.220\.44/);
-    assert.match(cmd, /user="rtr_abc123456789"/);
-    assert.match(cmd, /password="Pass1234567890"/);
-    assert.match(cmd, /add-default-route=no/);
-    assert.match(cmd, /allow=mschap2/);
-    assert.match(cmd, /disabled=no/);
-    assert.match(cmd, /comment="MikroCore_VPN"/);
-    assert.match(cmd, /:do \{ \/interface list member add list=LAN interface=MikroCore-VPN comment="MikroCore_VPN" \} on-error=\{\}/);
-    assert.match(cmd, /gateway=10\.200\.0\.1 routing-table="MikroCore_VPN_RT" comment="MikroCore_VPN"/);
-    assert.match(cmd, /gateway=10\.200\.0\.1 routing-mark="MikroCore_VPN_RT" comment="MikroCore_VPN"/);
-    assert.match(cmd, /new-connection-mark="MikroCore_VPN_Conn"/);
-    assert.match(cmd, /new-routing-mark="MikroCore_VPN_RT"/);
-    assert.match(cmd, /action=masquerade comment="MikroCore_VPN"/);
-    assert.match(
-      cmd,
-      /\/ip firewall filter add chain=forward connection-mark="MikroCore_VPN_Conn" action=accept place-before=0 comment="MikroCore_VPN"/
-    );
-    assert.match(
-      cmd,
-      /\/ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN"/
-    );
-    assert.match(
-      cmd,
-      /in-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360/
-    );
-    assert.match(
-      cmd,
-      /out-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360/
-    );
-    assert.match(
-      cmd,
-      /:do \{ :if \(\[\/ip dhcp-server option find name="shaban-acs"\] = ""\) do=\{\/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; \/ip dhcp-server network set \[find\] dhcp-option=shaban-acs\} \} on-error=\{\}/
-    );
+    assert.equal(cmd.includes('\n'), false);
+    const expectedExact =
+      ':do { /interface l2tp-client remove [find name="MikroCore-VPN"] } on-error={}; ' +
+      ':do { /routing table add name="MikroCore_VPN_RT" fib } on-error={}; ' +
+      '/interface l2tp-client add name="MikroCore-VPN" connect-to=204.152.220.44 user="rtr_abc123456789" password="Pass1234567890" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"; ' +
+      ':do { /ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-table="MikroCore_VPN_RT" comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-mark="MikroCore_VPN_RT" comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall filter add chain=forward connection-mark="MikroCore_VPN_Conn" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall mangle add chain=prerouting connection-mark="MikroCore_VPN_Conn" in-interface!="MikroCore-VPN" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall mangle add chain=forward in-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall mangle add chain=forward out-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { /ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN" } on-error={}; ' +
+      ':do { :if ([/ip dhcp-server option find name="shaban-acs"] = "") do={/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs} } on-error={}';
+    assert.equal(cmd, expectedExact);
   }
 
   const rollback = buildTenantL2tpClientDisableCommand();
-  for (const line of rollback.split('\n')) {
-    assert.match(line, /^:do \{ .* \} on-error=\{\}$/);
-  }
+  assert.equal(rollback.includes('\n'), false);
   assert.match(rollback, /\/interface l2tp-client remove \[find comment="MikroCore_VPN"\]/);
-  assert.match(rollback, /\/interface list member remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall nat remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip route remove \[find comment="MikroCore_VPN"\]/);
