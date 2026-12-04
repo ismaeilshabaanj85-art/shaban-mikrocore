@@ -58,9 +58,8 @@ import {
   cloudSendFtthOltCommand,
   cloudSendRouterCommand,
   ensureCpeProxyNatRuleOnce,
+  openCustomerRouterPortal,
 } from '../../utils/firebaseCloud';
-import { CustomerRouterTarget } from '../../utils/acsTr069';
-import { CustomerRouterControlModal } from '../CustomerRouterControlModal';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 
@@ -232,9 +231,6 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     null
   );
   const [busySubId, setBusySubId] = useState<string | null>(null);
-  const [customerRouterTarget, setCustomerRouterTarget] = useState<CustomerRouterTarget | null>(
-    null
-  );
 
   // Remote Wi-Fi Change Modal
   const [wifiModalSub, setWifiModalSub] = useState<FtthSubscriber | null>(null);
@@ -2125,12 +2121,11 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                         waitMs: 0,
                                         commandSender: cloudSendRouterCommand,
                                       });
-                                      setCustomerRouterTarget({
-                                        displayName: sub.fullName,
-                                        ip: sub.staticIp || '',
-                                        username: sub.pppoeUsername,
-                                        sourceLabel: 'FTTH',
-                                      });
+                                      openCustomerRouterPortal(
+                                        tenantUuid,
+                                        sub.staticIp || '',
+                                        sub.pppoeUsername
+                                      );
                                     }}
                                     title={isAr ? 'فتح راوتر العميل (TR-069 & Web)' : 'Open Customer Router (TR-069 & Web)'}
                                     className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
@@ -2295,12 +2290,11 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                   waitMs: 0,
                                   commandSender: cloudSendRouterCommand,
                                 });
-                                setCustomerRouterTarget({
-                                  displayName: sub.fullName,
-                                  ip: sub.staticIp || '',
-                                  username: sub.pppoeUsername,
-                                  sourceLabel: 'FTTH',
-                                });
+                                openCustomerRouterPortal(
+                                  tenantUuid,
+                                  sub.staticIp || '',
+                                  sub.pppoeUsername
+                                );
                               }}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300 cursor-pointer"
                             >
@@ -3323,14 +3317,6 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
         </div>
       )}
 
-      <CustomerRouterControlModal
-        isOpen={Boolean(customerRouterTarget)}
-        onClose={() => setCustomerRouterTarget(null)}
-        lang={lang}
-        tenantUuid={tenantUuid}
-        routerId={activeRouter.id}
-        target={customerRouterTarget}
-      />
     </div>
   );
 };

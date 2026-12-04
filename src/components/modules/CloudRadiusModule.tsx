@@ -60,9 +60,8 @@ import {
   cloudSaveRadiusSection,
   cloudSendRouterCommand,
   ensureCpeProxyNatRuleOnce,
+  openCustomerRouterPortal,
 } from '../../utils/firebaseCloud';
-import { CustomerRouterTarget } from '../../utils/acsTr069';
-import { CustomerRouterControlModal } from '../CustomerRouterControlModal';
 import {
   loadSystemRadiusSettings,
   loadTenantRadiusData,
@@ -192,9 +191,6 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
     Record<string, BranchLiveRouterStatus>
   >({});
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'all' | string>('all');
-  const [customerRouterTarget, setCustomerRouterTarget] = useState<CustomerRouterTarget | null>(
-    null
-  );
 
   // Reload isolated tenant/branch namespace if identity changes
   useEffect(() => {
@@ -1292,7 +1288,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
               waitMs: 0,
               commandSender: cloudSendRouterCommand,
             });
-            setCustomerRouterTarget(target);
+            openCustomerRouterPortal(tenantUuid, target.ip, target.username);
           }}
         />
       )}
@@ -1339,14 +1335,6 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         />
       )}
 
-      <CustomerRouterControlModal
-        isOpen={Boolean(customerRouterTarget)}
-        onClose={() => setCustomerRouterTarget(null)}
-        lang={lang}
-        tenantUuid={tenantUuid}
-        routerId={activeRouter.id}
-        target={customerRouterTarget}
-      />
     </div>
   );
 };

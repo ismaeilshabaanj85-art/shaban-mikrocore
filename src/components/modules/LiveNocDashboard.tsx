@@ -45,9 +45,8 @@ import {
   cloudSendRouterCommand,
   detectIpConflicts,
   ensureCpeProxyNatRuleOnce,
+  openCustomerRouterPortal,
 } from '../../utils/firebaseCloud';
-import { CustomerRouterTarget } from '../../utils/acsTr069';
-import { CustomerRouterControlModal } from '../CustomerRouterControlModal';
 import {
   buildBanMacCommand,
   buildCleanExpiredAccountsCommand,
@@ -343,9 +342,6 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   const [sandboxInventory, setSandboxInventory] = useState<RouterCloudInventory>(SANDBOX_INVENTORY);
   const [syncingInventory, setSyncingInventory] = useState(false);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
-  const [customerRouterTarget, setCustomerRouterTarget] = useState<CustomerRouterTarget | null>(
-    null
-  );
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
@@ -1092,13 +1088,11 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                     waitMs: 0,
                                     commandSender: cloudSendRouterCommand,
                                   });
-                                  setCustomerRouterTarget({
-                                    displayName: ses.user || ses.address,
-                                    ip: ses.address || '',
-                                    mac: ses.mac,
-                                    username: ses.user,
-                                    sourceLabel: ses.type.toUpperCase(),
-                                  });
+                                  openCustomerRouterPortal(
+                                    effectiveTenant,
+                                    ses.address || '',
+                                    ses.user
+                                  );
                                 }}
                                 title={
                                   lang === 'ar'
@@ -1576,12 +1570,11 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                       waitMs: 0,
                                       commandSender: cloudSendRouterCommand,
                                     });
-                                    setCustomerRouterTarget({
-                                      displayName: entry.hostName || entry.address,
-                                      ip: entry.address || '',
-                                      mac: entry.mac,
-                                      sourceLabel: entry.source || 'LAN/ARP',
-                                    });
+                                    openCustomerRouterPortal(
+                                      effectiveTenant,
+                                      entry.address || '',
+                                      entry.hostName || ''
+                                    );
                                   }}
                                   title={
                                     lang === 'ar'
@@ -1805,14 +1798,6 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         </div>
       )}
 
-      <CustomerRouterControlModal
-        isOpen={Boolean(customerRouterTarget)}
-        onClose={() => setCustomerRouterTarget(null)}
-        lang={lang}
-        tenantUuid={effectiveTenant}
-        routerId={activeRouter.id}
-        target={customerRouterTarget}
-      />
     </div>
   );
 };

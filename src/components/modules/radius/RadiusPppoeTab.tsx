@@ -33,9 +33,9 @@ import {
   cloudSendAndAwaitRouterCommand,
   cloudSendRouterCommand,
   ensureCpeProxyNatRuleOnce,
+  openCustomerRouterPortal,
 } from '../../../utils/firebaseCloud';
 import { CustomerRouterTarget } from '../../../utils/acsTr069';
-import { CustomerRouterControlModal } from '../../CustomerRouterControlModal';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
 interface RadiusPppoeTabProps {
@@ -85,7 +85,6 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'expired'>('all');
   const [importing, setImporting] = useState(false);
-  const [localRouterTarget, setLocalRouterTarget] = useState<CustomerRouterTarget | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const liveSessionMap = useMemo(() => {
@@ -732,7 +731,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                                     waitMs: 0,
                                     commandSender: cloudSendRouterCommand,
                                   });
-                                  setLocalRouterTarget(target);
+                                  openCustomerRouterPortal(tenantUuid, cpeIp, sub.username);
                                 }
                               }}
                               title={
@@ -838,16 +837,6 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
         )}
       </div>
 
-      {!onOpenCustomerRouter && (
-        <CustomerRouterControlModal
-          isOpen={Boolean(localRouterTarget)}
-          onClose={() => setLocalRouterTarget(null)}
-          lang={lang}
-          tenantUuid={tenantUuid}
-          routerId={activeRouter.id}
-          target={localRouterTarget}
-        />
-      )}
     </div>
   );
 };

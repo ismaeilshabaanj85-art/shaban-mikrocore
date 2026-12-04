@@ -2503,6 +2503,7 @@ export async function cloudFetchBranchLiveStatus(
 // === Zero-IP Customer CPE Proxy Helper ===
 
 export const CPE_PROXY_BASE_URL = 'http://204.152.220.44:8080/cpe-proxy';
+export const CPE_UI_BASE_URL = 'http://204.152.220.44:8080/cpe-ui';
 
 export function buildCpeProxyUrl(tenantUuid: string, ip: string): string {
   const cleanIp = sanitizeInput(String(ip || '')).trim();
@@ -2512,6 +2513,32 @@ export function buildCpeProxyUrl(tenantUuid: string, ip: string): string {
     return '';
   }
   return `${CPE_PROXY_BASE_URL}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanIp)}`;
+}
+
+export function buildCpeUiPortalUrl(
+  tenantUuid: string,
+  ip: string,
+  username?: string
+): string {
+  const cleanTenant = sanitizeInput(String(tenantUuid || '')).trim();
+  const cleanIp = sanitizeInput(String(ip || '')).trim();
+  const cleanUser = sanitizeInput(String(username || '')).trim();
+  if (!cleanTenant) return '';
+  return `${CPE_UI_BASE_URL}?tenant=${encodeURIComponent(cleanTenant)}&ip=${encodeURIComponent(cleanIp)}&user=${encodeURIComponent(cleanUser)}`;
+}
+
+export function openCustomerRouterPortal(
+  tenantUuid: string,
+  ip: string,
+  username?: string
+): string {
+  const url = buildCpeUiPortalUrl(tenantUuid, ip, username);
+  if (!url || typeof window === 'undefined') return url;
+  const popup = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!popup) {
+    openUrlInNewTab(url);
+  }
+  return url;
 }
 
 export const CPE_PROXY_SRC_NAT_COMMAND =

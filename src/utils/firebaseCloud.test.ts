@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   CPE_PROXY_FIRST_CLICK_WAIT_MS,
   CPE_PROXY_SRC_NAT_COMMAND,
+  CPE_UI_BASE_URL,
   FIREBASE_RTDB_URL,
   applySubscriptionExtension,
   buildCpeProxyUrl,
+  buildCpeUiPortalUrl,
   cloudBatchPatchRadiusCards,
   cloudBindBranchRouterSerialIfUnbound,
   cloudBindRouterSerialIfUnbound,
@@ -1838,6 +1840,15 @@ test('ensureCpeProxyNatRuleOnce and openCpeProxyRouterTab send exact :if Shaban-
   }
 });
 
-
-
-
+test('buildCpeUiPortalUrl constructs direct same-origin HTTP portal URLs with safe encoding', () => {
+  assert.equal(CPE_UI_BASE_URL, 'http://204.152.220.44:8080/cpe-ui');
+  assert.equal(
+    buildCpeUiPortalUrl('tenant-abc-123', '10.10.20.14', 'ahmad_pppoe'),
+    'http://204.152.220.44:8080/cpe-ui?tenant=tenant-abc-123&ip=10.10.20.14&user=ahmad_pppoe'
+  );
+  assert.equal(
+    buildCpeUiPortalUrl('tenant 1', '', undefined),
+    'http://204.152.220.44:8080/cpe-ui?tenant=tenant%201&ip=&user='
+  );
+  assert.equal(buildCpeUiPortalUrl('', '10.10.20.14', 'user'), '');
+});
