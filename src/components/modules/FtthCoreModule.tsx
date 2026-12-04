@@ -51,15 +51,16 @@ import {
   summarizeFtthOutageRadar,
 } from '../../engine/ispEngineeringEngine';
 import {
-  buildCpeProxyUrl,
   cloudDeleteFtthItem,
   cloudFetchFtthData,
   cloudPutFtthItem,
   cloudSendAndAwaitRouterCommand,
   cloudSendFtthOltCommand,
   cloudSendRouterCommand,
-  openCpeProxyRouterTab,
+  ensureCpeProxyNatRuleOnce,
 } from '../../utils/firebaseCloud';
+import { CustomerRouterTarget } from '../../utils/acsTr069';
+import { CustomerRouterControlModal } from '../CustomerRouterControlModal';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 
@@ -231,7 +232,9 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     null
   );
   const [busySubId, setBusySubId] = useState<string | null>(null);
-  const [preparingProxyUrl, setPreparingProxyUrl] = useState<string | null>(null);
+  const [customerRouterTarget, setCustomerRouterTarget] = useState<CustomerRouterTarget | null>(
+    null
+  );
 
   // Remote Wi-Fi Change Modal
   const [wifiModalSub, setWifiModalSub] = useState<FtthSubscriber | null>(null);
@@ -2015,7 +2018,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                       {filteredSubscribers.map((sub) => {
                         const effStatus = classifyOpticalStatus(sub.rxPowerDbm, sub.opticalStatus);
                         const mapsUrl = buildGoogleMapsLink(sub.gpsCoords);
-                        const proxyUrl = buildCpeProxyUrl(tenantUuid, sub.staticIp);
+                        const canOpenCpe = Boolean(sub.staticIp || sub.pppoeUsername);
                         const waUrl = buildFtthWhatsAppUrl(sub, effStatus, isAr);
 
                         return (
@@ -2114,31 +2117,30 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                   <Wifi className="h-3 w-3" />
                                   Wi-Fi
                                 </button>
-                                {proxyUrl ? (
-                                  <a
-                                    href={proxyUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => {
-                                      void openCpeProxyRouterTab({
-                                        tenantUuid,
-                                        routerId: activeRouter.id,
-                                        proxyUrl,
-                                        event: e,
-                                        onPreparingChange: (preparing) =>
-                                          setPreparingProxyUrl(preparing ? proxyUrl : null),
+                                {canOpenCpe ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id, {
+                                        waitMs: 0,
                                         commandSender: cloudSendRouterCommand,
                                       });
+                                      setCustomerRouterTarget({
+                                        displayName: sub.fullName,
+                                        ip: sub.staticIp || '',
+                                        username: sub.pppoeUsername,
+                                        sourceLabel: 'FTTH',
+                                      });
                                     }}
-                                    title={isAr ? 'فتح راوتر العميل' : 'Open Customer Router'}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition"
+                                    title={isAr ? 'فتح راوتر العميل (TR-069 & Web)' : 'Open Customer Router (TR-069 & Web)'}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
                                   >
-                                    <Globe className={`h-3 w-3 ${preparingProxyUrl === proxyUrl ? 'animate-spin' : ''}`} />
-                                    {preparingProxyUrl === proxyUrl ? (isAr ? 'تهيئة...' : 'Wait...') : 'CPE'}
-                                  </a>
+                                    <Globe className="h-3 w-3" />
+                                    CPE
+                                  </button>
                                 ) : (
                                   <span
-                                    title={isAr ? 'يتطلب Static IP لفتح راوتر العميل' : 'Set Static IP to enable CPE Proxy'}
+                                    title={isAr ? 'يتطلب Static IP أو PPPoE' : 'Set Static IP or PPPoE username'}
                                     className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2 py-1.5 text-[11px] text-slate-500 opacity-60"
                                   >
                                     <Globe className="h-3 w-3" />
@@ -2183,7 +2185,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                   {filteredSubscribers.map((sub) => {
                     const effStatus = classifyOpticalStatus(sub.rxPowerDbm, sub.opticalStatus);
                     const mapsUrl = buildGoogleMapsLink(sub.gpsCoords);
-                    const proxyUrl = buildCpeProxyUrl(tenantUuid, sub.staticIp);
+                    const canOpenCpe = Boolean(sub.staticIp || sub.pppoeUsername);
                     const waUrl = buildFtthWhatsAppUrl(sub, effStatus, isAr);
 
                     return (
@@ -2285,33 +2287,26 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                             <Wifi className="h-3.5 w-3.5" />
                             {isAr ? 'تغيير Wi-Fi 📶' : 'Wi-Fi SSID/Pass 📶'}
                           </button>
-                          {proxyUrl && (
-                            <a
-                              href={proxyUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => {
-                                void openCpeProxyRouterTab({
-                                  tenantUuid,
-                                  routerId: activeRouter.id,
-                                  proxyUrl,
-                                  event: e,
-                                  onPreparingChange: (preparing) =>
-                                    setPreparingProxyUrl(preparing ? proxyUrl : null),
+                          {canOpenCpe && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id, {
+                                  waitMs: 0,
                                   commandSender: cloudSendRouterCommand,
                                 });
+                                setCustomerRouterTarget({
+                                  displayName: sub.fullName,
+                                  ip: sub.staticIp || '',
+                                  username: sub.pppoeUsername,
+                                  sourceLabel: 'FTTH',
+                                });
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300 cursor-pointer"
                             >
-                              <Globe className={`h-3.5 w-3.5 ${preparingProxyUrl === proxyUrl ? 'animate-spin' : ''}`} />
-                              {preparingProxyUrl === proxyUrl
-                                ? isAr
-                                  ? 'جاري التهيئة...'
-                                  : 'Preparing...'
-                                : isAr
-                                ? 'فتح راوتر العميل 🌐'
-                                : 'Open Router 🌐'}
-                            </a>
+                              <Globe className="h-3.5 w-3.5" />
+                              {isAr ? 'فتح راوتر العميل 🌐' : 'Open Router 🌐'}
+                            </button>
                           )}
                           <a
                             href={waUrl}
@@ -3327,6 +3322,15 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
           </div>
         </div>
       )}
+
+      <CustomerRouterControlModal
+        isOpen={Boolean(customerRouterTarget)}
+        onClose={() => setCustomerRouterTarget(null)}
+        lang={lang}
+        tenantUuid={tenantUuid}
+        routerId={activeRouter.id}
+        target={customerRouterTarget}
+      />
     </div>
   );
 };

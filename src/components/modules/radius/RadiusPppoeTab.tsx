@@ -29,12 +29,13 @@ import {
 import {
   RouterActiveSession,
   RouterCloudInventory,
-  buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
   cloudSendRouterCommand,
-  openCpeProxyRouterTab,
+  ensureCpeProxyNatRuleOnce,
 } from '../../../utils/firebaseCloud';
+import { CustomerRouterTarget } from '../../../utils/acsTr069';
+import { CustomerRouterControlModal } from '../../CustomerRouterControlModal';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
 interface RadiusPppoeTabProps {
@@ -48,11 +49,7 @@ interface RadiusPppoeTabProps {
   onSaveSubscribers: (next: RadiusPppoeSubscriber[]) => void;
   liveInventory: RouterCloudInventory | null;
   activeSessions?: RouterActiveSession[];
-  onOpenCpeRouter?: (
-    proxyUrl: string,
-    event: React.MouseEvent<HTMLAnchorElement>,
-    setPreparing: (preparing: boolean) => void
-  ) => Promise<void>;
+  onOpenCustomerRouter?: (target: CustomerRouterTarget) => void;
 }
 
 export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
@@ -66,7 +63,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   onSaveSubscribers,
   liveInventory,
   activeSessions = [],
-  onOpenCpeRouter,
+  onOpenCustomerRouter,
 }) => {
   const pppoePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'pppoe' || p.serviceMode === 'both'),
@@ -88,7 +85,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'expired'>('all');
   const [importing, setImporting] = useState(false);
-  const [preparingProxyUrl, setPreparingProxyUrl] = useState<string | null>(null);
+  const [localRouterTarget, setLocalRouterTarget] = useState<CustomerRouterTarget | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const liveSessionMap = useMemo(() => {
@@ -624,7 +621,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                   const liveSess = liveSessionMap.get(sub.username.trim().toLowerCase());
                   const isLiveOnline = (Boolean(liveSess) || lc.status === 'online') && !sub.disabled;
                   const cpeIp = liveSess?.address || sub.staticIp || '';
-                  const cpeProxyUrl = buildCpeProxyUrl(tenantUuid, cpeIp);
+                  const canOpenRouter = Boolean(cpeIp || sub.macAddress || sub.username);
                   return (
                     <tr key={sub.id} className="hover:bg-indigo-500/5 transition">
                       <td className="px-4 py-3">
@@ -717,46 +714,40 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center justify-end gap-1">
-                          {cpeProxyUrl && (
-                            <a
-                              href={cpeProxyUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => {
-                                const setPreparing = (preparing: boolean) =>
-                                  setPreparingProxyUrl(preparing ? cpeProxyUrl : null);
-                                if (onOpenCpeRouter) {
-                                  void onOpenCpeRouter(cpeProxyUrl, e, setPreparing);
+                          {canOpenRouter && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target: CustomerRouterTarget = {
+                                  displayName: sub.clientName || sub.username,
+                                  ip: cpeIp,
+                                  mac: sub.macAddress,
+                                  username: sub.username,
+                                  sourceLabel: 'PPPoE',
+                                };
+                                if (onOpenCustomerRouter) {
+                                  onOpenCustomerRouter(target);
                                 } else {
-                                  void openCpeProxyRouterTab({
-                                    tenantUuid,
-                                    routerId: activeRouter.id,
-                                    proxyUrl: cpeProxyUrl,
-                                    event: e,
-                                    onPreparingChange: setPreparing,
+                                  void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id, {
+                                    waitMs: 0,
                                     commandSender: cloudSendRouterCommand,
                                   });
+                                  setLocalRouterTarget(target);
                                 }
                               }}
                               title={
                                 lang === 'ar'
-                                  ? `فتح راوتر المشترك (${cpeIp}) 🌐`
-                                  : `Open Customer Router (${cpeIp}) 🌐`
+                                  ? `التحكم براوتر المشترك (${cpeIp || sub.username}) 🌐`
+                                  : `Control Customer Router (${cpeIp || sub.username}) 🌐`
                               }
                               aria-label={`Open Router ${sub.username}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20"
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 cursor-pointer"
                             >
-                              <Globe className={`h-3.5 w-3.5 ${preparingProxyUrl === cpeProxyUrl ? 'animate-spin' : ''}`} />
+                              <Globe className="h-3.5 w-3.5" />
                               <span className="hidden xl:inline">
-                                {preparingProxyUrl === cpeProxyUrl
-                                  ? lang === 'ar'
-                                    ? 'جاري التهيئة...'
-                                    : 'Preparing...'
-                                  : lang === 'ar'
-                                  ? 'فتح الراوتر 🌐'
-                                  : 'Open Router 🌐'}
+                                {lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}
                               </span>
-                            </a>
+                            </button>
                           )}
                           <button
                             type="button"
@@ -846,6 +837,17 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
           </div>
         )}
       </div>
+
+      {!onOpenCustomerRouter && (
+        <CustomerRouterControlModal
+          isOpen={Boolean(localRouterTarget)}
+          onClose={() => setLocalRouterTarget(null)}
+          lang={lang}
+          tenantUuid={tenantUuid}
+          routerId={activeRouter.id}
+          target={localRouterTarget}
+        />
+      )}
     </div>
   );
 };

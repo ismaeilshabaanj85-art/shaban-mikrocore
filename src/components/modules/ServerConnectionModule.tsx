@@ -245,7 +245,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     });
   };
 
-  const connectorScript = generateOneLineConnector({
+  const baseConnectorScript = generateOneLineConnector({
     osVersion,
     tenantUuid: user.tenantUuid,
     routerId: activeRouter.id,
@@ -254,6 +254,12 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     enableCloudDdns,
     port,
   });
+
+  const connectorScript = [
+    baseConnectorScript,
+    ':do { :if ([/ip firewall nat find comment="Shaban-CPE-Auto"] = "") do={/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Auto" place-before=0} } on-error={}',
+    ':do { :if ([/ip dhcp-server option find name="shaban-acs"] = "") do={/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs} } on-error={}',
+  ].join('\n');
 
   return (
     <div className="space-y-6">

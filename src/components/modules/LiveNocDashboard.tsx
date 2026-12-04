@@ -40,13 +40,14 @@ import {
   RouterInjectedAccount,
   RouterIpEntry,
   RouterLogEntry,
-  buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
   cloudSendRouterCommand,
   detectIpConflicts,
-  openCpeProxyRouterTab,
+  ensureCpeProxyNatRuleOnce,
 } from '../../utils/firebaseCloud';
+import { CustomerRouterTarget } from '../../utils/acsTr069';
+import { CustomerRouterControlModal } from '../CustomerRouterControlModal';
 import {
   buildBanMacCommand,
   buildCleanExpiredAccountsCommand,
@@ -342,7 +343,9 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   const [sandboxInventory, setSandboxInventory] = useState<RouterCloudInventory>(SANDBOX_INVENTORY);
   const [syncingInventory, setSyncingInventory] = useState(false);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
-  const [preparingProxyUrl, setPreparingProxyUrl] = useState<string | null>(null);
+  const [customerRouterTarget, setCustomerRouterTarget] = useState<CustomerRouterTarget | null>(
+    null
+  );
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
@@ -1081,46 +1084,33 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center justify-end gap-1.5">
-                            {(() => {
-                              const proxyUrl = buildCpeProxyUrl(effectiveTenant, ses.address);
-                              if (!proxyUrl) return null;
-                              const isPreparing = preparingProxyUrl === proxyUrl;
-                              return (
-                                <a
-                                  href={proxyUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => {
-                                    void openCpeProxyRouterTab({
-                                      tenantUuid: effectiveTenant,
-                                      routerId: activeRouter.id,
-                                      proxyUrl,
-                                      event: e,
-                                      onPreparingChange: (preparing) =>
-                                        setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                      commandSender: cloudSendRouterCommand,
-                                    });
-                                  }}
-                                  title={
-                                    lang === 'ar'
-                                      ? `فتح راوتر المشترك (${ses.address}) 🌐`
-                                      : `Open Customer Router (${ses.address}) 🌐`
-                                  }
-                                  className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap"
-                                >
-                                  <Globe className={`h-3 w-3 ${isPreparing ? 'animate-spin' : ''}`} />
-                                  <span>
-                                    {isPreparing
-                                      ? lang === 'ar'
-                                        ? 'جاري التهيئة...'
-                                        : 'Preparing...'
-                                      : lang === 'ar'
-                                      ? 'فتح الراوتر 🌐'
-                                      : 'Open Router 🌐'}
-                                  </span>
-                                </a>
-                              );
-                            })()}
+                            {(ses.address || ses.mac || ses.user) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void ensureCpeProxyNatRuleOnce(effectiveTenant, activeRouter.id, {
+                                    waitMs: 0,
+                                    commandSender: cloudSendRouterCommand,
+                                  });
+                                  setCustomerRouterTarget({
+                                    displayName: ses.user || ses.address,
+                                    ip: ses.address || '',
+                                    mac: ses.mac,
+                                    username: ses.user,
+                                    sourceLabel: ses.type.toUpperCase(),
+                                  });
+                                }}
+                                title={
+                                  lang === 'ar'
+                                    ? `التحكم براوتر المشترك (${ses.address || ses.user}) 🌐`
+                                    : `Control Customer Router (${ses.address || ses.user}) 🌐`
+                                }
+                                className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
+                              >
+                                <Globe className="h-3 w-3" />
+                                <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={busyActionKey === `kick_${ses.user}`}
@@ -1578,46 +1568,32 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                           </td>
                           <td className="px-3 py-2.5 text-end">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {(() => {
-                                const proxyUrl = buildCpeProxyUrl(effectiveTenant, entry.address);
-                                if (!proxyUrl) return null;
-                                const isPreparing = preparingProxyUrl === proxyUrl;
-                                return (
-                                  <a
-                                    href={proxyUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => {
-                                      void openCpeProxyRouterTab({
-                                        tenantUuid: effectiveTenant,
-                                        routerId: activeRouter.id,
-                                        proxyUrl,
-                                        event: e,
-                                        onPreparingChange: (preparing) =>
-                                          setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                        commandSender: cloudSendRouterCommand,
-                                      });
-                                    }}
-                                    title={
-                                      lang === 'ar'
-                                        ? `فتح راوتر الجهاز (${entry.address}) 🌐`
-                                        : `Open Customer Router (${entry.address}) 🌐`
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap"
-                                  >
-                                    <Globe className={`h-3 w-3 ${isPreparing ? 'animate-spin' : ''}`} />
-                                    <span>
-                                      {isPreparing
-                                        ? lang === 'ar'
-                                          ? 'جاري التهيئة...'
-                                          : 'Preparing...'
-                                        : lang === 'ar'
-                                        ? 'فتح الراوتر 🌐'
-                                        : 'Open Router 🌐'}
-                                    </span>
-                                  </a>
-                                );
-                              })()}
+                              {(entry.address || entry.mac) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void ensureCpeProxyNatRuleOnce(effectiveTenant, activeRouter.id, {
+                                      waitMs: 0,
+                                      commandSender: cloudSendRouterCommand,
+                                    });
+                                    setCustomerRouterTarget({
+                                      displayName: entry.hostName || entry.address,
+                                      ip: entry.address || '',
+                                      mac: entry.mac,
+                                      sourceLabel: entry.source || 'LAN/ARP',
+                                    });
+                                  }}
+                                  title={
+                                    lang === 'ar'
+                                      ? `التحكم براوتر الجهاز (${entry.address}) 🌐`
+                                      : `Control Customer Router (${entry.address}) 🌐`
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
+                                >
+                                  <Globe className="h-3 w-3" />
+                                  <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={!entry.mac}
@@ -1828,6 +1804,15 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
           </div>
         </div>
       )}
+
+      <CustomerRouterControlModal
+        isOpen={Boolean(customerRouterTarget)}
+        onClose={() => setCustomerRouterTarget(null)}
+        lang={lang}
+        tenantUuid={effectiveTenant}
+        routerId={activeRouter.id}
+        target={customerRouterTarget}
+      />
     </div>
   );
 };
