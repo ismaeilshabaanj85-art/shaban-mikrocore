@@ -746,6 +746,39 @@ export interface TenantL2tpClientConfig {
  * connecting outward to VPS 204.152.220.44 without touching existing WAN gateways,
  * existing VPN tunnels, or RADIUS settings.
  */
+export function buildTenantL2tpClientSteps(cfg: TenantL2tpClientConfig): string[] {
+  const user = sanitizeCliToken(cfg.routerUser, 'rtr_mikrocore001');
+  const pass = (cfg.vpnPass || '').replace(/["\r\n\\$]/g, '') || 'MikroCoreVpn2026';
+  const server = sanitizeCliToken(cfg.serverIp || VPN_VPS_SERVER_IP, VPN_VPS_SERVER_IP);
+
+  return [
+    `/interface l2tp-client remove [find name="MikroCore-VPN"]`,
+    `/routing table add name="MikroCore_VPN_RT" fib`,
+    `/interface l2tp-client add name="MikroCore-VPN" connect-to=${server} user="${user}" password="${pass}" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"`,
+    `/ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-table="MikroCore_VPN_RT" comment="MikroCore_VPN"`,
+    `/ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-mark="MikroCore_VPN_RT" comment="MikroCore_VPN"`,
+    `/ip firewall filter add chain=forward connection-mark="MikroCore_VPN_Conn" action=accept place-before=0 comment="MikroCore_VPN"`,
+    `/ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN"`,
+    `/ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN"`,
+    `/ip firewall mangle add chain=prerouting connection-mark="MikroCore_VPN_Conn" in-interface!="MikroCore-VPN" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no comment="MikroCore_VPN"`,
+    `/ip firewall mangle add chain=forward in-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 passthrough=yes comment="MikroCore_VPN"`,
+    `/ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN"`,
+    `/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs`,
+  ];
+}
+
+export function buildTenantL2tpClientDisableSteps(): string[] {
+  return [
+    `/interface l2tp-client remove [find name="MikroCore-VPN"]`,
+    `/interface l2tp-client remove [find comment="MikroCore_VPN"]`,
+    `/ip firewall nat remove [find comment="MikroCore_VPN"]`,
+    `/ip firewall mangle remove [find comment="MikroCore_VPN"]`,
+    `/ip firewall filter remove [find comment="MikroCore_VPN"]`,
+    `/ip route remove [find comment="MikroCore_VPN"]`,
+    `/routing table remove [find name="MikroCore_VPN_RT"]`,
+  ];
+}
+
 export function buildTenantL2tpClientEnableCommand(cfg: TenantL2tpClientConfig): string {
   const user = sanitizeCliToken(cfg.routerUser, 'rtr_mikrocore001');
   const pass = (cfg.vpnPass || '').replace(/["\r\n\\$]/g, '') || 'MikroCoreVpn2026';

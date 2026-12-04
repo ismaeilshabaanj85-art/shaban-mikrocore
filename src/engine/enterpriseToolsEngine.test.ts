@@ -30,7 +30,9 @@ import {
   buildStarlinkPeakSaverDisableCommand,
   buildStarlinkPeakSaverEnableCommand,
   buildTenantL2tpClientDisableCommand,
+  buildTenantL2tpClientDisableSteps,
   buildTenantL2tpClientEnableCommand,
+  buildTenantL2tpClientSteps,
   calculateThroughputMbps,
   classifyPublicIpStatus,
   computePingAndJitter,
@@ -295,6 +297,27 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
   assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip route remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/routing table remove \[find name="MikroCore_VPN_RT"\]/);
+
+  const steps = buildTenantL2tpClientSteps({
+    osVersion: 'v7',
+    routerUser: id.routerUser,
+    vpnPass: 'Pass1234567890',
+  });
+  assert.equal(steps.length, 12);
+  assert.equal(steps[0], '/interface l2tp-client remove [find name="MikroCore-VPN"]');
+  assert.equal(steps[1], '/routing table add name="MikroCore_VPN_RT" fib');
+  assert.equal(
+    steps[2],
+    '/interface l2tp-client add name="MikroCore-VPN" connect-to=204.152.220.44 user="rtr_abc123456789" password="Pass1234567890" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"'
+  );
+  assert.equal(
+    steps[11],
+    '/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs'
+  );
+
+  const disableSteps = buildTenantL2tpClientDisableSteps();
+  assert.equal(disableSteps.length, 7);
+  assert.equal(disableSteps[0], '/interface l2tp-client remove [find name="MikroCore-VPN"]');
 });
 
 test("Ismaeil's Method PCC Load Balancing & Rollback support 2/3 WANs on v6 & v7 tagged Ismaeil_LB", () => {
