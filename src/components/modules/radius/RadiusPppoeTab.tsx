@@ -744,7 +744,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 cursor-pointer"
                             >
                               <Globe className="h-3.5 w-3.5" />
-                              <span className="hidden xl:inline">
+                              <span className="hidden sm:inline">
                                 {lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}
                               </span>
                             </button>

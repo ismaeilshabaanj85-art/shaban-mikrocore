@@ -223,6 +223,22 @@ test('acsFetchDevices and acsPostDeviceTask communicate with GenieACS endpoints 
       ),
       true
     );
+
+    // Simulate HTTPS mixed-content block
+    const g = globalThis as unknown as { window?: { location?: { protocol: string } } };
+    const prevWin = g.window;
+    g.window = { location: { protocol: 'https:' } };
+    globalThis.fetch = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+    try {
+      const blockedRes = await acsFetchDevices();
+      assert.equal(blockedRes.ok, false);
+      assert.equal(blockedRes.mixedContentBlocked, true);
+      assert.match(blockedRes.error || '', /Failed to fetch/);
+    } finally {
+      g.window = prevWin;
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

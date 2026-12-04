@@ -279,7 +279,20 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
     assert.match(cmd, /disabled=no/);
     assert.match(cmd, /comment="MikroCore_VPN"/);
     assert.match(cmd, /:do \{ \/interface list member add list=LAN interface=MikroCore-VPN comment="MikroCore_VPN" \} on-error=\{\}/);
+    assert.match(cmd, /new-connection-mark="MikroCore_VPN_Conn"/);
+    assert.match(cmd, /new-routing-mark="MikroCore_VPN_RT"/);
     assert.match(cmd, /action=masquerade comment="MikroCore_VPN"/);
+    assert.match(
+      cmd,
+      /:do \{ :if \(\[\/ip dhcp-server option find name="shaban-acs"\] = ""\) do=\{\/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; \/ip dhcp-server network set \[find\] dhcp-option=shaban-acs\} \} on-error=\{\}/
+    );
+    if (osVersion === 'v7') {
+      assert.match(cmd, /\/routing table add name="MikroCore_VPN_RT" fib comment="MikroCore_VPN"/);
+      assert.match(cmd, /gateway="MikroCore-VPN" routing-table="MikroCore_VPN_RT"/);
+    } else {
+      assert.doesNotMatch(cmd, /\/routing table add/);
+      assert.match(cmd, /gateway="MikroCore-VPN" routing-mark="MikroCore_VPN_RT"/);
+    }
   }
 
   const rollback = buildTenantL2tpClientDisableCommand();
@@ -287,6 +300,8 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
   assert.match(rollback, /\/interface list member remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall nat remove \[find comment="MikroCore_VPN"\]/);
   assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
+  assert.match(rollback, /\/ip route remove \[find comment="MikroCore_VPN"\]/);
+  assert.match(rollback, /\/routing table remove \[find comment="MikroCore_VPN"\]/);
 });
 
 test("Ismaeil's Method PCC Load Balancing & Rollback support 2/3 WANs on v6 & v7 tagged Ismaeil_LB", () => {

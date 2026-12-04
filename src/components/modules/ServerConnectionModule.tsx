@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   Globe,
+  KeyRound,
+  Play,
   Plus,
   Router,
   Server,
   Shield,
   Trash2,
+  Unplug,
   Wifi,
 } from 'lucide-react';
 import {
@@ -21,7 +24,19 @@ import {
 import {
   generateOneLineConnector,
 } from '../../engine/networkEngine';
-import { cloudFetchRouterTelemetry } from '../../utils/firebaseCloud';
+import {
+  VPN_VPS_SERVER_IP,
+  buildTenantL2tpClientDisableCommand,
+  buildTenantL2tpClientEnableCommand,
+  deriveTenantVpnIdentity,
+  generateVpnPassword,
+} from '../../engine/enterpriseToolsEngine';
+import {
+  cloudFetchRouterTelemetry,
+  cloudFetchTenantVpnRecord,
+  cloudSaveTenantVpnRecord,
+  cloudSendAndAwaitRouterCommand,
+} from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 
@@ -73,6 +88,78 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   const [enableCloudDdns, setEnableCloudDdns] = useState(
     activeRouter.osVersion === 'v7' || activeRouter.connectionMethod === 'cloud_ddns'
   );
+
+  // Tenant-Isolated L2TP VPN state (MikroCore_VPN)
+  const vpnIdentity = useMemo(() => deriveTenantVpnIdentity(user.tenantUuid), [user.tenantUuid]);
+  const [vpnPass, setVpnPass] = useState<string>('');
+  const [vpnBusy, setVpnBusy] = useState<'connect' | 'disconnect' | null>(null);
+  const [vpnNotice, setVpnNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const cacheKey = `mikrocore_vpn_creds_${user.tenantUuid}`;
+
+    const hydrateVpnCreds = async () => {
+      let cachedPass = '';
+      let cachedClientPass = '';
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { vpnPass?: string; vpnClientPass?: string };
+          cachedPass = parsed.vpnPass || '';
+          cachedClientPass = parsed.vpnClientPass || '';
+        }
+      } catch {
+        // ignore
+      }
+      if (!cancelled && cachedPass) {
+        setVpnPass(cachedPass);
+      }
+
+      const cloudRes = await cloudFetchTenantVpnRecord(user.tenantUuid);
+      if (cancelled) return;
+
+      const finalRtrPass = cloudRes.vpnPass || cachedPass || generateVpnPassword(14);
+      const finalCliPass = cloudRes.vpnClientPass || cachedClientPass || generateVpnPassword(14);
+
+      setVpnPass(finalRtrPass);
+
+      try {
+        const prevRaw = localStorage.getItem(cacheKey);
+        const prevParsed = prevRaw ? (JSON.parse(prevRaw) as Record<string, unknown>) : {};
+        localStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            ...prevParsed,
+            vpnPass: finalRtrPass,
+            vpnClientPass: finalCliPass,
+          })
+        );
+      } catch {
+        // ignore
+      }
+
+      if (!cloudRes.vpnPass || !cloudRes.vpnClientPass) {
+        void cloudSaveTenantVpnRecord(user.tenantUuid, {
+          vpnPass: finalRtrPass,
+          vpnClientPass: finalCliPass,
+          routerUser: vpnIdentity.routerUser,
+          clientUser: vpnIdentity.clientUser,
+          cleanId: vpnIdentity.cleanId,
+          ...(cloudRes.wgPublicKey ? { wgPublicKey: cloudRes.wgPublicKey } : {}),
+          ...(cloudRes.wgPrivateKey ? { wgPrivateKey: cloudRes.wgPrivateKey } : {}),
+          ...(cloudRes.wgServerPublicKey ? { wgServerPublicKey: cloudRes.wgServerPublicKey } : {}),
+          ...(cloudRes.wgSubnet ? { wgSubnet: cloudRes.wgSubnet, vpnSubnet: cloudRes.wgSubnet } : {}),
+          ...(cloudRes.wgAddress ? { wgAddress: cloudRes.wgAddress } : {}),
+        });
+      }
+    };
+
+    void hydrateVpnCreds();
+    return () => {
+      cancelled = true;
+    };
+  }, [user.tenantUuid, vpnIdentity]);
 
   const syncFormToRouter = (r: RouterProfile) => {
     setName(r.name);
@@ -245,7 +332,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     });
   };
 
-  const baseConnectorScript = generateOneLineConnector({
+  // Main MikroCore_CloudAgent one-line connection script (kept strictly untouched)
+  const connectorScript = generateOneLineConnector({
     osVersion,
     tenantUuid: user.tenantUuid,
     routerId: activeRouter.id,
@@ -255,11 +343,70 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     port,
   });
 
-  const connectorScript = [
-    baseConnectorScript,
-    ':do { :if ([/ip firewall nat find comment="Shaban-CPE-Auto"] = "") do={/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Auto" place-before=0} } on-error={}',
-    ':do { :if ([/ip dhcp-server option find name="shaban-acs"] = "") do={/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs} } on-error={}',
-  ].join('\n');
+  // Complete Tenant-Isolated L2TP VPN Script (MikroCore_VPN + v6/v7 return-path MikroCore_VPN_RT + TR-069 Option 43)
+  const safeRtrPass = vpnPass || 'MikroCoreVpn2026';
+  const vpnConnectScript = buildTenantL2tpClientEnableCommand({
+    osVersion,
+    routerUser: vpnIdentity.routerUser,
+    vpnPass: safeRtrPass,
+    serverIp: VPN_VPS_SERVER_IP,
+  });
+  const vpnDisconnectScript = buildTenantL2tpClientDisableCommand();
+
+  const handleVpnAction = async (action: 'connect' | 'disconnect') => {
+    setVpnBusy(action);
+    setVpnNotice(null);
+    const script = action === 'connect' ? vpnConnectScript : vpnDisconnectScript;
+
+    if (mode === 'sandbox') {
+      setVpnBusy(null);
+      setVpnNotice({
+        ok: true,
+        text:
+          action === 'connect'
+            ? lang === 'ar'
+              ? 'وضع المحاكاة: سكربت ربط نفق MikroCore_VPN وتوجيه العودة (v6/v7) جاهز — انسخه أو انتقل للوضع الحي للتنفيذ التلقائي.'
+              : 'Sandbox mode: MikroCore_VPN tunnel & v6/v7 return-path policy routing script ready.'
+            : lang === 'ar'
+            ? 'وضع المحاكاة: سيتم إزالة عناصر MikroCore_VPN فقط دون المساس بأي إعدادات أخرى.'
+            : 'Sandbox mode: Disconnect & Unlink removes ONLY MikroCore_VPN items safely.',
+      });
+      return;
+    }
+
+    const res = await cloudSendAndAwaitRouterCommand(user.tenantUuid, activeRouter.id, script);
+    setVpnBusy(null);
+    if (res.ok && res.executed) {
+      setVpnNotice({
+        ok: true,
+        text:
+          action === 'connect'
+            ? lang === 'ar'
+              ? 'تم تفعيل نفق MikroCore-VPN وتوجيه العودة (MikroCore_VPN_RT) وتسجيل TR-069 بنجاح ✅'
+              : 'MikroCore-VPN tunnel, return-path policy routing, and TR-069 auto-enroll applied ✅'
+            : lang === 'ar'
+            ? 'تم فصل وإلغاء ربط MikroCore_VPN وإزالة قواعده من الميكروتك بأمان ✅'
+            : 'Disconnected & unlinked MikroCore_VPN items safely from MikroTik ✅',
+      });
+    } else if (res.ok) {
+      setVpnNotice({
+        ok: true,
+        text:
+          action === 'connect'
+            ? lang === 'ar'
+              ? 'تم إرسال أمر ربط MikroCore_VPN إلى طابور السحابة (سينفذه الوكيل خلال ثوانٍ).'
+              : 'MikroCore_VPN connect command queued for Cloud Agent execution.'
+            : lang === 'ar'
+            ? 'تم إرسال أمر فصل وإلغاء ربط MikroCore_VPN إلى طابور السحابة.'
+            : 'Disconnect & Unlink VPN command queued for Cloud Agent execution.',
+      });
+    } else {
+      setVpnNotice({
+        ok: false,
+        text: res.error || (lang === 'ar' ? 'تعذر إرسال الأمر للراوتر.' : 'Failed to dispatch command to router.'),
+      });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -555,12 +702,12 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
         </div>
       </form>
 
-      {/* Personalized One-Line Connector Script */}
+      {/* Personalized One-Line Connector Script (MikroCore_CloudAgent) */}
       <CodeTerminalBox
         title={
           lang === 'ar'
-            ? 'سكربت الربط أحادي السطر (الصقه في New Terminal داخل Winbox)'
-            : 'Personalized One-Line Connector Script (Paste in Winbox New Terminal)'
+            ? 'سكربت الربط أحادي السطر (MikroCore_CloudAgent — الصقه في New Terminal داخل Winbox)'
+            : 'MikroCore_CloudAgent Connector Script (Paste in Winbox New Terminal)'
         }
         code={connectorScript}
         filename={`connector_${activeRouter.name}.rsc`}
@@ -570,6 +717,123 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
         onSaveToVault={onSaveToVault}
         showRestApply={false}
       />
+
+      {/* Complete Tenant-Isolated L2TP VPN Script (MikroCore_VPN + v6/v7 Return-Path + TR-069 Option 43) */}
+      <div className="noc-glass rounded-2xl p-5 space-y-4 border border-cyan-500/25">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <KeyRound className="h-4.5 w-4.5 text-cyan-400 shrink-0" />
+              <span>
+                {lang === 'ar'
+                  ? 'نفق L2TP VPN المعزول للمستأجر (MikroCore_VPN) + التسجيل التلقائي لـ TR-069'
+                  : 'Tenant-Isolated L2TP VPN (MikroCore_VPN) & TR-069 Auto-Enroll'}
+              </span>
+            </h3>
+            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+              {lang === 'ar'
+                ? 'ينشئ نفق MikroCore-VPN مع توجيه عودة كامل (MikroCore_VPN_RT + MikroCore_VPN_Conn) لـ RouterOS v6 و v7 لفتح صحون Ubiquiti وراوترات المشتركين فوراً دون المساس ببوابات الإنترنت أو الراديوس، مع تفعيل DHCP Option 43 للانضمام التلقائي لـ TR-069 ACS.'
+                : 'Configures MikroCore-VPN with full v6/v7 return-path policy routing (MikroCore_VPN_RT + MikroCore_VPN_Conn) for instant Ubiquiti/MikroTik/CPE access, plus non-intrusive TR-069 DHCP Option 43 auto-enrollment.'}
+            </p>
+          </div>
+
+          <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-300" dir="ltr">
+            RouterOS {osVersion.toUpperCase()} · {vpnIdentity.routerUser}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+            <p className="text-[10px] text-slate-400">
+              {lang === 'ar' ? 'خادم VPN السحابي (VPS)' : 'Cloud VPN Server'}
+            </p>
+            <p className="mt-1 font-mono text-xs font-bold text-cyan-300 tabular-nums" dir="ltr">
+              {VPN_VPS_SERVER_IP}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+            <p className="text-[10px] text-slate-400">
+              {lang === 'ar' ? 'مستخدم الراوتر المعزول' : 'Isolated Router User'}
+            </p>
+            <p className="mt-1 font-mono text-xs font-bold text-white" dir="ltr">
+              {vpnIdentity.routerUser}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-[#050A18]/85 p-3">
+            <p className="text-[10px] text-slate-400">
+              {lang === 'ar' ? 'كلمة مرور النفق (vpnPass)' : 'Tunnel Password (vpnPass)'}
+            </p>
+            <p className="mt-1 font-mono text-xs font-bold text-emerald-300 truncate" dir="ltr">
+              {safeRtrPass}
+            </p>
+          </div>
+        </div>
+
+        {vpnNotice && (
+          <div
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+              vpnNotice.ok
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            {vpnNotice.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={vpnBusy !== null}
+            onClick={() => void handleVpnAction('connect')}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>
+              {vpnBusy === 'connect'
+                ? lang === 'ar'
+                  ? 'جارٍ تطبيق نفق VPN...'
+                  : 'Applying VPN Tunnel...'
+                : lang === 'ar'
+                ? 'ربط وتفعيل نفق MikroCore_VPN 🚀'
+                : 'Connect & Apply MikroCore_VPN 🚀'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={vpnBusy !== null}
+            onClick={() => void handleVpnAction('disconnect')}
+            className="inline-flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer"
+          >
+            <Unplug className="h-3.5 w-3.5" />
+            <span>
+              {vpnBusy === 'disconnect'
+                ? lang === 'ar'
+                  ? 'جارٍ فصل وإلغاء الربط...'
+                  : 'Disconnecting VPN...'
+                : lang === 'ar'
+                ? 'فصل وإلغاء ربط VPN 🔌'
+                : 'Disconnect & Unlink VPN 🔌'}
+            </span>
+          </button>
+        </div>
+
+        <CodeTerminalBox
+          title={
+            lang === 'ar'
+              ? `سكربت MikroCore_VPN الكامل (RouterOS ${osVersion.toUpperCase()} + Return-Path + TR-069)`
+              : `Complete MikroCore_VPN Script (RouterOS ${osVersion.toUpperCase()} + Return-Path + TR-069)`
+          }
+          code={vpnConnectScript}
+          filename={`mikrocore_vpn_${activeRouter.name}.rsc`}
+          lang={lang}
+          mode={mode}
+          activeRouter={{ ...activeRouter, osVersion, host, port, apiUser, apiPassword }}
+          tenantUuid={user.tenantUuid}
+          onSaveToVault={onSaveToVault}
+        />
+      </div>
     </div>
   );
 };

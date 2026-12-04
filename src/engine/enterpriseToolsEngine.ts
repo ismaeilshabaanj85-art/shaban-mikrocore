@@ -750,6 +750,7 @@ export function buildTenantL2tpClientEnableCommand(cfg: TenantL2tpClientConfig):
   const user = sanitizeCliToken(cfg.routerUser, 'rtr_mikrocore001');
   const pass = (cfg.vpnPass || '').replace(/["\r\n\\$]/g, '') || 'MikroCoreVpn2026';
   const server = sanitizeCliToken(cfg.serverIp || VPN_VPS_SERVER_IP, VPN_VPS_SERVER_IP);
+  const isV7 = cfg.osVersion === 'v7';
 
   return [
     `# Shaban MikroCore | Tenant-Isolated L2TP VPN Client (${cfg.osVersion.toUpperCase()})`,
@@ -759,12 +760,28 @@ export function buildTenantL2tpClientEnableCommand(cfg: TenantL2tpClientConfig):
     `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip route remove [find comment="MikroCore_VPN"] } on-error={}`,
+    ...(isV7
+      ? [`:do { /routing table remove [find comment="MikroCore_VPN"] } on-error={}`]
+      : []),
     `/interface l2tp-client add name="MikroCore-VPN" connect-to=${server} user="${user}" password="${pass}" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"`,
     `:do { /interface list member add list=LAN interface=MikroCore-VPN comment="MikroCore_VPN" } on-error={}`,
-    `/ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN"`,
+    ...(isV7
+      ? [
+          `:do { /routing table add name="MikroCore_VPN_RT" fib comment="MikroCore_VPN" } on-error={}`,
+          `:do { /ip route add dst-address=0.0.0.0/0 gateway="MikroCore-VPN" routing-table="MikroCore_VPN_RT" distance=1 comment="MikroCore_VPN" } on-error={}`,
+        ]
+      : [
+          `:do { /ip route add dst-address=0.0.0.0/0 gateway="MikroCore-VPN" routing-mark="MikroCore_VPN_RT" distance=1 comment="MikroCore_VPN" } on-error={}`,
+        ]),
+    `:do { /ip firewall mangle add chain=output connection-mark="MikroCore_VPN_Conn" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall mangle add chain=output connection-mark="MikroCore_VPN_Conn" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no comment="MikroCore_VPN" }`,
+    `:do { /ip firewall mangle add chain=prerouting in-interface!="MikroCore-VPN" connection-mark="MikroCore_VPN_Conn" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall mangle add chain=prerouting in-interface!="MikroCore-VPN" connection-mark="MikroCore_VPN_Conn" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no comment="MikroCore_VPN" }`,
+    `:do { /ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN" }`,
     `/ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN"`,
-    `:do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}`,
-    `:do { /ip firewall filter add chain=input in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}`,
+    `:do { /ip firewall filter add chain=forward out-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall filter add chain=forward out-interface="MikroCore-VPN" action=accept comment="MikroCore_VPN" }`,
+    `:do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept comment="MikroCore_VPN" }`,
+    `:do { /ip firewall filter add chain=input in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={ /ip firewall filter add chain=input in-interface="MikroCore-VPN" action=accept comment="MikroCore_VPN" }`,
+    `:do { :if ([/ip dhcp-server option find name="shaban-acs"] = "") do={/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs} } on-error={}`,
     `:log info "MikroCore_VPN client tunnel MikroCore-VPN enabled for ${user}"`,
   ].join('\n');
 }
@@ -776,10 +793,13 @@ export function buildTenantL2tpClientDisableCommand(): string {
   return [
     `# Shaban MikroCore | Safe Rollback L2TP VPN (MikroCore_VPN Only)`,
     `:do { /interface l2tp-client remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /interface l2tp-client remove [find name="MikroCore-VPN"] } on-error={}`,
     `:do { /interface list member remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /ip route remove [find comment="MikroCore_VPN"] } on-error={}`,
+    `:do { /routing table remove [find comment="MikroCore_VPN"] } on-error={}`,
     `:log info "MikroCore_VPN client tunnel and rules removed safely"`,
   ].join('\n');
 }

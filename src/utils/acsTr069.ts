@@ -489,9 +489,26 @@ export function buildAcsRebootTask(): AcsTaskPayload {
   return { name: 'reboot' };
 }
 
+export function isMixedContentBlockedError(err: unknown, targetUrl: string): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const isHttpsPage =
+    typeof window !== 'undefined' &&
+    typeof window.location !== 'undefined' &&
+    window.location.protocol === 'https:';
+  const isHttpTarget = targetUrl.trim().toLowerCase().startsWith('http://');
+  const looksBlocked =
+    /failed to fetch|networkerror|load failed|mixed content|insecure|blocked/i.test(msg);
+  return Boolean(isHttpsPage && isHttpTarget && looksBlocked);
+}
+
 export async function acsFetchDevices(
   baseUrl: string = ACS_API_BASE_URL
-): Promise<{ ok: boolean; devices: NormalizedAcsDevice[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  devices: NormalizedAcsDevice[];
+  error?: string;
+  mixedContentBlocked?: boolean;
+}> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -510,9 +527,11 @@ export async function acsFetchDevices(
       .map((item) => normalizeAcsDevice(item));
     return { ok: true, devices };
   } catch (err) {
+    const mixedContentBlocked = isMixedContentBlockedError(err, baseUrl);
     return {
       ok: false,
       devices: [],
+      mixedContentBlocked,
       error: err instanceof Error ? err.message : 'ACS network unreachable',
     };
   } finally {
@@ -524,7 +543,12 @@ export async function acsPostDeviceTask(
   deviceId: string,
   task: AcsTaskPayload,
   baseUrl: string = ACS_API_BASE_URL
-): Promise<{ ok: boolean; status?: number; error?: string }> {
+): Promise<{
+  ok: boolean;
+  status?: number;
+  error?: string;
+  mixedContentBlocked?: boolean;
+}> {
   const cleanId = sanitizeInput(deviceId).trim();
   if (!cleanId) {
     return { ok: false, error: 'Missing TR-069 Device ID' };
@@ -551,8 +575,10 @@ export async function acsPostDeviceTask(
     }
     return { ok: true, status: res.status };
   } catch (err) {
+    const mixedContentBlocked = isMixedContentBlockedError(err, baseUrl);
     return {
       ok: false,
+      mixedContentBlocked,
       error: err instanceof Error ? err.message : 'ACS task dispatch failed',
     };
   } finally {

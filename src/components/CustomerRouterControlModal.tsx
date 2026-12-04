@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Language } from '../types/mikrocore';
 import {
+  ACS_API_BASE_URL,
   ACS_CWMP_URL,
   CustomerRouterTarget,
   NormalizedAcsDevice,
@@ -53,6 +54,7 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
 
   const [loadingAcs, setLoadingAcs] = useState(false);
   const [acsError, setAcsError] = useState<string | null>(null);
+  const [mixedContentBlocked, setMixedContentBlocked] = useState(false);
   const [matchedDevice, setMatchedDevice] = useState<NormalizedAcsDevice | null>(null);
   const [allDevicesCount, setAllDevicesCount] = useState(0);
 
@@ -79,6 +81,7 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
     if (!target) return;
     setLoadingAcs(true);
     setAcsError(null);
+    setMixedContentBlocked(false);
 
     // 1. Idempotent one-time MikroTik enrollment (DHCP Option 43 + NAT Masquerade) via cloudSendRouterCommand
     setEnrollStatus('syncing');
@@ -95,6 +98,7 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
     if (!acsRes.ok) {
       setMatchedDevice(null);
       setAllDevicesCount(0);
+      setMixedContentBlocked(Boolean(acsRes.mixedContentBlocked));
       setAcsError(acsRes.error || 'ACS unreachable');
       setLoadingAcs(false);
       return;
@@ -103,14 +107,15 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
     setAllDevicesCount(acsRes.devices.length);
     const match = matchAcsDevice(acsRes.devices, target);
     setMatchedDevice(match);
-    if (match?.ssid) {
-      setWifiSsid((prev) => prev || match.ssid);
-    }
+    setWifiSsid(match?.ssid || '');
     setLoadingAcs(false);
   }, [target, tenantUuid, routerId]);
 
   useEffect(() => {
     if (!isOpen || !target) return;
+    setMatchedDevice(null);
+    setAcsError(null);
+    setMixedContentBlocked(false);
     setActionNotice(null);
     setConfirmReboot(false);
     setShowClients(false);
@@ -160,7 +165,11 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
     } else {
       setActionNotice({
         ok: false,
-        text: isAr
+        text: res.mixedContentBlocked
+          ? isAr
+            ? 'حظر المتصفح إرسال أمر HTTP من صفحة HTTPS — فعّل "المحتوى غير الآمن" من إعدادات الموقع أو استخدم الفتح المباشر أعلاه.'
+            : 'Browser blocked HTTP task from HTTPS — allow Insecure Content in Site Settings or use Direct Web Access above.'
+          : isAr
           ? `تعذر تحديث Wi-Fi عبر TR-069: ${res.error || 'خطأ'}`
           : `TR-069 Wi-Fi update failed: ${res.error || 'Error'}`,
       });
@@ -178,7 +187,11 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
       setBusyAction(null);
       setActionNotice({
         ok: false,
-        text: isAr
+        text: res.mixedContentBlocked
+          ? isAr
+            ? 'حظر المتصفح إرسال أمر HTTP من صفحة HTTPS — فعّل "المحتوى غير الآمن" من إعدادات الموقع أو افتح رابط الويب المباشر أعلاه.'
+            : 'Browser blocked HTTP task from HTTPS — allow Insecure Content in Site Settings or open Direct Web Access above.'
+          : isAr
           ? `تعذر تفعيل الإدارة عن بعد عبر TR-069: ${res.error || 'خطأ'}`
           : `Failed to enable Remote Web Access via TR-069: ${res.error || 'Error'}`,
       });
@@ -221,7 +234,11 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
     } else {
       setActionNotice({
         ok: false,
-        text: isAr
+        text: res.mixedContentBlocked
+          ? isAr
+            ? 'حظر المتصفح إرسال أمر HTTP من صفحة HTTPS — فعّل "المحتوى غير الآمن" من إعدادات الموقع.'
+            : 'Browser blocked HTTP task from HTTPS — allow Insecure Content in Site Settings.'
+          : isAr
           ? `فشل إرسال أمر إعادة التشغيل: ${res.error || 'خطأ'}`
           : `Remote Reboot failed: ${res.error || 'Error'}`,
       });
@@ -579,21 +596,66 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2 text-xs">
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3 text-xs">
               <p className="font-extrabold text-amber-300">
-                {isAr
+                {mixedContentBlocked
+                  ? isAr
+                    ? 'حظر المتصفح اتصال HTTP المختلط بخدمة TR-069 ACS (Mixed Content)'
+                    : 'Browser Blocked HTTP Mixed Content to TR-069 ACS'
+                  : acsError
+                  ? isAr
+                    ? 'تعذر الوصول الفوري لخدمة TR-069 ACS'
+                    : 'Unable to Reach TR-069 ACS Directly'
+                  : isAr
                   ? 'لم يتم العثور على هذا الراوتر بعد في سيرفر TR-069 ACS'
                   : 'Router not yet registered in TR-069 ACS'}
               </p>
-              <p className="text-slate-300 leading-relaxed">
-                {acsError
-                  ? isAr
-                    ? `تنبيه الاتصال بـ ACS: ${acsError}. يمكنك استخدام زر "فتح صفحة الويب مباشرة 🌐" أعلاه.`
-                    : `ACS query notice: ${acsError}. You can still use "Open Direct Web Page 🌐" above.`
-                  : isAr
-                  ? `تم إرسال أمر DHCP Option 43 (${ACS_CWMP_URL}) إلى الميكروتك (${allDevicesCount} أجهزة مسجلة في ACS حالياً). سيتصل راوتر المشترك تلقائياً عند تجديد DHCP أو إعادة التشغيل.`
-                  : `MikroTik DHCP Option 43 (${ACS_CWMP_URL}) has been provisioned (${allDevicesCount} devices currently registered in ACS). Customer routers enroll automatically on DHCP renewal or reboot.`}
-              </p>
+
+              {mixedContentBlocked || acsError ? (
+                <>
+                  <p className="text-slate-300 leading-relaxed">
+                    {mixedContentBlocked
+                      ? isAr
+                        ? 'للسماح بالتحكم المباشر عبر TR-069 من داخل صفحة HTTPS: اضغط أيقونة القفل/الإعدادات بجانب شريط العنوان ← إعدادات الموقع (Site settings) ← المحتوى غير الآمن (Insecure content) ← سماح (Allow)، ثم اضغط تحديث. كما يمكنك فتح الروابط المباشرة أدناه فوراً.'
+                        : 'To enable TR-069 ACS queries from this HTTPS page: click the lock/tune icon in the browser address bar → Site settings → Insecure content → Allow, then click Refresh. You can also open the direct links below.'
+                      : isAr
+                      ? `تفاصيل الاستعلام (${acsError}): تأكد من السماح بالمحتوى غير الآمن (Allow Insecure Content) إذا كنت تتصفح عبر HTTPS، أو استخدم الروابط المباشرة أدناه.`
+                      : `ACS query notice (${acsError}): If browsing over HTTPS, allow Insecure Content in Site Settings or use the direct links below.`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`${ACS_API_BASE_URL}/devices`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 transition"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>
+                        {isAr ? 'فتح رابط ACS API مباشرة ↗' : 'Open Direct ACS API Link ↗'}
+                      </span>
+                    </a>
+                    {directProxyUrl && (
+                      <a
+                        href={directProxyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 transition"
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                        <span>
+                          {isAr ? 'فتح راوتر المشترك مباشرة 🌐' : 'Open Direct CPE Proxy 🌐'}
+                        </span>
+                      </a>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-slate-300 leading-relaxed">
+                  {isAr
+                    ? `تم إرسال أمر DHCP Option 43 (${ACS_CWMP_URL}) إلى الميكروتك (${allDevicesCount} أجهزة مسجلة في ACS حالياً). سيتصل راوتر المشترك تلقائياً عند تجديد DHCP أو إعادة التشغيل.`
+                    : `MikroTik DHCP Option 43 (${ACS_CWMP_URL}) has been provisioned (${allDevicesCount} devices currently registered in ACS). Customer routers enroll automatically on DHCP renewal or reboot.`}
+                </p>
+              )}
             </div>
           )}
         </div>
