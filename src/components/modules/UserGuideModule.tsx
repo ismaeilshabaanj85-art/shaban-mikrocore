@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   HelpCircle,
   Search,
+  ShieldCheck,
 } from 'lucide-react';
 import { Language, ModuleId } from '../../types/mikrocore';
 
@@ -413,6 +414,28 @@ export const UserGuideModule: React.FC<UserGuideModuleProps> = ({ lang, onNaviga
             placeholder={lang === 'ar' ? 'ابحث في الدليل...' : 'Search user guide...'}
             className="w-full rounded-xl border border-slate-700 bg-[#050A18] ps-9 pe-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
           />
+        </div>
+      </div>
+
+      {/* Attribution & Permissions Banner */}
+      <div
+        data-testid="user-guide-attribution-banner"
+        className="noc-glass rounded-2xl border border-cyan-400/45 bg-gradient-to-r from-cyan-500/12 via-indigo-500/10 to-emerald-500/12 p-4 flex items-start gap-3"
+      >
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs sm:text-sm font-extrabold text-cyan-200">
+            {lang === 'ar'
+              ? 'تفعيل الأقسام والميزات المتقدمة — Shaban MikroCore'
+              : 'Advanced Modules & Features Activation — Shaban MikroCore'}
+          </p>
+          <p className="text-xs text-slate-200 leading-relaxed">
+            {lang === 'ar'
+              ? 'جميع الوحدات الهندسية المتقدمة وأقسام النظام في منصة Shaban MikroCore يتم تفعيلها وإتاحتها لكل مشترك أو موزع فرعي حسب الصلاحيات التي يمنحها السيد إسماعيل شعبان.'
+              : 'All advanced engineering modules and platform sections in Shaban MikroCore are activated and delegated according to permissions granted by Mr. Ismaeil Shaban.'}
+          </p>
         </div>
       </div>
 

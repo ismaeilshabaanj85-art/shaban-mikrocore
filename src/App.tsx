@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Lock, ShieldAlert } from 'lucide-react';
 import {
   AppMode,
+  AppTheme,
   BackupVaultItem,
   CaptivePortalConfig,
   CpeDevice,
@@ -102,6 +104,14 @@ import {
 import { LiveTopologyModule } from './components/modules/LiveTopologyModule';
 import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
 import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
+import { FtthCoreModule } from './components/modules/FtthCoreModule';
+import { IspCalculatorModule } from './components/modules/IspCalculatorModule';
+import {
+  getFirstAuthorizedModule,
+  getModuleRbacGroup,
+  getRbacGroupLabel,
+  isModuleAuthorized,
+} from './utils/rbac';
 
 function createEmptyDailyTraffic(dateYmd: string = new Date().toISOString().slice(0, 10)): DailyTrafficSample {
   return {
@@ -131,11 +141,20 @@ function loadDailyTraffic(tenantUuid: string, routerId: string): DailyTrafficSam
 
 export default function App() {
   const [lang, setLang] = useState<Language>('ar');
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = localStorage.getItem('mikrocore_theme_v1');
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [mode, setMode] = useState<AppMode>('sandbox');
   const [user, setUser] = useState<SessionUser | null>(() => loadSession());
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     const existing = loadSession();
-    return existing?.role === 'superadmin' ? 'admin' : 'noc';
+    if (!existing) return 'noc';
+    return existing.role === 'superadmin' ? 'admin' : getFirstAuthorizedModule(existing);
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -227,6 +246,16 @@ export default function App() {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
+
+  // Sync Crystal Light / NOC Dark theme attribute & persist in localStorage
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('mikrocore_theme_v1', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
 
   const reloadTenantData = useCallback((tenantUuid: string) => {
     const tenantRouters = loadTenantRouters(tenantUuid);
@@ -330,7 +359,9 @@ export default function App() {
     setLoginAdminMode(false);
     saveSession(nextUser);
     setUser(nextUser);
-    setActiveModule(nextUser.role === 'superadmin' ? 'admin' : 'noc');
+    setActiveModule(
+      nextUser.role === 'superadmin' ? 'admin' : getFirstAuthorizedModule(nextUser)
+    );
   };
 
   const handleLogout = () => {
@@ -342,6 +373,10 @@ export default function App() {
 
   const toggleLang = () => {
     setLang((prev) => (prev === 'ar' ? 'en' : 'ar'));
+  };
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   const handleChangeMode = (nextMode: AppMode) => {
@@ -772,11 +807,22 @@ export default function App() {
     );
   }
 
+  const moduleAuthorized = isModuleAuthorized(user, activeModule);
+  const lockedGroup = getModuleRbacGroup(activeModule);
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#050A18] text-slate-100">
+    <div
+      className={`min-h-screen flex flex-col transition-colors duration-200 ${
+        theme === 'light'
+          ? 'bg-[#F1F5F9] text-[#0F172A]'
+          : 'bg-[#060B19] text-slate-100'
+      }`}
+    >
       <TopBar
         lang={lang}
         onToggleLang={toggleLang}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         mode={mode}
         onChangeMode={handleChangeMode}
         activeRouter={activeRouter}
@@ -803,8 +849,8 @@ export default function App() {
           user={user}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 pb-24 overflow-x-hidden">
-          <div className="mx-auto max-w-6xl space-y-4">
+        <main className="flex-1 min-w-0 p-5 sm:p-6 pb-24 overflow-x-hidden">
+          <div className="mx-auto max-w-6xl space-y-5">
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
                 role="status"
@@ -835,7 +881,55 @@ export default function App() {
               </div>
             )}
 
-            {activeModule === 'noc' && (
+            {!moduleAuthorized && (
+              <div
+                data-testid="rbac-access-denied"
+                className="noc-glass rounded-2xl border border-amber-400/45 p-8 text-center space-y-4"
+              >
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-500/15 text-amber-300">
+                  <Lock className="h-7 w-7" />
+                </div>
+                <div className="space-y-1.5 max-w-xl mx-auto">
+                  <h2 className="text-lg font-extrabold text-white flex items-center justify-center gap-2">
+                    <ShieldAlert className="h-5 w-5 text-amber-400" />
+                    <span>
+                      {lang === 'ar' ? 'القسم مقفل حسب الصلاحيات' : 'Module Access Restricted'}
+                    </span>
+                  </h2>
+                  <p className="text-sm font-bold text-amber-200 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'غير مصرح لك بالوصول إلى هذا القسم — يرجى مراجعة الإدارة أو الموزع الرئيسي لتفعيل الصلاحية'
+                      : 'You are not authorized to access this section — please contact Administration or your Master Reseller to activate permission.'}
+                  </p>
+                  {lockedGroup !== 'public' && lockedGroup !== 'admin' && (
+                    <p className="text-xs text-slate-400">
+                      {lang === 'ar' ? 'القسم المطلوب:' : 'Required Module:'}{' '}
+                      <span className="font-bold text-cyan-300">
+                        {getRbacGroupLabel(lockedGroup, lang)}
+                      </span>
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule(getFirstAuthorizedModule(user))}
+                    className="rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'العودة إلى الأقسام المفعلة' : 'Go to Authorized Modules'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('guide')}
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-bold text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'دليل الاستخدام' : 'User Guide'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {moduleAuthorized && activeModule === 'noc' && (
               <LiveNocDashboard
                 lang={lang}
                 mode={mode}
@@ -850,7 +944,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'topology' && (
+            {moduleAuthorized && activeModule === 'topology' && (
               <LiveTopologyModule
                 lang={lang}
                 mode={mode}
@@ -860,7 +954,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'connection' && (
+            {moduleAuthorized && activeModule === 'connection' && (
               <ServerConnectionModule
                 lang={lang}
                 mode={mode}
@@ -878,7 +972,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'wizard' && (
+            {moduleAuthorized && activeModule === 'wizard' && (
               <ZeroTouchWizardModule
                 lang={lang}
                 mode={mode}
@@ -888,35 +982,38 @@ export default function App() {
               />
             )}
 
-            {(activeModule === 'radius_setup' ||
-              activeModule === 'radius_profiles' ||
-              activeModule === 'radius_vouchers' ||
-              activeModule === 'radius_pppoe' ||
-              activeModule === 'radius_resellers' ||
-              activeModule === 'radius_reports' ||
-              activeModule === 'radius_branches') && (
-              <CloudRadiusModule
-                activeTab={activeModule as RadiusModuleTabId}
-                onSelectTab={setActiveModule}
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                accountType={user.accountType}
-                parentTenantUuid={user.parentTenantUuid}
-                branchId={user.branchId}
-                branchName={user.branchName}
-                expiryDate={user.expiryDate}
-                portalNetworkName={portal.networkTitle}
-                portalSupportPhone={portal.supportPhone1}
-                liveInventory={liveInventory}
-                liveTelemetrySerial={liveTelemetry?.serialNumber || boundRouterSerial}
-                onRouterSerialBound={(serial) => setBoundRouterSerial(serial)}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
+            {moduleAuthorized &&
+              (activeModule === 'radius_setup' ||
+                activeModule === 'radius_profiles' ||
+                activeModule === 'radius_vouchers' ||
+                activeModule === 'radius_pppoe' ||
+                activeModule === 'radius_resellers' ||
+                activeModule === 'radius_reports' ||
+                activeModule === 'radius_branches') && (
+                <CloudRadiusModule
+                  activeTab={activeModule as RadiusModuleTabId}
+                  onSelectTab={setActiveModule}
+                  lang={lang}
+                  mode={mode}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  accountType={user.accountType}
+                  parentTenantUuid={user.parentTenantUuid}
+                  branchId={user.branchId}
+                  branchName={user.branchName}
+                  expiryDate={user.expiryDate}
+                  portalNetworkName={portal.networkTitle}
+                  portalSupportPhone={portal.supportPhone1}
+                  liveInventory={liveInventory}
+                  liveTelemetry={liveTelemetry}
+                  allowedModules={user.allowedModules}
+                  liveTelemetrySerial={liveTelemetry?.serialNumber || boundRouterSerial}
+                  onRouterSerialBound={(serial) => setBoundRouterSerial(serial)}
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
 
-            {activeModule === 'pcc_security' && (
+            {moduleAuthorized && activeModule === 'pcc_security' && (
               <PccStarlinkSecurityModule
                 lang={lang}
                 mode={mode}
@@ -926,7 +1023,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'ismaeil_lb' && (
+            {moduleAuthorized && activeModule === 'ismaeil_lb' && (
               <IsmaeilLoadBalancingModule
                 lang={lang}
                 mode={mode}
@@ -936,7 +1033,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'speedtest' && (
+            {moduleAuthorized && activeModule === 'speedtest' && (
               <SpeedTestProModule
                 lang={lang}
                 mode={mode}
@@ -946,78 +1043,90 @@ export default function App() {
               />
             )}
 
-            {(activeModule === 'public_ip' ||
-              activeModule === 'vpn_l2tp' ||
-              activeModule === 'starlink_quota' ||
-              activeModule === 'quota_guard' ||
-              activeModule === 'loop_protect' ||
-              activeModule === 'maintenance_mode' ||
-              activeModule === 'daily_report') && (
-              <MikroTikEnterpriseModules
-                activeModule={activeModule as EnterpriseMikroTikModuleId}
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                publicInfo={publicInfo}
-                onPublicInfoUpdated={(info) => {
-                  setPublicInfo(info);
-                  try {
-                    if (info) {
-                      localStorage.setItem(
-                        `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
-                        JSON.stringify(info)
-                      );
+            {moduleAuthorized &&
+              (activeModule === 'public_ip' ||
+                activeModule === 'vpn_l2tp' ||
+                activeModule === 'starlink_quota' ||
+                activeModule === 'quota_guard' ||
+                activeModule === 'loop_protect' ||
+                activeModule === 'maintenance_mode' ||
+                activeModule === 'daily_report') && (
+                <MikroTikEnterpriseModules
+                  activeModule={activeModule as EnterpriseMikroTikModuleId}
+                  lang={lang}
+                  mode={mode}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  publicInfo={publicInfo}
+                  onPublicInfoUpdated={(info) => {
+                    setPublicInfo(info);
+                    try {
+                      if (info) {
+                        localStorage.setItem(
+                          `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+                          JSON.stringify(info)
+                        );
+                      }
+                    } catch {
+                      // ignore
                     }
-                  } catch {
-                    // ignore
-                  }
-                }}
-                liveTelemetry={liveTelemetry}
-                dailyTraffic={dailyTraffic}
-                onResetDailyTraffic={() => {
-                  const empty = createEmptyDailyTraffic();
-                  setDailyTraffic(empty);
-                  try {
-                    localStorage.setItem(
-                      `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
-                      JSON.stringify(empty)
-                    );
-                  } catch {
-                    // ignore
-                  }
-                }}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
+                  }}
+                  liveTelemetry={liveTelemetry}
+                  dailyTraffic={dailyTraffic}
+                  onResetDailyTraffic={() => {
+                    const empty = createEmptyDailyTraffic();
+                    setDailyTraffic(empty);
+                    try {
+                      localStorage.setItem(
+                        `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+                        JSON.stringify(empty)
+                      );
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
 
-            {(activeModule === 'cisco' ||
-              activeModule === 'cisco_vlans' ||
-              activeModule === 'cisco_l2' ||
-              activeModule === 'cisco_lacp' ||
-              activeModule === 'cisco_routing' ||
-              activeModule === 'cisco_qos') && (
-              <CiscoProModule
+            {moduleAuthorized && activeModule === 'ftth_core' && (
+              <FtthCoreModule
                 lang={lang}
                 mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
-                focusedTab={
-                  activeModule === 'cisco_l2'
-                    ? 'l2'
-                    : activeModule === 'cisco_lacp'
-                    ? 'lacp'
-                    : activeModule === 'cisco_routing'
-                    ? 'routing'
-                    : activeModule === 'cisco_qos'
-                    ? 'qos'
-                    : 'vlans'
-                }
                 onSaveToVault={handleSaveToVault}
               />
             )}
 
-            {activeModule === 'troubleshooter' && (
+            {moduleAuthorized &&
+              (activeModule === 'cisco' ||
+                activeModule === 'cisco_vlans' ||
+                activeModule === 'cisco_l2' ||
+                activeModule === 'cisco_lacp' ||
+                activeModule === 'cisco_routing' ||
+                activeModule === 'cisco_qos') && (
+                <CiscoProModule
+                  lang={lang}
+                  mode={mode}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  focusedTab={
+                    activeModule === 'cisco_l2'
+                      ? 'l2'
+                      : activeModule === 'cisco_lacp'
+                      ? 'lacp'
+                      : activeModule === 'cisco_routing'
+                      ? 'routing'
+                      : activeModule === 'cisco_qos'
+                      ? 'qos'
+                      : 'vlans'
+                  }
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
+
+            {moduleAuthorized && activeModule === 'troubleshooter' && (
               <TroubleshooterTerminalModule
                 lang={lang}
                 mode={mode}
@@ -1027,7 +1136,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'portal' && (
+            {moduleAuthorized && activeModule === 'portal' && (
               <CaptivePortalModule
                 lang={lang}
                 portal={portal}
@@ -1035,7 +1144,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'finance' && (
+            {moduleAuthorized && activeModule === 'finance' && (
               <FinancePosModule
                 lang={lang}
                 resellers={resellers}
@@ -1067,7 +1176,7 @@ export default function App() {
               />
             )}
 
-            {activeModule === 'towers' && (
+            {moduleAuthorized && activeModule === 'towers' && (
               <TowersAutomationModule
                 lang={lang}
                 mode={mode}
@@ -1085,6 +1194,16 @@ export default function App() {
                 onSaveVouchers={handleSaveVouchers}
                 resellers={resellers}
                 onSaveResellers={handleSaveResellers}
+                onSaveToVault={handleSaveToVault}
+              />
+            )}
+
+            {activeModule === 'calculator' && (
+              <IspCalculatorModule
+                lang={lang}
+                mode={mode}
+                activeRouter={activeRouter}
+                tenantUuid={user.tenantUuid}
                 onSaveToVault={handleSaveToVault}
               />
             )}
@@ -1137,6 +1256,7 @@ export default function App() {
         tenantUuid={user.tenantUuid}
         liveTelemetry={liveTelemetry}
         onNavigateModule={setActiveModule}
+        onTestInSandbox={handleTestInSandbox}
       />
       <OfflineIndicator lang={lang} />
     </div>

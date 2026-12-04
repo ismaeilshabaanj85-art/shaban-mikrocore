@@ -49,8 +49,10 @@ interface RadiusBackupImportPanelProps {
   onImportedCards: (params: {
     vouchers: RadiusVoucher[];
     cardsMap: Record<string, RadiusCloudCardRecord>;
+    autoCreatedPlans?: RadiusPlan[];
   }) => void;
   onImportedRoutedCards?: (routed: RoutedImportBatch) => void;
+  onAutoCreatedPlans?: (plans: RadiusPlan[]) => void;
 }
 
 type ImportModeTab = 'dma' | 'excel';
@@ -68,6 +70,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   cards,
   onImportedCards,
   onImportedRoutedCards,
+  onAutoCreatedPlans,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [importTab, setImportTab] = useState<ImportModeTab>('dma');
@@ -107,6 +110,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
         rows: [] as RadiusBackupCardRow[],
         vouchers: [] as RadiusVoucher[],
         cardsMap: {} as Record<string, RadiusCloudCardRecord>,
+        autoCreatedPlans: [] as RadiusPlan[],
         skippedCount: 0,
       };
     }
@@ -302,6 +306,9 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
 
         const results = await Promise.all(patchPromises);
         onImportedRoutedCards(routedImport);
+        if (parsedImport.autoCreatedPlans.length > 0) {
+          onAutoCreatedPlans?.(parsedImport.autoCreatedPlans);
+        }
 
         const allOk = results.every((r) => r.ok);
         const maxElapsedMs = results.reduce((acc, r) => Math.max(acc, r.elapsedMs), 100);
@@ -346,6 +353,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
       onImportedCards({
         vouchers: parsedImport.vouchers,
         cardsMap: parsedImport.cardsMap,
+        autoCreatedPlans: parsedImport.autoCreatedPlans,
       });
 
       const secLabel = (Math.max(100, patchRes.elapsedMs) / 1000).toFixed(2);
@@ -684,15 +692,32 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
           )}
 
           {/* Parsed Preview & Atomic Commit Bar */}
-          {parsedImport.rows.length > 0 && (
+          {(selectedFileName || activeRawRows.length > 0 || dmaRawText.trim().length > 0) && (
             <div className="space-y-3 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-[#0B142B]/80 p-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-200 tabular-nums">
-                    {lang === 'ar'
-                      ? `جاهز للاستيراد: ${parsedImport.rows.length.toLocaleString()} بطاقة`
-                      : `Ready to import: ${parsedImport.rows.length.toLocaleString()} cards`}
+                  <span
+                    className={`rounded-lg border px-2.5 py-1 font-bold tabular-nums ${
+                      parsedImport.rows.length > 0
+                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
+                        : 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {parsedImport.rows.length > 0
+                      ? lang === 'ar'
+                        ? `جاهز للاستيراد: ${parsedImport.rows.length.toLocaleString()} بطاقة`
+                        : `Ready to import: ${parsedImport.rows.length.toLocaleString()} cards`
+                      : lang === 'ar'
+                      ? 'لم يتم العثور على بطاقات صالحة في البيانات المرفوعة'
+                      : 'No valid card rows detected in uploaded data'}
                   </span>
+                  {parsedImport.autoCreatedPlans.length > 0 && (
+                    <span className="rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-bold text-indigo-200 tabular-nums">
+                      {lang === 'ar'
+                        ? `إنشاء ${parsedImport.autoCreatedPlans.length} باقة تلقائياً`
+                        : `Auto-creating ${parsedImport.autoCreatedPlans.length} profile(s)`}
+                    </span>
+                  )}
                   {isMasterReseller && routedImport && (
                     <span
                       data-testid="import-routing-summary"
@@ -732,9 +757,9 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                 <button
                   type="button"
                   onClick={handleCommitBulkImport}
-                  disabled={importing}
+                  disabled={importing || parsedImport.rows.length === 0}
                   data-testid="commit-bulk-import-btn"
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 via-indigo-400 to-emerald-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_0_18px_rgba(16,185,129,0.28)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
                 >
                   {importing ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -750,60 +775,62 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
               </div>
 
               {/* Compact Preview of First 5 Cards */}
-              <div className="overflow-x-auto rounded-xl border border-slate-800">
-                <table className="w-full text-start text-[11px]">
-                  <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="px-3 py-2 text-start">username</th>
-                      <th className="px-3 py-2 text-start">password</th>
-                      <th className="px-3 py-2 text-start">package</th>
-                      {isMasterReseller && (
-                        <th className="px-3 py-2 text-start">
-                          {lang === 'ar' ? 'الفرع / التوجيه' : 'branch'}
-                        </th>
-                      )}
-                      <th className="px-3 py-2 text-start">status</th>
-                      <th className="px-3 py-2 text-start">time (s)</th>
-                      <th className="px-3 py-2 text-start">data (bytes)</th>
-                      <th className="px-3 py-2 text-start">expiration</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70 font-mono" dir="ltr">
-                    {parsedImport.rows.slice(0, 5).map((r) => {
-                      const targetInfo = isMasterReseller
-                        ? routedTargetByUsername.get(r.username.trim().toLowerCase())
-                        : undefined;
-                      return (
-                        <tr key={r.username} className="bg-[#0B142B]/50 text-slate-200">
-                          <td className="px-3 py-1.5 font-bold text-cyan-300">{r.username}</td>
-                          <td className="px-3 py-1.5">{r.password}</td>
-                          <td className="px-3 py-1.5 text-indigo-300">{r.package}</td>
-                          {isMasterReseller && (
-                            <td className="px-3 py-1.5 font-sans">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
-                                  targetInfo && targetInfo.branchId !== 'main'
-                                    ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
-                                    : 'border-slate-700 bg-slate-900/70 text-slate-300'
-                                }`}
-                              >
-                                <span>{targetInfo?.branchName || '—'}</span>
-                                {targetInfo?.matchedByRow && (
-                                  <span className="text-[9px] text-emerald-300">Auto</span>
-                                )}
-                              </span>
-                            </td>
-                          )}
-                          <td className="px-3 py-1.5">{r.status}</td>
-                          <td className="px-3 py-1.5 tabular-nums">{r.remaining_time_seconds}</td>
-                          <td className="px-3 py-1.5 tabular-nums">{r.remaining_data_bytes}</td>
-                          <td className="px-3 py-1.5 text-slate-400">{r.expiration_date || '—'}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              {parsedImport.rows.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-800">
+                  <table className="w-full text-start text-[11px]">
+                    <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="px-3 py-2 text-start">username</th>
+                        <th className="px-3 py-2 text-start">password</th>
+                        <th className="px-3 py-2 text-start">package</th>
+                        {isMasterReseller && (
+                          <th className="px-3 py-2 text-start">
+                            {lang === 'ar' ? 'الفرع / التوجيه' : 'branch'}
+                          </th>
+                        )}
+                        <th className="px-3 py-2 text-start">status</th>
+                        <th className="px-3 py-2 text-start">time (s)</th>
+                        <th className="px-3 py-2 text-start">data (bytes)</th>
+                        <th className="px-3 py-2 text-start">expiration</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 font-mono" dir="ltr">
+                      {parsedImport.rows.slice(0, 5).map((r) => {
+                        const targetInfo = isMasterReseller
+                          ? routedTargetByUsername.get(r.username.trim().toLowerCase())
+                          : undefined;
+                        return (
+                          <tr key={r.username} className="bg-[#0B142B]/50 text-slate-200">
+                            <td className="px-3 py-1.5 font-bold text-cyan-300">{r.username}</td>
+                            <td className="px-3 py-1.5">{r.password}</td>
+                            <td className="px-3 py-1.5 text-indigo-300">{r.package}</td>
+                            {isMasterReseller && (
+                              <td className="px-3 py-1.5 font-sans">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                    targetInfo && targetInfo.branchId !== 'main'
+                                      ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                                      : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                                  }`}
+                                >
+                                  <span>{targetInfo?.branchName || '—'}</span>
+                                  {targetInfo?.matchedByRow && (
+                                    <span className="text-[9px] text-emerald-300">Auto</span>
+                                  )}
+                                </span>
+                              </td>
+                            )}
+                            <td className="px-3 py-1.5">{r.status}</td>
+                            <td className="px-3 py-1.5 tabular-nums">{r.remaining_time_seconds}</td>
+                            <td className="px-3 py-1.5 tabular-nums">{r.remaining_data_bytes}</td>
+                            <td className="px-3 py-1.5 text-slate-400">{r.expiration_date || '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

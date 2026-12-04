@@ -9,7 +9,9 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Terminal,
+  Trash2,
   X,
   Zap,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import {
   Language,
   RadiusPlan,
   RadiusSubBranch,
+  RbacModuleGroup,
   RouterOSVersion,
   SystemRadiusSettings,
 } from '../../../types/mikrocore';
@@ -29,6 +32,7 @@ import { buildRadiusLinkScript } from '../../../engine/radiusEngine';
 import {
   BranchLiveRouterStatus,
   cloudBindBranchRouterSerialIfUnbound,
+  cloudDeleteBranch,
   cloudFetchBranchLiveStatus,
   cloudFetchSubReseller,
   cloudFetchTenant,
@@ -38,12 +42,14 @@ import {
   cloudPutSubReseller,
   cloudSendAndAwaitRouterCommand,
 } from '../../../utils/firebaseCloud';
+import { RBAC_GROUP_DEFINITIONS, sanitizeAllowedModules } from '../../../utils/rbac';
 import { generateUUID, sanitizeCliToken, sanitizeInput, sha256Hex } from '../../../utils/security';
 
 interface RadiusBranchesTabProps {
   lang: Language;
   parentTenantUuid: string;
   parentExpiryDate?: string;
+  parentAllowedModules?: string[];
   masterPlans: RadiusPlan[];
   radiusSettings: SystemRadiusSettings;
   branches: RadiusSubBranch[];
@@ -58,6 +64,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   lang,
   parentTenantUuid,
   parentExpiryDate,
+  parentAllowedModules,
   masterPlans,
   radiusSettings,
   branches,
@@ -67,10 +74,18 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   onBranchLiveStatusUpdated,
   onOpenBranchRadius,
 }) => {
+  const cleanParentModules = sanitizeAllowedModules(parentAllowedModules);
+  const delegatableGroups = cleanParentModules
+    ? RBAC_GROUP_DEFINITIONS.filter((g) => cleanParentModules.includes(g.key))
+    : RBAC_GROUP_DEFINITIONS;
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [branchName, setBranchName] = useState('');
   const [subUsername, setSubUsername] = useState('');
   const [subPassword, setSubPassword] = useState('');
+  const [newBranchAllowedModules, setNewBranchAllowedModules] = useState<RbacModuleGroup[]>(() =>
+    delegatableGroups.map((g) => g.key)
+  );
   const [creating, setCreating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -81,9 +96,112 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   const [connectorOs, setConnectorOs] = useState<RouterOSVersion>('v7');
   const [copiedScript, setCopiedScript] = useState(false);
 
+  const [editingPermissionsBranch, setEditingPermissionsBranch] =
+    useState<RadiusSubBranch | null>(null);
+  const [editingPermissions, setEditingPermissions] = useState<RbacModuleGroup[]>([]);
+  const [savingPermissions, setSavingPermissions] = useState(false);
+
+  const [deletingBranchTarget, setDeletingBranchTarget] = useState<RadiusSubBranch | null>(null);
+  const [deletingBranchBusy, setDeletingBranchBusy] = useState(false);
+
   useEffect(() => {
     setCopiedScript(false);
   }, [connectorModalBranch?.branchId, connectorOs]);
+
+  const toggleCreatePermission = (key: RbacModuleGroup) => {
+    setNewBranchAllowedModules((prev) =>
+      prev.includes(key) ? prev.filter((g) => g !== key) : [...prev, key]
+    );
+  };
+
+  const openPermissionsModal = (branch: RadiusSubBranch) => {
+    const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
+    const current = sanitizeAllowedModules(branch.allowedModules);
+    const initial = current
+      ? current.filter((k) => allowedParentKeys.has(k))
+      : delegatableGroups.map((g) => g.key);
+    setEditingPermissions(initial);
+    setEditingPermissionsBranch(branch);
+  };
+
+  const handleSaveBranchPermissions = async () => {
+    if (!editingPermissionsBranch) return;
+    const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
+    const filtered = editingPermissions.filter((k) => allowedParentKeys.has(k));
+    setSavingPermissions(true);
+    try {
+      const [subRes, brRes] = await Promise.all([
+        cloudPatchSubReseller(editingPermissionsBranch.username, {
+          allowedModules: filtered,
+        }),
+        cloudPatchBranch(parentTenantUuid, editingPermissionsBranch.branchId, {
+          allowedModules: filtered,
+        }),
+      ]);
+      if (!subRes.ok || !brRes.ok) {
+        setNotice({
+          ok: false,
+          text:
+            lang === 'ar'
+              ? 'تعذر حفظ صلاحيات الشبكة الفرعية في السحابة.'
+              : 'Failed to save branch permissions in cloud.',
+        });
+        return;
+      }
+      onBranchesChanged(
+        branches.map((b) =>
+          b.branchId === editingPermissionsBranch.branchId
+            ? { ...b, allowedModules: filtered }
+            : b
+        )
+      );
+      setNotice({
+        ok: true,
+        text:
+          lang === 'ar'
+            ? `تم تحديث صلاحيات الفرع "${editingPermissionsBranch.branchName}" بنجاح ✅`
+            : `Updated permissions for "${editingPermissionsBranch.branchName}" ✅`,
+      });
+      setEditingPermissionsBranch(null);
+    } finally {
+      setSavingPermissions(false);
+    }
+  };
+
+  const handleConfirmDeleteBranch = async () => {
+    if (!deletingBranchTarget) return;
+    setDeletingBranchBusy(true);
+    try {
+      const res = await cloudDeleteBranch(
+        parentTenantUuid,
+        deletingBranchTarget.branchId,
+        deletingBranchTarget.username
+      );
+      if (!res.ok) {
+        setNotice({
+          ok: false,
+          text:
+            lang === 'ar'
+              ? `تعذر حذف الشبكة الفرعية (${res.error || 'خطأ شبكة'}).`
+              : `Failed to delete branch (${res.error || 'network error'}).`,
+        });
+        return;
+      }
+      onBranchesChanged(
+        branches.filter((b) => b.branchId !== deletingBranchTarget.branchId)
+      );
+      setNotice({
+        ok: true,
+        text:
+          lang === 'ar'
+            ? `تم حذف الشبكة الفرعية "${deletingBranchTarget.branchName}" وحسابها نهائياً 🗑️`
+            : `Permanently deleted branch "${deletingBranchTarget.branchName}" 🗑️`,
+      });
+      setDeletingBranchTarget(null);
+    } finally {
+      setDeletingBranchBusy(false);
+    }
+  };
 
   const handleRefreshAll = async () => {
     setRefreshing(true);
@@ -162,6 +280,9 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
         inheritedPlans: masterPlans,
       });
 
+      const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
+      const grantedModules = newBranchAllowedModules.filter((k) => allowedParentKeys.has(k));
+
       const newBranch: RadiusSubBranch = {
         ...cleanData,
         branchId,
@@ -169,6 +290,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
         branchName: cleanName,
         username: cleanUser,
         status: 'active',
+        allowedModules: grantedModules,
         createdAt: nowIso,
       };
 
@@ -181,6 +303,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
           branchName: cleanName,
           status: 'active',
           expiryDate: parentExpiryDate,
+          allowedModules: grantedModules,
           createdAt: nowIso,
         }),
         cloudPutBranch(parentTenantUuid, newBranch),
@@ -202,6 +325,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
       setBranchName('');
       setSubUsername('');
       setSubPassword('');
+      setNewBranchAllowedModules(delegatableGroups.map((g) => g.key));
       setShowAddForm(false);
       setNotice({
         ok: true,
@@ -510,6 +634,38 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
                 : 'Create Sub-Branch ✅'}
             </button>
           </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+            <p className="text-[11px] font-bold text-cyan-300">
+              {lang === 'ar'
+                ? 'صلاحيات الموزع الفرعي (محددة ضمن صلاحياتك الممنوحة):'
+                : 'Sub-Branch Permissions (Scoped to your granted modules):'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {delegatableGroups.map((grp) => {
+                const checked = newBranchAllowedModules.includes(grp.key);
+                return (
+                  <label
+                    key={grp.key}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
+                      checked
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleCreatePermission(grp.key)}
+                      data-testid={`branch-create-rbac-${grp.key}`}
+                      className="accent-cyan-400"
+                    />
+                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
         </form>
       )}
 
@@ -703,6 +859,31 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
                       )}
                     </button>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid={`branch-permissions-btn-${branch.branchId}`}
+                      onClick={() => openPermissionsModal(branch)}
+                      className="flex items-center justify-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-2 py-2 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {lang === 'ar' ? 'الصلاحيات' : 'Permissions'}
+                        {branch.allowedModules ? ` (${branch.allowedModules.length})` : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`branch-delete-btn-${branch.branchId}`}
+                      onClick={() => setDeletingBranchTarget(branch)}
+                      className="flex items-center justify-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2 py-2 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{lang === 'ar' ? 'حذف الشبكة الفرعية' : 'Delete Branch'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -788,6 +969,161 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
             >
               {connectorScript}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Sub-Branch RBAC Permissions Modal */}
+      {editingPermissionsBranch && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="branch-permissions-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+        >
+          <div className="noc-glass w-full max-w-lg rounded-3xl border border-indigo-400/40 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-indigo-300" />
+                  <span>
+                    {lang === 'ar'
+                      ? `صلاحيات الفرع: ${editingPermissionsBranch.branchName}`
+                      : `Branch Permissions: ${editingPermissionsBranch.branchName}`}
+                  </span>
+                </h4>
+                <p className="mt-1 text-xs text-slate-400">
+                  {lang === 'ar'
+                    ? 'يمكنك تفويض الأقسام المصرح لك بها فقط لهذا الموزع الفرعي.'
+                    : 'Only modules granted to your Master Reseller account can be delegated.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPermissionsBranch(null)}
+                className="rounded-xl border border-slate-700 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {delegatableGroups.map((grp) => {
+                const checked = editingPermissions.includes(grp.key);
+                return (
+                  <label
+                    key={grp.key}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition ${
+                      checked
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setEditingPermissions((prev) =>
+                          prev.includes(grp.key)
+                            ? prev.filter((k) => k !== grp.key)
+                            : [...prev, grp.key]
+                        )
+                      }
+                      data-testid={`branch-edit-rbac-${grp.key}`}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingPermissionsBranch(null)}
+                className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={savingPermissions}
+                onClick={handleSaveBranchPermissions}
+                data-testid="save-branch-permissions-btn"
+                className="rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {savingPermissions
+                  ? lang === 'ar'
+                    ? 'جارٍ الحفظ...'
+                    : 'Saving...'
+                  : lang === 'ar'
+                  ? 'حفظ الصلاحيات ✅'
+                  : 'Save Permissions ✅'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Branch Confirmation Modal */}
+      {deletingBranchTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="branch-delete-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+        >
+          <div className="noc-glass w-full max-w-md rounded-3xl border border-rose-500/45 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h4 className="text-base font-extrabold text-rose-300 flex items-center gap-2">
+                  <Trash2 className="h-4 w-4" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'تأكيد حذف الشبكة الفرعية نهائياً'
+                      : 'Confirm Permanent Branch Deletion'}
+                  </span>
+                </h4>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {lang === 'ar'
+                    ? `سيتم حذف الشبكة الفرعية "${deletingBranchTarget.branchName}" (@${deletingBranchTarget.username}) وكافة بياناتها من سحابة Firebase نهائياً ولا يمكن التراجع عن هذا الإجراء.`
+                    : `This will permanently delete branch "${deletingBranchTarget.branchName}" (@${deletingBranchTarget.username}) and its login credentials from Firebase RTDB.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingBranchTarget(null)}
+                className="rounded-xl border border-slate-700 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingBranchTarget(null)}
+                className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                {lang === 'ar' ? 'تراجع' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingBranchBusy}
+                onClick={handleConfirmDeleteBranch}
+                data-testid="confirm-delete-branch-btn"
+                className="rounded-xl bg-rose-600 px-5 py-2 text-xs font-extrabold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+              >
+                {deletingBranchBusy
+                  ? lang === 'ar'
+                    ? 'جارٍ الحذف...'
+                    : 'Deleting...'
+                  : lang === 'ar'
+                  ? 'نعم، حذف نهائي 🗑️'
+                  : 'Yes, Delete Permanently 🗑️'}
+              </button>
+            </div>
           </div>
         </div>
       )}

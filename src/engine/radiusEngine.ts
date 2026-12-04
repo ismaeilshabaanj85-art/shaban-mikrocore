@@ -389,6 +389,8 @@ export function createSeedRadiusPlans(): RadiusPlan[] {
       macLockEnabled: false,
       fupEnabled: false,
       rolloverEnabled: false,
+      freezeOnOutage: false,
+      antiSharingTtl: false,
       createdAt: nowIso,
     },
     {
@@ -409,6 +411,8 @@ export function createSeedRadiusPlans(): RadiusPlan[] {
       macLockEnabled: false,
       fupEnabled: false,
       rolloverEnabled: false,
+      freezeOnOutage: false,
+      antiSharingTtl: false,
       createdAt: nowIso,
     },
     {
@@ -429,6 +433,8 @@ export function createSeedRadiusPlans(): RadiusPlan[] {
       macLockEnabled: false,
       fupEnabled: false,
       rolloverEnabled: false,
+      freezeOnOutage: false,
+      antiSharingTtl: false,
       createdAt: nowIso,
     },
   ];
@@ -919,6 +925,8 @@ const KNOWN_HEADER_TOKENS = new Set([
   'code',
   'pin',
   'serial',
+  'account',
+  'id',
   'login',
   'password',
   'pass',
@@ -953,7 +961,11 @@ const KNOWN_HEADER_TOKENS = new Set([
   'createdon',
   'createdat',
   'اسمالمستخدم',
+  'اسمالبطاقة',
+  'رقمالبطاقة',
+  'الكرت',
   'الكود',
+  'الاسم',
   'كلمةالمرور',
   'الباقة',
   'branch',
@@ -1043,6 +1055,155 @@ function pickField(row: Record<string, unknown>, aliases: string[]): unknown {
   return '';
 }
 
+const NON_USERNAME_HEADER_TOKENS = new Set([
+  'password',
+  'pass',
+  'pwd',
+  'secret',
+  'كلمةالمرور',
+  'كلمةالسر',
+  'package',
+  'profile',
+  'plan',
+  'planname',
+  'packageservice',
+  'srvid',
+  'srvname',
+  'group',
+  'groupname',
+  'الباقة',
+  'البروفايل',
+  'service',
+  'servicemode',
+  'type',
+  'الخدمة',
+  'status',
+  'state',
+  'enableuser',
+  'enabled',
+  'active',
+  'الحالة',
+  'remainingtimeseconds',
+  'timeleft',
+  'uptimelimit',
+  'sessiontimeout',
+  'maxuptime',
+  'limituptime',
+  'durationseconds',
+  'الوقتالمتبقي',
+  'remainingdatabytes',
+  'trafficleft',
+  'downlimit',
+  'datalimit',
+  'quotabytes',
+  'bytesleft',
+  'dataquotabytes',
+  'الحصةالمتبقية',
+  'expirationdate',
+  'expiration',
+  'expiresat',
+  'expires',
+  'expiry',
+  'validuntil',
+  'تاريخالانتهاء',
+  'createdat',
+  'createdon',
+  'created',
+  'date',
+  'تاريخالإنشاء',
+  'branch',
+  'branchname',
+  'branchid',
+  'subbranch',
+  'comment',
+  'comments',
+  'note',
+  'notes',
+  'reseller',
+  'location',
+  'الفرع',
+  'اسمالفرع',
+  'الشبكةالفرعية',
+  'ملاحظة',
+  'ملاحظات',
+  'تعليق',
+]);
+
+function extractFallbackUsername(row: Record<string, unknown>): unknown {
+  for (const [k, v] of Object.entries(row)) {
+    const val = String(v ?? '').trim();
+    if (!val) continue;
+    if (!NON_USERNAME_HEADER_TOKENS.has(normalizeHeaderKey(k))) {
+      return val;
+    }
+  }
+  for (const v of Object.values(row)) {
+    const val = String(v ?? '').trim();
+    if (val) return val;
+  }
+  return '';
+}
+
+function buildAutoCreatedImportPlan(params: {
+  name: string;
+  service: 'hotspot' | 'pppoe' | 'both';
+  durationSecondsHint: number;
+  dataBytesHint: number;
+  nowIso: string;
+  existingIds: Set<string>;
+}): RadiusPlan {
+  const { name, service, durationSecondsHint, dataBytesHint, nowIso, existingIds } = params;
+  const speedMatch = name.match(/(\d+(?:\.\d+)?)\s*(?:m|mb|mbps)/i);
+  const downloadMbps = speedMatch ? Math.max(1, Math.min(1000, Math.round(Number(speedMatch[1])))) : 4;
+  const uploadMbps = Math.max(1, Math.round(downloadMbps / 2));
+
+  const effectiveSec = durationSecondsHint > 0 ? durationSecondsHint : 86400;
+  let durationValue = 24;
+  let durationUnit: 'hours' | 'days' | 'months' = 'hours';
+  if (effectiveSec >= 30 * 86400 && effectiveSec % (30 * 86400) === 0) {
+    durationUnit = 'months';
+    durationValue = Math.max(1, Math.round(effectiveSec / (30 * 86400)));
+  } else if (effectiveSec >= 86400) {
+    durationUnit = 'days';
+    durationValue = Math.max(1, Math.round(effectiveSec / 86400));
+  } else {
+    durationUnit = 'hours';
+    durationValue = Math.max(1, Math.round(effectiveSec / 3600));
+  }
+
+  const baseSlug = sanitizeFirebaseCardKey(name).toLowerCase().slice(0, 32) || 'imported';
+  let id = `rplan_imp_${baseSlug}`;
+  let suffix = 2;
+  while (existingIds.has(id)) {
+    id = `rplan_imp_${baseSlug}_${suffix}`;
+    suffix += 1;
+  }
+  existingIds.add(id);
+
+  return {
+    id,
+    name: sanitizeInput(name) || name,
+    serviceMode: service,
+    downloadMbps,
+    uploadMbps,
+    validityMode: 'calendar',
+    durationValue,
+    durationUnit,
+    durationSeconds: effectiveSec,
+    dataQuotaGb: dataBytesHint > 0 ? Number((dataBytesHint / 1024 ** 3).toFixed(3)) : 0,
+    sharedUsers: 1,
+    price: 0,
+    currency: 'USD',
+    nightBoostEnabled: false,
+    macLockEnabled: false,
+    fupEnabled: false,
+    rolloverEnabled: false,
+    freezeOnOutage: false,
+    antiSharingTtl: false,
+    createdAt: nowIso,
+  };
+}
+
 export function normalizeImportedCardRows(params: {
   rawRows: Record<string, unknown>[];
   plans: RadiusPlan[];
@@ -1053,6 +1214,7 @@ export function normalizeImportedCardRows(params: {
   vouchers: RadiusVoucher[];
   cardsMap: Record<string, RadiusCloudCardRecord>;
   skippedCount: number;
+  autoCreatedPlans: RadiusPlan[];
 } {
   const { rawRows, plans, overridePlanId, nowIso = new Date().toISOString() } = params;
   const nowMs = Date.parse(nowIso) || Date.now();
@@ -1060,6 +1222,9 @@ export function normalizeImportedCardRows(params: {
     ? plans.find((p) => p.id === overridePlanId) || null
     : null;
   const fallbackPlan = overridePlan || plans[0] || null;
+  const knownPlans: RadiusPlan[] = [...plans];
+  const existingPlanIds = new Set<string>(knownPlans.map((p) => p.id));
+  const autoCreatedPlans: RadiusPlan[] = [];
 
   const rows: RadiusBackupCardRow[] = [];
   const vouchers: RadiusVoucher[] = [];
@@ -1074,18 +1239,28 @@ export function normalizeImportedCardRows(params: {
       continue;
     }
 
-    const rawUsername = pickField(raw, [
+    const pickedUsername = pickField(raw, [
       'username',
       'user',
+      'user name',
       'name',
       'card',
       'code',
       'pin',
       'serial',
+      'account',
+      'id',
       'login',
       'اسم المستخدم',
+      'اسم البطاقة',
+      'رقم البطاقة',
+      'الكرت',
       'الكود',
+      'الاسم',
     ]);
+    const rawUsername = String(pickedUsername ?? '').trim() !== ''
+      ? pickedUsername
+      : extractFallbackUsername(raw);
     const username = sanitizeInput(String(rawUsername || '')).trim();
     if (!username) {
       skippedCount += 1;
@@ -1117,35 +1292,11 @@ export function normalizeImportedCardRows(params: {
     ]);
     const importedPkgName = String(rawPkg || '').trim();
 
-    const matchedPlan = overridePlan
-      ? overridePlan
-      : plans.find(
-          (p) =>
-            importedPkgName &&
-            (p.name.trim().toLowerCase() === importedPkgName.toLowerCase() ||
-              p.id.toLowerCase() === importedPkgName.toLowerCase())
-        ) || fallbackPlan;
-
-    const packageName = overridePlan
-      ? overridePlan.name
-      : importedPkgName || matchedPlan?.name || 'Imported';
-
     const rawService = String(
       pickField(raw, ['service', 'servicemode', 'type', 'الخدمة']) || ''
     )
       .trim()
       .toLowerCase();
-    const service: 'hotspot' | 'pppoe' | 'both' =
-      rawService === 'pppoe'
-        ? 'pppoe'
-        : rawService === 'both'
-        ? 'both'
-        : matchedPlan?.serviceMode || 'hotspot';
-
-    const status = normalizeImportedStatus(
-      pickField(raw, ['status', 'state', 'enableuser', 'enabled', 'active', 'الحالة'])
-    );
-
     const rawTime = pickField(raw, [
       'remaining_time_seconds',
       'timeleft',
@@ -1157,12 +1308,6 @@ export function normalizeImportedCardRows(params: {
       'الوقت المتبقي',
     ]);
     const parsedTime = parseFlexibleDurationSeconds(rawTime);
-    const planDurationSec = matchedPlan
-      ? computeDurationSeconds(matchedPlan.durationValue, matchedPlan.durationUnit)
-      : 86400;
-    const remainingTimeSeconds =
-      String(rawTime ?? '').trim() !== '' ? parsedTime : planDurationSec;
-
     const rawData = pickField(raw, [
       'remaining_data_bytes',
       'trafficleft',
@@ -1174,6 +1319,57 @@ export function normalizeImportedCardRows(params: {
       'الحصة المتبقية',
     ]);
     const parsedDataBytes = parseFlexibleBytes(rawData);
+
+    let matchedPlan: RadiusPlan | null = overridePlan;
+    if (!matchedPlan) {
+      if (importedPkgName) {
+        matchedPlan =
+          knownPlans.find(
+            (p) =>
+              p.name.trim().toLowerCase() === importedPkgName.toLowerCase() ||
+              p.id.toLowerCase() === importedPkgName.toLowerCase()
+          ) || null;
+        if (!matchedPlan) {
+          const inferredService: 'hotspot' | 'pppoe' | 'both' =
+            rawService === 'pppoe' ? 'pppoe' : rawService === 'both' ? 'both' : 'hotspot';
+          const created = buildAutoCreatedImportPlan({
+            name: importedPkgName,
+            service: inferredService,
+            durationSecondsHint: parsedTime,
+            dataBytesHint: parsedDataBytes,
+            nowIso,
+            existingIds: existingPlanIds,
+          });
+          knownPlans.push(created);
+          autoCreatedPlans.push(created);
+          matchedPlan = created;
+        }
+      } else {
+        matchedPlan = fallbackPlan;
+      }
+    }
+
+    const packageName = overridePlan
+      ? overridePlan.name
+      : importedPkgName || matchedPlan?.name || 'Imported';
+
+    const service: 'hotspot' | 'pppoe' | 'both' =
+      rawService === 'pppoe'
+        ? 'pppoe'
+        : rawService === 'both'
+        ? 'both'
+        : matchedPlan?.serviceMode || 'hotspot';
+
+    const status = normalizeImportedStatus(
+      pickField(raw, ['status', 'state', 'enableuser', 'enabled', 'active', 'الحالة'])
+    );
+
+    const planDurationSec = matchedPlan
+      ? computeDurationSeconds(matchedPlan.durationValue, matchedPlan.durationUnit)
+      : 86400;
+    const remainingTimeSeconds =
+      String(rawTime ?? '').trim() !== '' ? parsedTime : planDurationSec;
+
     const planDataBytes =
       matchedPlan && matchedPlan.dataQuotaGb > 0
         ? Math.round(matchedPlan.dataQuotaGb * 1024 ** 3)
@@ -1259,6 +1455,6 @@ export function normalizeImportedCardRows(params: {
     });
   }
 
-  return { rows, vouchers, cardsMap, skippedCount };
+  return { rows, vouchers, cardsMap, skippedCount, autoCreatedPlans };
 }
 

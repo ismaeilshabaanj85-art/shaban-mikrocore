@@ -35,6 +35,7 @@ import {
   computeRadiusKpis,
   createSeedRadiusTenantData,
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
+  getSubscriberLifecycleStatus,
   sanitizeFirebaseCardKey,
 } from '../../engine/radiusEngine';
 import {
@@ -48,6 +49,7 @@ import {
 import {
   BranchLiveRouterStatus,
   RouterCloudInventory,
+  RouterCloudTelemetry,
   cloudBatchPatchRadiusCards,
   cloudFetchAllBranches,
   cloudFetchBranchData,
@@ -87,7 +89,9 @@ interface CloudRadiusModuleProps {
   portalNetworkName: string;
   portalSupportPhone: string;
   liveInventory: RouterCloudInventory | null;
+  liveTelemetry?: RouterCloudTelemetry | null;
   liveTelemetrySerial?: string | null;
+  allowedModules?: string[];
   onRouterSerialBound?: (serial: string) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
@@ -142,7 +146,9 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   portalNetworkName,
   portalSupportPhone,
   liveInventory,
+  liveTelemetry,
   liveTelemetrySerial,
+  allowedModules,
   onRouterSerialBound,
   onSaveToVault,
 }) => {
@@ -616,11 +622,90 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
     updateSection('vouchers', []);
   }, [isMasterReseller, selectedBranchFilter, tenantUuid, updateSection]);
 
+  const handleMergeAutoCreatedPlans = useCallback(
+    (autoPlans: RadiusPlan[]) => {
+      if (!autoPlans || autoPlans.length === 0) return;
+
+      const mergePlansList = (existing: RadiusPlan[]): RadiusPlan[] => {
+        const seenNames = new Set(existing.map((p) => p.name.trim().toLowerCase()));
+        const seenIds = new Set(existing.map((p) => p.id));
+        const additions = autoPlans.filter((ap) => {
+          const n = ap.name.trim().toLowerCase();
+          if (!n || seenNames.has(n) || seenIds.has(ap.id)) return false;
+          seenNames.add(n);
+          seenIds.add(ap.id);
+          return true;
+        });
+        return additions.length > 0 ? [...existing, ...additions] : existing;
+      };
+
+      if (isMasterReseller && selectedBranchFilter !== 'all') {
+        let nextBranchPlans: RadiusPlan[] = [];
+        let changed = false;
+        setBranches((prev) =>
+          prev.map((b) => {
+            if (b.branchId !== selectedBranchFilter) return b;
+            const merged = mergePlansList(b.plans || []);
+            if (merged !== (b.plans || [])) {
+              changed = true;
+              nextBranchPlans = merged;
+              return { ...b, plans: merged };
+            }
+            return b;
+          })
+        );
+        if (changed) {
+          void cloudSaveBranchRadiusSection(
+            tenantUuid,
+            selectedBranchFilter,
+            'plans',
+            nextBranchPlans
+          );
+        }
+        return;
+      }
+
+      let nextPlansSnapshot: RadiusPlan[] | null = null;
+      setTenantData((prev) => {
+        const merged = mergePlansList(prev.plans);
+        if (merged === prev.plans) return prev;
+        nextPlansSnapshot = merged;
+        const next: RadiusTenantData = { ...prev, plans: merged };
+        saveTenantRadiusData(tenantUuid, next);
+        return next;
+      });
+      if (nextPlansSnapshot) {
+        if (isSubReseller && parentTenantUuid && branchId) {
+          void cloudSaveBranchRadiusSection(
+            parentTenantUuid,
+            branchId,
+            'plans',
+            nextPlansSnapshot
+          );
+        } else {
+          void cloudSaveRadiusSection(tenantUuid, 'plans', nextPlansSnapshot);
+        }
+      }
+    },
+    [
+      isMasterReseller,
+      isSubReseller,
+      selectedBranchFilter,
+      tenantUuid,
+      parentTenantUuid,
+      branchId,
+    ]
+  );
+
   const handleImportedCards = useCallback(
     (imported: {
       vouchers: RadiusVoucher[];
       cardsMap: Record<string, RadiusCloudCardRecord>;
+      autoCreatedPlans?: RadiusPlan[];
     }) => {
+      if (imported.autoCreatedPlans && imported.autoCreatedPlans.length > 0) {
+        handleMergeAutoCreatedPlans(imported.autoCreatedPlans);
+      }
       const importedByCode = new Map(
         imported.vouchers.map((v) => [v.code.trim().toLowerCase(), v])
       );
@@ -689,6 +774,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       tenantUuid,
       parentTenantUuid,
       branchId,
+      handleMergeAutoCreatedPlans,
     ]
   );
 
@@ -773,6 +859,41 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       }),
     [visibleVouchers, visibleSubscribers, visibleSessions]
   );
+
+  const liveSessionMetrics = useMemo(() => {
+    const activeSessions = liveTelemetry?.active_sessions || [];
+    const liveUsers = new Set(
+      activeSessions.map((s) => s.user.trim().toLowerCase()).filter(Boolean)
+    );
+    const liveVoucherCount = visibleVouchers.filter(
+      (v) => v.status !== 'blocked' && v.status !== 'expired' && liveUsers.has(v.code.trim().toLowerCase())
+    ).length;
+    const liveSubscriberCount = visibleSubscribers.filter((s) => {
+      if (s.disabled) return false;
+      const lc = getSubscriberLifecycleStatus(s);
+      return liveUsers.has(s.username.trim().toLowerCase()) || lc.status === 'online';
+    }).length;
+    const onlineNow =
+      liveUsers.size > 0
+        ? Math.max(liveUsers.size, liveVoucherCount + liveSubscriberCount)
+        : kpis.onlineTotal;
+    const offlineActiveVouchers = visibleVouchers.filter(
+      (v) => v.status === 'active' && !liveUsers.has(v.code.trim().toLowerCase())
+    ).length;
+    const offlineSubscribers = visibleSubscribers.filter((s) => {
+      if (s.disabled) return false;
+      const lc = getSubscriberLifecycleStatus(s);
+      return lc.status === 'offline' && !liveUsers.has(s.username.trim().toLowerCase());
+    }).length;
+    return {
+      totalCards: visibleVouchers.length,
+      onlineNow,
+      liveVoucherCount,
+      liveSubscriberCount,
+      offlineTotal: offlineActiveVouchers + offlineSubscribers,
+      activeSessions,
+    };
+  }, [liveTelemetry, visibleVouchers, visibleSubscribers, kpis.onlineTotal]);
 
   const subTabs = useMemo(() => {
     const base: Array<{
@@ -949,38 +1070,23 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         data-testid="radius-kpi-bar"
         className="no-print grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
       >
-        {/* 1. Online Subscribers / Vouchers */}
+        {/* 1. Total Cards */}
         <div className="noc-glass rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
               {lang === 'ar'
-                ? 'المتصلون الآن (Subscribers + Vouchers)'
-                : 'Online Subscribers & Vouchers'}
-            </p>
-            <p className="font-mono text-2xl font-black text-emerald-300 tabular-nums" dir="ltr">
-              {kpis.onlineTotal}
-            </p>
-            <p className="text-[11px] text-slate-400 font-mono" dir="ltr">
-              PPPoE: {kpis.onlineSubscribers} · Hotspot: {kpis.onlineVouchers}
-            </p>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300">
-            <Wifi className="h-5 w-5" />
-          </div>
-        </div>
-
-        {/* 2. Unused vs Active Vouchers */}
-        <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'بطاقات جديدة مقابل الشغالة' : 'Unused vs Active Vouchers'}
+                ? 'إجمالي البطاقات والمشتركين'
+                : 'Total Cards & Subscribers'}
             </p>
             <p className="font-mono text-2xl font-black text-cyan-300 tabular-nums" dir="ltr">
-              {kpis.unusedVouchers} <span className="text-sm font-bold text-slate-500">/</span>{' '}
-              <span className="text-indigo-300">{kpis.activeVouchers}</span>
+              {liveSessionMetrics.totalCards.toLocaleString()}{' '}
+              <span className="text-sm font-bold text-slate-500">+</span>{' '}
+              <span className="text-indigo-300">{visibleSubscribers.length}</span>
             </p>
             <p className="text-[11px] text-slate-400">
-              {lang === 'ar' ? 'جديدة 🟢 / شغالة الآن 🔵' : 'Unused 🟢 / Active 🔵'}
+              {lang === 'ar'
+                ? `جديدة غير مستخدمة: ${kpis.unusedVouchers}`
+                : `Unused cards: ${kpis.unusedVouchers}`}
             </p>
           </div>
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-cyan-300">
@@ -988,30 +1094,56 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           </div>
         </div>
 
-        {/* 3. Expired / Expiring <24h Alerts */}
+        {/* 2. Online Now */}
         <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'منتهية / تنبيه انتهاء <24 ساعة' : 'Expired / Expiring <24h'}
+              {lang === 'ar' ? 'متصل الآن 🟢 (Active Sessions)' : 'Online Now 🟢'}
             </p>
-            <p className="font-mono text-2xl font-black text-amber-300 tabular-nums" dir="ltr">
-              {kpis.expiredCount} <span className="text-sm font-bold text-slate-500">/</span>{' '}
-              <span className="text-rose-300">{kpis.expiringSoon24hCount}</span>
+            <p className="font-mono text-2xl font-black text-emerald-300 tabular-nums" dir="ltr">
+              {liveSessionMetrics.onlineNow}
             </p>
-            <p className="text-[11px] text-slate-400">
-              {lang === 'ar' ? 'منتهي 🔴 / خلال 24 ساعة ⏳' : 'Expired / Expiring <24h'}
+            <p className="text-[11px] text-slate-400 font-mono" dir="ltr">
+              PPPoE: {liveSessionMetrics.liveSubscriberCount || kpis.onlineSubscribers} · Hotspot:{' '}
+              {liveSessionMetrics.liveVoucherCount || kpis.onlineVouchers}
             </p>
           </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/10 text-amber-300">
-            <AlertTriangle className="h-5 w-5" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300">
+            <Wifi className="h-5 w-5" />
           </div>
         </div>
 
-        {/* 4. Total Cash & Debt Revenue */}
+        {/* 3. Active / Offline */}
         <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'إجمالي الإيرادات (نقدي + ذمم)' : 'Total Cash & Debt Revenue'}
+              {lang === 'ar' ? 'مفعل / غير متصل ⚪' : 'Active / Offline ⚪'}
+            </p>
+            <p className="font-mono text-2xl font-black text-slate-200 tabular-nums" dir="ltr">
+              {liveSessionMetrics.offlineTotal}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {lang === 'ar'
+                ? `بطاقات فعالة: ${kpis.activeVouchers} · غير مستخدمة: ${kpis.unusedVouchers}`
+                : `Active: ${kpis.activeVouchers} · Unused: ${kpis.unusedVouchers}`}
+            </p>
+          </div>
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-600/40 bg-slate-800/40 text-slate-300">
+            <Users className="h-5 w-5" />
+          </div>
+        </div>
+
+        {/* 4. Expired & Revenue */}
+        <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="text-[11px] font-semibold text-slate-400">
+              {lang === 'ar' ? 'منتهي 🔴 والإيرادات' : 'Expired 🔴 & Revenue'}
+            </p>
+            <p className="font-mono text-xl font-black text-rose-300 tabular-nums" dir="ltr">
+              {kpis.expiredCount}{' '}
+              <span className="text-xs font-bold text-amber-300">
+                / {kpis.expiringSoon24hCount} &lt;24h
+              </span>
             </p>
             <div className="space-y-0.5">
               {displayCurrencies.map((cur) => {
@@ -1020,7 +1152,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
                 return (
                   <p
                     key={cur}
-                    className="font-mono text-xs font-extrabold text-white tabular-nums"
+                    className="font-mono text-[11px] font-extrabold text-white tabular-nums"
                     dir="ltr"
                   >
                     <span className="text-emerald-300">{cash.toLocaleString()}</span>{' '}
@@ -1031,12 +1163,12 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-400">
-              {lang === 'ar' ? 'نقدي (أخضر) + ذمم (كهرماني)' : 'Cash (green) + Debt (amber)'}
-            </p>
           </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-indigo-400/30 bg-indigo-500/10 text-indigo-300">
-            <Banknote className="h-5 w-5" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-300">
+            <div className="flex flex-col items-center">
+              <AlertTriangle className="h-4 w-4" />
+              <Banknote className="h-3.5 w-3.5 text-emerald-300 mt-0.5" />
+            </div>
           </div>
         </div>
       </div>
@@ -1085,6 +1217,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           cards={visibleCards}
           onImportedCards={handleImportedCards}
           onImportedRoutedCards={isMasterReseller ? handleImportedRoutedCards : undefined}
+          onAutoCreatedPlans={handleMergeAutoCreatedPlans}
         />
       )}
 
@@ -1131,6 +1264,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           onGenerateVouchersBatch={handleGenerateVouchersBatch}
           onUpdateTaggedVoucher={handleUpdateTaggedVoucher}
           onClearVisibleVouchers={handleClearVisibleVouchers}
+          activeSessions={liveSessionMetrics.activeSessions}
         />
       )}
 
@@ -1145,6 +1279,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           subscribers={tenantData.subscribers}
           onSaveSubscribers={(next: RadiusPppoeSubscriber[]) => updateSection('subscribers', next)}
           liveInventory={liveInventory}
+          activeSessions={liveSessionMetrics.activeSessions}
         />
       )}
 
@@ -1177,6 +1312,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           radiusSettings={radiusSettings}
           branches={branches}
           branchLiveStatuses={branchLiveStatuses}
+          parentAllowedModules={allowedModules}
           onRefreshBranches={refreshBranchesAndLiveStatuses}
           onBranchesChanged={setBranches}
           onBranchLiveStatusUpdated={(bId, status) =>

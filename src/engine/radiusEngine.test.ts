@@ -251,4 +251,34 @@ test('buildRadiusLinkScript reads routerboard serial-number with software-id fal
   );
 });
 
+test('normalizeImportedCardRows detects Arabic headers, falls back to first non-empty column, and auto-creates missing profiles', () => {
+  const seed = createSeedRadiusTenantData('tenant-ar-import');
+  const rawRows = [
+    {
+      'رقم البطاقة': 'AR-1001',
+      'كلمة المرور': 'PASS-1',
+      'الباقة': 'Ultra-20M',
+      'الوقت': '48h',
+      'البيانات': '15GB',
+    },
+    {
+      unrecognized_code_header: 'COL1-9902',
+      notes: 'batch_jan',
+      package: 'Ultra-20M',
+    },
+  ];
 
+  const res = normalizeImportedCardRows({
+    rawRows,
+    plans: seed.plans,
+  });
+
+  assert.equal(res.rows.length, 2);
+  assert.equal(res.vouchers[0].code, 'AR-1001');
+  assert.equal(res.vouchers[0].password, 'PASS-1');
+  assert.equal(res.vouchers[1].code, 'COL1-9902');
+  assert.equal(res.autoCreatedPlans.length, 1);
+  assert.equal(res.autoCreatedPlans[0].name, 'Ultra-20M');
+  assert.equal(res.vouchers[0].planId, res.autoCreatedPlans[0].id);
+  assert.equal(res.vouchers[1].planId, res.autoCreatedPlans[0].id);
+});

@@ -289,10 +289,14 @@ export async function authenticateUser(
           return { ok: false, reason: 'invalid' };
         }
         let branchPaused = sub.status === 'paused';
+        let branchAllowedModules: string[] | undefined = undefined;
         if (!branchPaused) {
           const branchRes = await cloudFetchBranchData(sub.parentTenantUuid, sub.branchId);
-          if (branchRes.ok && branchRes.branch?.status === 'paused') {
-            branchPaused = true;
+          if (branchRes.ok && branchRes.branch) {
+            if (branchRes.branch.status === 'paused') {
+              branchPaused = true;
+            }
+            branchAllowedModules = branchRes.branch.allowedModules;
           }
         }
         if (branchPaused) {
@@ -316,6 +320,8 @@ export async function authenticateUser(
           severity: 'info',
           details: `Sub-reseller branch ${sub.branchName} signed in under parent ${sub.parentTenantUuid}`,
         });
+        const resolvedModules =
+          sub.allowedModules !== undefined ? sub.allowedModules : branchAllowedModules;
         return {
           ok: true,
           user: {
@@ -329,6 +335,7 @@ export async function authenticateUser(
             branchName: sub.branchName,
             maxRouters: 5,
             expiryDate: sub.expiryDate,
+            ...(resolvedModules !== undefined ? { allowedModules: resolvedModules } : {}),
           },
         };
       }
@@ -429,6 +436,9 @@ export async function authenticateUser(
       tenantUuid: syncedAccount.tenantUuid,
       maxRouters: syncedAccount.maxRouters,
       expiryDate: syncedAccount.expiryDate,
+      ...(syncedAccount.allowedModules !== undefined
+        ? { allowedModules: syncedAccount.allowedModules }
+        : {}),
     },
   };
 }

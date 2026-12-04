@@ -66,6 +66,8 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
   const [fupDownMbps, setFupDownMbps] = useState(1);
   const [fupUpMbps, setFupUpMbps] = useState(1);
   const [rolloverEnabled, setRolloverEnabled] = useState(false);
+  const [freezeOnOutage, setFreezeOnOutage] = useState(false);
+  const [antiSharingTtl, setAntiSharingTtl] = useState(false);
 
   const [formNotice, setFormNotice] = useState('');
 
@@ -92,6 +94,8 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
     setFupDownMbps(1);
     setFupUpMbps(1);
     setRolloverEnabled(false);
+    setFreezeOnOutage(false);
+    setAntiSharingTtl(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -140,6 +144,8 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
           }
         : {}),
       rolloverEnabled,
+      freezeOnOutage,
+      antiSharingTtl,
       createdAt:
         plans.find((p) => p.id === editingId)?.createdAt || new Date().toISOString(),
     };
@@ -189,7 +195,16 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
     setFupDownMbps(p.fupDownMbps || 1);
     setFupUpMbps(p.fupUpMbps || 1);
     setRolloverEnabled(Boolean(p.rolloverEnabled));
-    if (p.nightBoostEnabled || p.macLockEnabled || p.fupEnabled || p.rolloverEnabled) {
+    setFreezeOnOutage(Boolean(p.freezeOnOutage));
+    setAntiSharingTtl(Boolean(p.antiSharingTtl));
+    if (
+      p.nightBoostEnabled ||
+      p.macLockEnabled ||
+      p.fupEnabled ||
+      p.rolloverEnabled ||
+      p.freezeOnOutage ||
+      p.antiSharingTtl
+    ) {
       setAdvancedOpen(true);
     }
   };
@@ -581,6 +596,50 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                     : 'Carries over unused GB into the next cycle if renewed early.'}
                 </p>
               </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#0B142B]/70 p-3 space-y-2">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="font-bold text-cyan-200">
+                    {lang === 'ar'
+                      ? 'تجميد الوقت عند انقطاع الإنترنت/الكهرباء'
+                      : 'Freeze Validity on Outage / Blackout'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={freezeOnOutage}
+                    onChange={(e) => setFreezeOnOutage(e.target.checked)}
+                    data-testid="rplan-freeze-outage-toggle"
+                    className="h-4 w-4 accent-cyan-400 cursor-pointer"
+                  />
+                </label>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'ar'
+                    ? 'يعلّق احتساب مدة البطاقة تلقائياً أثناء فترات انقطاع الكهرباء أو الخط الرئيسي.'
+                    : 'Automatically pauses validity countdown during tower power or WAN outages.'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#0B142B]/70 p-3 space-y-2">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="font-bold text-rose-200">
+                    {lang === 'ar'
+                      ? 'حماية ضد توزيع الراوترات TTL Lock'
+                      : 'Anti-Sharing Router Lock (TTL Lock)'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={antiSharingTtl}
+                    onChange={(e) => setAntiSharingTtl(e.target.checked)}
+                    data-testid="rplan-ttl-lock-toggle"
+                    className="h-4 w-4 accent-rose-400 cursor-pointer"
+                  />
+                </label>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'ar'
+                    ? 'يمنع إعادة توزيع الإنترنت عبر راوتر ثانوي أو نقطة بث خلف المشترك.'
+                    : 'Prevents downstream router NAT sharing via RouterOS mangle TTL enforcement.'}
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -684,7 +743,12 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                   {p.validityMode === 'calendar' ? 'Calendar' : 'Active-Uptime'}
                 </div>
 
-                {(p.nightBoostEnabled || p.macLockEnabled || p.fupEnabled || p.rolloverEnabled) && (
+                {(p.nightBoostEnabled ||
+                  p.macLockEnabled ||
+                  p.fupEnabled ||
+                  p.rolloverEnabled ||
+                  p.freezeOnOutage ||
+                  p.antiSharingTtl) && (
                   <div className="flex flex-wrap gap-1.5 text-[10px]">
                     {p.nightBoostEnabled && (
                       <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-cyan-300 font-semibold">
@@ -704,6 +768,16 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                     {p.rolloverEnabled && (
                       <span className="rounded-md bg-indigo-500/15 px-2 py-0.5 text-indigo-300 font-semibold">
                         Rollover
+                      </span>
+                    )}
+                    {p.freezeOnOutage && (
+                      <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-sky-300 font-semibold">
+                        {lang === 'ar' ? 'تجميد الانقطاع' : 'Outage Freeze'}
+                      </span>
+                    )}
+                    {p.antiSharingTtl && (
+                      <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-rose-300 font-semibold">
+                        TTL Lock
                       </span>
                     )}
                   </div>

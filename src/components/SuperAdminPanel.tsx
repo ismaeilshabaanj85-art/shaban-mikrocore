@@ -6,6 +6,8 @@ import {
   CloudOff,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Megaphone,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
   Send,
   Shield,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
@@ -21,27 +24,35 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  ALL_RBAC_MODULE_GROUPS,
   AccountType,
+  AiProvider,
   AuditLogEntry,
   CustomerAccount,
   Language,
+  RbacModuleGroup,
   SubscriptionSettings,
+  SystemAiConfig,
   SystemRadiusSettings,
 } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
+import { RBAC_GROUP_DEFINITIONS, sanitizeAllowedModules } from '../utils/rbac';
 import { generateUUID, sanitizeInput, sha256Hex } from '../utils/security';
 import {
+  DEFAULT_SYSTEM_AI_CONFIG,
   applySubscriptionExtension,
   cloudDeleteTenant,
   cloudFetchAllBoundRouterSerials,
   cloudFetchAllTenants,
   cloudFetchSubReseller,
+  cloudFetchSystemAiConfig,
   cloudFetchSystemBroadcast,
   cloudFetchSystemRadiusSettings,
   cloudPatchTenant,
   cloudPublishSystemBroadcast,
   cloudPutTenant,
   cloudResetBoundRouterSerial,
+  cloudSaveSystemAiConfig,
   cloudSaveSystemRadiusSettings,
   cloudSyncTenantSubscriptionStatus,
   cloudUpdateAdminCredentials,
@@ -86,11 +97,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [radiusSaving, setRadiusSaving] = useState(false);
   const [radiusSavedMsg, setRadiusSavedMsg] = useState('');
 
+  const [aiConfig, setAiConfig] = useState<SystemAiConfig>(() => ({ ...DEFAULT_SYSTEM_AI_CONFIG }));
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiSavedMsg, setAiSavedMsg] = useState('');
+  const [showAiKey, setShowAiKey] = useState(false);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [accountType, setAccountType] = useState<AccountType>('standard');
+  const [allowedModules, setAllowedModules] = useState<RbacModuleGroup[]>([
+    ...ALL_RBAC_MODULE_GROUPS,
+  ]);
   const [maxRouters, setMaxRouters] = useState(5);
   const [expiryDate, setExpiryDate] = useState(() => {
     const d = new Date();
@@ -159,11 +178,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   useEffect(() => {
     let active = true;
     (async () => {
-      const [res, bcRes, radRes, serialsRes] = await Promise.all([
+      const [res, bcRes, radRes, serialsRes, aiRes] = await Promise.all([
         cloudFetchAllTenants(),
         cloudFetchSystemBroadcast(),
         cloudFetchSystemRadiusSettings(),
         cloudFetchAllBoundRouterSerials(),
+        cloudFetchSystemAiConfig(),
       ]);
       if (!active) return;
       if (serialsRes.ok) {
@@ -182,6 +202,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (radRes.ok) {
         const saved = saveSystemRadiusSettings(radRes.settings);
         setRadiusSettings(saved);
+      }
+      if (aiRes.ok) {
+        setAiConfig(aiRes.config);
       }
     })();
     return () => {
@@ -277,6 +300,34 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         : `Saved locally (cloud offline: ${cloudRes.error || 'network error'}).`
     );
     setTimeout(() => setRadiusSavedMsg(''), 4500);
+  };
+
+  const handleSaveAiConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiSaving(true);
+    setAiSavedMsg('');
+    const cloudRes = await cloudSaveSystemAiConfig(aiConfig);
+    setAiConfig(cloudRes.config);
+    setAiSaving(false);
+    setLogs(
+      appendAuditLog({
+        actor: actorName,
+        tenantUuid: 'system_settings',
+        action: 'SYSTEM_AI_CONFIG_UPDATED',
+        severity: 'info',
+        details: `Updated ismaeil AI (${cloudRes.config.provider} · ${cloudRes.config.model} · ${cloudRes.config.enabled ? 'enabled' : 'disabled'})`,
+      })
+    );
+    setAiSavedMsg(
+      cloudRes.ok
+        ? lang === 'ar'
+          ? 'تم حفظ مفتاح وإعدادات ismaeil AI في /system_settings/ai_config.json بنجاح ✅'
+          : 'Saved ismaeil AI Free Key Config to /system_settings/ai_config.json ✅'
+        : lang === 'ar'
+        ? `تعذر حفظ الإعدادات على السحابة: ${cloudRes.error || 'خطأ شبكة'}`
+        : `Failed to save AI config: ${cloudRes.error || 'network error'}`
+    );
+    setTimeout(() => setAiSavedMsg(''), 4500);
   };
 
   const handleUpdateAdminCredentials = async (e: React.FormEvent) => {
@@ -380,7 +431,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setPassword('');
     setCustomerName('');
     setAccountType('standard');
+    setAllowedModules([...ALL_RBAC_MODULE_GROUPS]);
     setMaxRouters(5);
+  };
+
+  const toggleAllowedModule = (groupKey: RbacModuleGroup) => {
+    setAllowedModules((prev) =>
+      prev.includes(groupKey) ? prev.filter((g) => g !== groupKey) : [...prev, groupKey]
+    );
   };
 
   const handleSaveCustomer = async (e: React.FormEvent) => {
@@ -431,6 +489,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             customerName: cleanName,
             passwordHash: nextHash,
             accountType,
+            allowedModules: [...allowedModules],
             maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
           };
           return updatedAccount;
@@ -510,6 +569,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       passwordHash,
       customerName: cleanName,
       accountType: resolvedAccountType,
+      allowedModules: [...allowedModules],
       maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
       expiryDate,
       status: 'active',
@@ -709,6 +769,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setUsername(account.username);
     setCustomerName(account.customerName);
     setAccountType(account.accountType === 'reseller' ? 'reseller' : 'standard');
+    setAllowedModules(
+      sanitizeAllowedModules(account.allowedModules) ?? [...ALL_RBAC_MODULE_GROUPS]
+    );
     setMaxRouters(account.maxRouters);
     setExpiryDate(account.expiryDate);
     setPassword('');
@@ -1071,6 +1134,140 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         </div>
       </form>
 
+      {/* ismaeil AI Free Key Config (/system_settings/ai_config.json) */}
+      <form
+        onSubmit={handleSaveAiConfig}
+        className="noc-glass rounded-2xl p-5 border border-sky-500/35 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-sky-300 flex items-center gap-2">
+            <Sparkles className="h-4 w-4" />
+            <span>
+              {lang === 'ar'
+                ? 'إعدادات الذكاء الاصطناعي المجاني (ismaeil AI Free Key Config)'
+                : 'ismaeil AI Free Key Config (/system_settings/ai_config.json)'}
+            </span>
+          </h3>
+          <span className="font-mono text-[11px] text-sky-300/80" dir="ltr">
+            /system_settings/ai_config.json
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-300">
+          {lang === 'ar'
+            ? 'أضف مفتاح Gemini المجاني (AI Studio) أو Groq لتشغيل المساعد الهندسي السحابي لجميع المشتركين مع تفعيل التحويل التلقائي للوضع المحلي في حال غياب المفتاح.'
+            : 'Configure a free Google Gemini or Groq API key to power Cloud Engineering Diagnostics across all users, with seamless fallback to the local offline engine.'}
+        </p>
+
+        {aiSavedMsg && (
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
+            {aiSavedMsg}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-2">
+            <label
+              htmlFor="admin-ai-provider"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'مزود الخدمة' : 'Provider'}
+            </label>
+            <select
+              id="admin-ai-provider"
+              value={aiConfig.provider}
+              onChange={(e) => {
+                const nextProvider = e.target.value as AiProvider;
+                setAiConfig({
+                  ...aiConfig,
+                  provider: nextProvider,
+                  model:
+                    nextProvider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-2.5-flash',
+                });
+              }}
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+            >
+              <option value="gemini">Google Gemini (Free)</option>
+              <option value="groq">Groq Cloud (Free)</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <label
+              htmlFor="admin-ai-model"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'الموديل' : 'Model Name'}
+            </label>
+            <input
+              id="admin-ai-model"
+              type="text"
+              value={aiConfig.model}
+              onChange={(e) => setAiConfig({ ...aiConfig, model: e.target.value })}
+              dir="ltr"
+              placeholder={
+                aiConfig.provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-2.5-flash'
+              }
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-sky-400"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <label
+              htmlFor="admin-ai-key"
+              className="mb-1 block text-[11px] font-semibold text-slate-400"
+            >
+              {lang === 'ar' ? 'مفتاح API المجاني' : 'Free API Key'}
+            </label>
+            <div className="relative">
+              <input
+                id="admin-ai-key"
+                type={showAiKey ? 'text' : 'password'}
+                value={aiConfig.apiKey}
+                onChange={(e) => setAiConfig({ ...aiConfig, apiKey: e.target.value })}
+                dir="ltr"
+                placeholder={aiConfig.provider === 'groq' ? 'gsk_...' : 'AIza...'}
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 pe-9 font-mono text-xs text-white outline-none focus:border-sky-400"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAiKey((s) => !s)}
+                aria-label="Toggle API Key visibility"
+                className="absolute inset-y-0 end-2 flex items-center text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showAiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="md:col-span-3 flex items-center gap-2">
+            <label className="flex items-center gap-2 rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 text-xs text-slate-200 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={aiConfig.enabled}
+                onChange={(e) => setAiConfig({ ...aiConfig, enabled: e.target.checked })}
+                className="h-3.5 w-3.5 accent-sky-400"
+              />
+              <span>{lang === 'ar' ? 'مفعّل' : 'Enabled'}</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={aiSaving}
+              className="flex-1 rounded-xl bg-gradient-to-r from-sky-400 to-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {aiSaving
+                ? lang === 'ar'
+                  ? 'جارٍ الحفظ...'
+                  : 'Saving...'
+                : lang === 'ar'
+                ? 'حفظ مفتاح AI'
+                : 'Save AI Config'}
+            </button>
+          </div>
+        </div>
+      </form>
+
       {/* Create / Edit Customer Form */}
       <div className="noc-glass rounded-2xl p-5">
         <h3 className="mb-4 text-sm font-bold text-cyan-300 flex items-center gap-2">
@@ -1184,11 +1381,64 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             />
           </div>
 
-          <div className="flex items-end gap-2">
+          <div className="md:col-span-3 lg:col-span-7 rounded-xl border border-slate-800 bg-slate-950/55 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-[11px] font-bold text-cyan-300">
+                {lang === 'ar'
+                  ? 'مصفوفة الصلاحيات الممنوحة للحساب (RBAC Modules)'
+                  : 'Granted Module Permissions (RBAC)'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setAllowedModules(
+                    allowedModules.length === ALL_RBAC_MODULE_GROUPS.length
+                      ? []
+                      : [...ALL_RBAC_MODULE_GROUPS]
+                  )
+                }
+                className="text-[11px] font-bold text-slate-400 hover:text-cyan-300 cursor-pointer"
+              >
+                {allowedModules.length === ALL_RBAC_MODULE_GROUPS.length
+                  ? lang === 'ar'
+                    ? 'إلغاء تحديد الكل'
+                    : 'Uncheck All'
+                  : lang === 'ar'
+                  ? 'تحديد كافة الأقسام'
+                  : 'Select All'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {RBAC_GROUP_DEFINITIONS.map((grp) => {
+                const checked = allowedModules.includes(grp.key);
+                return (
+                  <label
+                    key={grp.key}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
+                      checked
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleAllowedModule(grp.key)}
+                      data-testid={`admin-rbac-checkbox-${grp.key}`}
+                      className="accent-cyan-400"
+                    />
+                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="md:col-span-3 lg:col-span-7 flex items-center gap-2">
             <button
               type="submit"
               disabled={savingCustomer}
-              className="flex-1 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-6 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               {savingCustomer
                 ? lang === 'ar'
@@ -1276,22 +1526,33 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       {c.username}
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        data-testid={`admin-account-type-${c.username}`}
-                        className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${
-                          isMasterReseller
-                            ? 'border-indigo-400/45 bg-indigo-500/15 text-indigo-200'
-                            : 'border-slate-700 bg-slate-900/80 text-slate-300'
-                        }`}
-                      >
-                        {isMasterReseller
-                          ? lang === 'ar'
-                            ? 'موزع رئيسي'
-                            : 'Master Reseller'
-                          : lang === 'ar'
-                          ? 'رسمي عادي'
-                          : 'Standard'}
-                      </span>
+                      <div className="flex flex-col gap-1">
+                        <span
+                          data-testid={`admin-account-type-${c.username}`}
+                          className={`inline-block w-fit rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                            isMasterReseller
+                              ? 'border-indigo-400/45 bg-indigo-500/15 text-indigo-200'
+                              : 'border-slate-700 bg-slate-900/80 text-slate-300'
+                          }`}
+                        >
+                          {isMasterReseller
+                            ? lang === 'ar'
+                              ? 'موزع رئيسي'
+                              : 'Master Reseller'
+                            : lang === 'ar'
+                            ? 'رسمي عادي'
+                            : 'Standard'}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {c.allowedModules === undefined
+                            ? lang === 'ar'
+                              ? 'صلاحية كاملة'
+                              : 'Full Access'
+                            : `${c.allowedModules.length}/${ALL_RBAC_MODULE_GROUPS.length} ${
+                                lang === 'ar' ? 'أقسام' : 'Modules'
+                              }`}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-slate-400" dir="ltr">
                       {c.tenantUuid.slice(0, 13)}...

@@ -21,7 +21,10 @@ import {
   generateRadiusVoucherBatch,
 } from '../../../engine/radiusEngine';
 import { BranchTaggedVoucher } from '../../../engine/branchEngine';
+import { RouterActiveSession } from '../../../utils/firebaseCloud';
 import { RadiusPrintDesigner } from './RadiusPrintDesigner';
+
+type VoucherStatusFilter = 'all' | 'online_now' | 'offline_active' | RadiusVoucherStatus;
 
 interface RadiusVouchersTabProps {
   lang: Language;
@@ -36,6 +39,7 @@ interface RadiusVouchersTabProps {
   onGenerateVouchersBatch?: (generated: RadiusVoucher[]) => void;
   onUpdateTaggedVoucher?: (voucher: BranchTaggedVoucher) => void;
   onClearVisibleVouchers?: () => void;
+  activeSessions?: RouterActiveSession[];
 }
 
 export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
@@ -51,6 +55,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   onGenerateVouchersBatch,
   onUpdateTaggedVoucher,
   onClearVisibleVouchers,
+  activeSessions = [],
 }) => {
   const availablePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'hotspot' || p.serviceMode === 'both'),
@@ -68,8 +73,17 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   const [paymentType, setPaymentType] = useState<'cash' | 'debt'>('cash');
   const [resellerId, setResellerId] = useState<string>(resellers[0]?.id || '');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | RadiusVoucherStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<VoucherStatusFilter>('all');
   const [batchNotice, setBatchNotice] = useState('');
+
+  const liveSessionMap = useMemo(() => {
+    const map = new Map<string, RouterActiveSession>();
+    for (const session of activeSessions) {
+      const key = session.user.trim().toLowerCase();
+      if (key) map.set(key, session);
+    }
+    return map;
+  }, [activeSessions]);
 
   const selectedPlan =
     selectablePlans.find((p) => p.id === selectedPlanId) || selectablePlans[0] || null;
@@ -160,32 +174,59 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   const filteredVouchers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return vouchers.filter((v) => {
-      if (statusFilter !== 'all' && v.status !== statusFilter) return false;
+      const liveSession = liveSessionMap.get(v.code.trim().toLowerCase());
+      if (statusFilter === 'online_now') {
+        if (!liveSession) return false;
+      } else if (statusFilter === 'offline_active') {
+        if (v.status !== 'active' || liveSession) return false;
+      } else if (statusFilter !== 'all' && v.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         v.code.toLowerCase().includes(q) ||
         v.planName.toLowerCase().includes(q) ||
-        (v.resellerName || '').toLowerCase().includes(q)
+        (v.resellerName || '').toLowerCase().includes(q) ||
+        (liveSession?.address || '').toLowerCase().includes(q)
       );
     });
-  }, [vouchers, searchQuery, statusFilter]);
+  }, [vouchers, searchQuery, statusFilter, liveSessionMap]);
 
-  const statusPill = (status: RadiusVoucherStatus) => {
-    if (status === 'new') {
+  const statusPill = (v: BranchTaggedVoucher, liveSession?: RouterActiveSession) => {
+    if (liveSession && v.status !== 'blocked' && v.status !== 'expired') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-          {lang === 'ar' ? 'جديدة 🟢' : 'New 🟢'}
+        <div className="space-y-0.5">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+            {lang === 'ar' ? 'متصل الآن 🟢' : 'Online 🟢'}
+          </span>
+          <p className="font-mono text-[10px] text-cyan-300" dir="ltr">
+            {liveSession.address || '—'} · {liveSession.uptime || '0s'}
+          </p>
+        </div>
+      );
+    }
+    if (v.status === 'new') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-bold text-indigo-200">
+          {lang === 'ar' ? 'جديدة / غير مستخدمة' : 'Unused'}
         </span>
       );
     }
-    if (status === 'active') {
+    if (v.status === 'active') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-bold text-cyan-300">
-          {lang === 'ar' ? 'شغالة الآن 🔵' : 'Active 🔵'}
-        </span>
+        <div className="space-y-0.5">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800/80 px-2 py-0.5 text-[11px] font-bold text-slate-300">
+            {lang === 'ar' ? 'غير متصل ⚪' : 'Offline ⚪'}
+          </span>
+          {v.firstLoginAt && (
+            <p className="font-mono text-[10px] text-slate-400" dir="ltr">
+              {v.firstLoginAt.slice(0, 16).replace('T', ' ')}
+            </p>
+          )}
+        </div>
       );
     }
-    if (status === 'blocked') {
+    if (v.status === 'blocked') {
       return (
         <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
           {lang === 'ar' ? 'محظورة 🛑' : 'Blocked 🛑'}
@@ -461,12 +502,14 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                 <select
                   aria-label={lang === 'ar' ? 'تصفية الحالة' : 'Filter Status'}
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'all' | RadiusVoucherStatus)}
+                  onChange={(e) => setStatusFilter(e.target.value as VoucherStatusFilter)}
                   className="rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-1.5 text-xs text-white"
                 >
                   <option value="all">{lang === 'ar' ? 'كل الحالات' : 'All Statuses'}</option>
-                  <option value="new">{lang === 'ar' ? 'جديدة 🟢' : 'New 🟢'}</option>
-                  <option value="active">{lang === 'ar' ? 'شغالة الآن 🔵' : 'Active 🔵'}</option>
+                  <option value="online_now">{lang === 'ar' ? 'متصل الآن 🟢' : 'Online Now 🟢'}</option>
+                  <option value="offline_active">{lang === 'ar' ? 'مفعل / غير متصل ⚪' : 'Active / Offline ⚪'}</option>
+                  <option value="new">{lang === 'ar' ? 'جديدة / غير مستخدمة' : 'Unused'}</option>
+                  <option value="active">{lang === 'ar' ? 'شغالة (كلها)' : 'Active (All)'}</option>
                   <option value="expired">{lang === 'ar' ? 'منتهية 🔴' : 'Expired 🔴'}</option>
                   <option value="blocked">{lang === 'ar' ? 'محظورة 🛑' : 'Blocked 🛑'}</option>
                 </select>
@@ -491,6 +534,36 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+
+            {/* Quick Status Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/70 px-4 py-2 bg-[#050A18]/40">
+              {(
+                [
+                  { id: 'all', ar: 'الكل', en: 'All' },
+                  { id: 'online_now', ar: 'متصل الآن 🟢', en: 'Online 🟢' },
+                  { id: 'offline_active', ar: 'غير متصل ⚪', en: 'Offline ⚪' },
+                  { id: 'new', ar: 'غير مستخدمة', en: 'Unused' },
+                  { id: 'expired', ar: 'منتهي 🔴', en: 'Expired 🔴' },
+                  { id: 'blocked', ar: 'محظورة 🛑', en: 'Blocked 🛑' },
+                ] as const
+              ).map((pill) => {
+                const active = statusFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setStatusFilter(pill.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'border-cyan-400 bg-cyan-400/20 text-cyan-200'
+                        : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {lang === 'ar' ? pill.ar : pill.en}
+                  </button>
+                );
+              })}
             </div>
 
             {filteredVouchers.length === 0 ? (
@@ -532,7 +605,9 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                         <td className="px-4 py-2.5 text-slate-200">
                           {v.planName} <span className="text-[10px] text-slate-400">({v.speedLabel})</span>
                         </td>
-                        <td className="px-4 py-2.5">{statusPill(v.status)}</td>
+                        <td className="px-4 py-2.5">
+                          {statusPill(v, liveSessionMap.get(v.code.trim().toLowerCase()))}
+                        </td>
                         <td className="px-4 py-2.5 text-slate-300">
                           {v.paymentType === 'debt'
                             ? `${lang === 'ar' ? 'آجل' : 'Debt'}${v.resellerName ? ` · ${v.resellerName}` : ''}`

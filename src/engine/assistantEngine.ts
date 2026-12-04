@@ -1,4 +1,4 @@
-import { Language, ModuleId, RouterOSVersion } from '../types/mikrocore';
+import { Language, ModuleId, RouterOSVersion, SystemAiConfig } from '../types/mikrocore';
 import { sanitizeCliToken } from '../utils/security';
 
 export interface LiveRouterAiContext {
@@ -21,6 +21,7 @@ export interface AssistantReply {
   suggestedModule?: ModuleId;
   suggestedLabel?: string;
   executableScript?: string;
+  source?: 'cloud_gemini' | 'cloud_groq' | 'offline';
 }
 
 interface KnowledgeTopic {
@@ -119,6 +120,54 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
             `/ip dns set servers=1.1.1.1,1.0.0.1 allow-remote-requests=yes`,
           ].join('\n');
     },
+  },
+  {
+    keywords: [
+      'ftth',
+      'olt',
+      'ont',
+      'pon',
+      'gpon',
+      'epon',
+      'rx',
+      'dbm',
+      'dying gasp',
+      'los',
+      'fat',
+      'splitter',
+      'فايبر',
+      'ضوئي',
+      'ألياف',
+      'سبليتر',
+    ],
+    arText:
+      'لإدارة شبكات الألياف الضوئية (FTTH & OLT Pro):\n1. افتح قسم "FTTH & OLT Pro" لربط أجهزة OLT (Huawei/ZTE/V-SOL/C-Data/FiberHome) وسحب قراءات Rx/Tx dBm.\n2. يميز رادار الأعطال تلقائياً بين انقطاع الكهرباء (Dying Gasp ⚡) وقطع الكابل (LOS 🔴) لتوجيه فريق الصيانة بدقة.\n3. يمكنك تفعيل المشترك بضغطة زر ومراقبة صناديق FAT (1:8 / 1:16 / 1:32).',
+    enText:
+      'For FTTH & OLT operations:\n1. Open "FTTH & OLT Pro" to link Huawei/ZTE/V-SOL/C-Data/FiberHome OLTs and pull live Rx/Tx optical power.\n2. The Outage Radar automatically separates Power Outages (Dying Gasp ⚡) from Fiber Cuts (LOS 🔴).\n3. Use 1-Click Provisioning, Remote ONT Reboot, and FAT splitter port mapping.',
+    suggestedModule: 'ftth_core',
+    arLabel: 'فتح FTTH & OLT Pro',
+    enLabel: 'Open FTTH & OLT Pro',
+  },
+  {
+    keywords: [
+      'حاسبة',
+      'calculator',
+      'fresnel',
+      'فرينل',
+      'fspl',
+      'subnet',
+      'cidr',
+      'contention',
+      'مشاركة',
+      'فقد',
+    ],
+    arText:
+      'استخدم "الحاسبة الهندسية المتكاملة" لحساب:\n• فقد الإشارة الضوئية FTTH dBm وفق طول الكابل ونسبة السبليتر (1:2 إلى 1:32).\n• فقد الفضاء الحر وارتفاع الخلوص 60% لمنطقة فرينل على ترددات 2.4 / 5 / 60 GHz.\n• سعة المشتركين المثلى وفق نسبة المشاركة وتقسيم شبكات IPv4 CIDR.',
+    enText:
+      'Open the Comprehensive ISP Engineering Calculator to compute FTTH optical loss (dBm), RF FSPL & 60% Fresnel clearance (2.4/5/60 GHz), contention capacity, and IPv4 CIDR pools.',
+    suggestedModule: 'calculator',
+    arLabel: 'فتح الحاسبة الهندسية',
+    enLabel: 'Open Engineering Calculator',
   },
   {
     keywords: [
@@ -266,17 +315,165 @@ export function queryIsmaeilAi(
       suggestedLabel: lang === 'ar' ? bestTopic.arLabel : bestTopic.enLabel,
       executableScript:
         routerContext && bestTopic.buildScript ? bestTopic.buildScript(routerContext) : undefined,
+      source: 'offline',
     };
   }
 
   return {
     text:
       (lang === 'ar'
-        ? 'أهلاً بك في مساعد ismaeil AI الهندسي! يمكنك سؤالي بالتفصيل عن:\n• ربط راوتر مايكروتك وستارلينك وبرمجته من الصفر\n• دمج خطوط PCC وتقليل بينغ الألعاب (PUBG/FreeFire)\n• تفعيل درع حظر المواقع الإباحية (Safe Family)\n• توليد وطباعة بطاقات A4 وفوترة PPPoE واتساب\n• برمجة سيسكو VLAN/OSPF/BGP ومزامنة LACP'
-        : 'Welcome to ismaeil AI! Ask me about:\n• MikroTik & Starlink + Zero-Touch setup\n• Multi-WAN PCC & Starlink gaming ping fixes\n• Safe Family & Anti-Porn Shield\n• A4 Vouchers & PPPoE WhatsApp billing\n• Cisco VLAN/OSPF/BGP & LACP sync') +
+        ? 'أهلاً بك في مساعد ismaeil AI الهندسي! يمكنك سؤالي بالتفصيل عن:\n• ربط راوتر مايكروتك وستارلينك وبرمجته من الصفر\n• دمج خطوط PCC وتقليل بينغ الألعاب (PUBG/FreeFire)\n• إدارة FTTH OLT وكشف أعطال Dying Gasp مقابل LOS\n• توليد وطباعة بطاقات A4 وفوترة PPPoE واتساب\n• برمجة سيسكو VLAN/OSPF/BGP ومزامنة LACP'
+        : 'Welcome to ismaeil AI! Ask me about:\n• MikroTik & Starlink + Zero-Touch setup\n• Multi-WAN PCC & Starlink gaming ping fixes\n• FTTH OLT optical budgets & Dying Gasp vs LOS diagnostics\n• A4 Vouchers & PPPoE WhatsApp billing\n• Cisco VLAN/OSPF/BGP & LACP sync') +
       (lang === 'ar' ? contextSummaryAr : contextSummaryEn),
     suggestedModule: 'guide',
     suggestedLabel: lang === 'ar' ? 'تصفح الدليل الشامل' : 'Open Academy Guide',
+    source: 'offline',
   };
 }
+
+export function extractCliScriptFromAiReply(markdownText: string): {
+  cleanText: string;
+  executableScript?: string;
+} {
+  const raw = String(markdownText || '').trim();
+  const fenceRegex = /```(?:cli|routeros|rsc|bash|cisco|sh|txt)?\s*\r?\n([\s\S]*?)```/gi;
+  const blocks: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(raw)) !== null) {
+    const block = (match[1] || '').trim();
+    if (block) blocks.push(block);
+  }
+  if (blocks.length === 0) {
+    return { cleanText: raw };
+  }
+  const cleanText = raw
+    .replace(/```(?:cli|routeros|rsc|bash|cisco|sh|txt)?\s*\r?\n[\s\S]*?```/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return {
+    cleanText: cleanText || raw,
+    executableScript: blocks.join('\n\n'),
+  };
+}
+
+export function buildHybridAiSystemPrompt(
+  lang: Language,
+  routerContext?: LiveRouterAiContext
+): string {
+  const langRule =
+    lang === 'ar'
+      ? 'Respond clearly and concisely in Arabic (technical terms like PPPoE, VLAN, OLT, Dying Gasp, LOS, RouterOS commands stay in English).'
+      : 'Respond clearly and concisely in English as a Senior ISP Network & FTTH Engineer.';
+
+  const ctxLines = routerContext
+    ? [
+        `Active Router: ${routerContext.routerName} (${routerContext.board || 'MikroTik'})`,
+        `RouterOS Version: ${routerContext.version || routerContext.osVersion.toUpperCase()}`,
+        `CPU: ${routerContext.cpu ?? '--'}% | Temp: ${routerContext.temp ?? '--'}C | Voltage: ${routerContext.volt ?? '--'}V | Ping: ${routerContext.pingMs ?? '--'}ms`,
+        `Sessions: Hotspot=${routerContext.activeHotspot ?? 0}, PPPoE=${routerContext.activePppoe ?? 0}`,
+        `Interfaces: ${(routerContext.interfaces || []).map((i) => `${i.name}(${i.running ? 'up' : 'down'})`).join(', ') || 'ether1, bridge-LAN'}`,
+      ].join('\n')
+    : 'No live router telemetry attached; assume RouterOS v7 defaults.';
+
+  return [
+    'You are ismaeil AI, Senior ISP, MikroTik RouterOS, Cisco IOS, and FTTH/GPON OLT Engineer inside Shaban MikroCore.',
+    langRule,
+    'Whenever configuration commands or fixes apply, ALWAYS wrap exact executable CLI commands inside a single ```cli ... ``` fenced block so the operator can execute or test them in the Sandbox.',
+    'Do not invent destructive commands (such as /system reset-configuration) unless explicitly requested.',
+    '',
+    'Live Telemetry Context:',
+    ctxLines,
+  ].join('\n');
+}
+
+export async function queryHybridIsmaeilAi(params: {
+  question: string;
+  lang: Language;
+  routerContext?: LiveRouterAiContext;
+  aiConfig?: SystemAiConfig | null;
+}): Promise<AssistantReply> {
+  const { question, lang, routerContext, aiConfig } = params;
+  const offlineFallback = queryIsmaeilAi(question, lang, routerContext);
+
+  if (!aiConfig || !aiConfig.enabled || !aiConfig.apiKey.trim()) {
+    return offlineFallback;
+  }
+
+  const systemPrompt = buildHybridAiSystemPrompt(lang, routerContext);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    let rawReply = '';
+    if (aiConfig.provider === 'groq') {
+      const model = (aiConfig.model || '').trim() || 'llama-3.3-70b-versatile';
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiConfig.apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.25,
+          max_tokens: 900,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: question },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return offlineFallback;
+      }
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      rawReply = String(json?.choices?.[0]?.message?.content || '').trim();
+    } else {
+      const model = (aiConfig.model || '').trim() || 'gemini-2.5-flash';
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(aiConfig.apiKey.trim())}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: question }] }],
+          generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return offlineFallback;
+      }
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      rawReply = String(
+        json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
+      ).trim();
+    }
+
+    if (!rawReply) {
+      return offlineFallback;
+    }
+
+    const extracted = extractCliScriptFromAiReply(rawReply);
+    return {
+      text: extracted.cleanText,
+      executableScript: extracted.executableScript || offlineFallback.executableScript,
+      suggestedModule: offlineFallback.suggestedModule,
+      suggestedLabel: offlineFallback.suggestedLabel,
+      source: aiConfig.provider === 'groq' ? 'cloud_groq' : 'cloud_gemini',
+    };
+  } catch {
+    return offlineFallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 

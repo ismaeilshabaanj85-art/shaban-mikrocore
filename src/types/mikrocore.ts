@@ -1,6 +1,22 @@
 export type Language = 'ar' | 'en';
 export type AppMode = 'sandbox' | 'live';
+export type AppTheme = 'dark' | 'light';
 export type RouterOSVersion = 'v7' | 'v6';
+
+export type RbacModuleGroup =
+  | 'mikrotik'
+  | 'radius'
+  | 'ftth'
+  | 'cisco'
+  | 'towers_finance';
+
+export const ALL_RBAC_MODULE_GROUPS: RbacModuleGroup[] = [
+  'mikrotik',
+  'radius',
+  'ftth',
+  'cisco',
+  'towers_finance',
+];
 
 export type ModuleId =
   | 'noc'
@@ -24,6 +40,7 @@ export type ModuleId =
   | 'radius_resellers'
   | 'radius_reports'
   | 'radius_branches'
+  | 'ftth_core'
   | 'cisco'
   | 'cisco_vlans'
   | 'cisco_l2'
@@ -35,6 +52,7 @@ export type ModuleId =
   | 'finance'
   | 'vault'
   | 'towers'
+  | 'calculator'
   | 'guide'
   | 'sandbox'
   | 'admin';
@@ -54,6 +72,7 @@ export interface CustomerAccount {
   passwordHash: string;
   customerName: string;
   accountType?: AccountType;
+  allowedModules?: string[];
   maxRouters: number;
   expiryDate: string; // YYYY-MM-DD
   status: 'active' | 'suspended';
@@ -71,6 +90,7 @@ export interface SessionUser {
   parentTenantUuid?: string;
   branchId?: string;
   branchName?: string;
+  allowedModules?: string[];
   maxRouters: number;
   expiryDate?: string;
   lastActivityAt?: number;
@@ -528,8 +548,12 @@ export interface RadiusPlan {
   fupDownMbps?: number;
   fupUpMbps?: number;
   rolloverEnabled: boolean;
+  freezeOnOutage?: boolean;
+  antiSharingTtl?: boolean;
   createdAt: string;
 }
+
+export type RadiusSpeedPlan = RadiusPlan;
 
 export type RadiusVoucherStatus = 'new' | 'active' | 'expired' | 'blocked';
 
@@ -581,6 +605,7 @@ export interface RadiusPppoeSubscriber {
   isOnline: boolean;
   disabled: boolean;
   usedBytes: number;
+  staticIp?: string;
   notes?: string;
   createdAt: string;
 }
@@ -686,6 +711,7 @@ export interface SubResellerAuthRecord {
   parentTenantUuid: string;
   branchId: string;
   status: 'active' | 'paused';
+  allowedModules?: string[];
   expiryDate?: string;
   createdAt: string;
 }
@@ -696,6 +722,7 @@ export interface RadiusSubBranch {
   username: string;
   parentTenantUuid: string;
   status: 'active' | 'paused';
+  allowedModules?: string[];
   bound_router_serial?: string;
   routerId?: string;
   setup?: RadiusSetupState;
@@ -752,6 +779,134 @@ export interface IsmaeilLbConfig {
   wans: IsmaeilLbWan[];
   prioritizeGamingVoip?: boolean;
 }
+
+// === Enterprise FTTH & OLT Pro (/ftth_data/{tenantUuid}) ===
+
+export type FtthOltVendor = 'Huawei' | 'ZTE' | 'V-SOL' | 'C-Data' | 'FiberHome';
+export type FtthOpticalStatus = 'online' | 'warning' | 'dying_gasp' | 'los' | 'offline';
+export type FtthSplitterRatio = '1:8' | '1:16' | '1:32';
+
+export interface FtthOltDevice {
+  id: string;
+  name: string;
+  vendor: FtthOltVendor;
+  localIp: string;
+  port: number;
+  protocol?: 'telnet' | 'ssh' | 'snmp';
+  username: string;
+  password: string;
+  status?: 'online' | 'offline' | 'syncing';
+  ponPortsCount?: number;
+  lastSyncedAt?: number;
+  createdAt: string;
+}
+
+export interface FtthPonPort {
+  id: string;
+  oltId: string;
+  slotPort: string;
+  txPowerDbm: number;
+  onlineOnts: number;
+  totalOnts: number;
+  status: 'up' | 'down';
+}
+
+export interface FtthDiscoveredOnt {
+  id: string;
+  oltId: string;
+  ponPort: string;
+  serialNumber: string;
+  vendor: string;
+  rxPowerDbm: number | null;
+  txPowerDbm: number | null;
+  distanceMeters?: number;
+  state: 'unconfigured' | 'online' | 'offline';
+  discoveredAt: string;
+}
+
+export interface FtthOltCommand {
+  id: string;
+  oltId: string;
+  oltName: string;
+  vendor: FtthOltVendor;
+  action: 'SYNC_OPTICAL_SIGNALS' | 'PROVISION_ONT' | 'REBOOT_ONT' | 'UPDATE_WIFI';
+  payload?: Record<string, string | number>;
+  status: 'pending' | 'executed';
+  requestedAt: number;
+}
+
+export interface FtthSubscriber {
+  id: string;
+  fullName: string;
+  phone: string;
+  pppoeUsername: string;
+  pppoePassword: string;
+  planName: string;
+  staticIp: string;
+  ontSerialNumber: string;
+  fatBoxId: string;
+  portNumber: number;
+  gpsCoords: string;
+  rxPowerDbm: number | null;
+  txPowerDbm?: number | null;
+  opticalStatus: FtthOpticalStatus;
+  oltId?: string;
+  ponPort?: string;
+  vlanId?: number;
+  createdAt: string;
+  updatedAt?: number;
+}
+
+export interface FtthFatBox {
+  id: string;
+  code: string;
+  name: string;
+  address?: string;
+  splitterRatio: FtthSplitterRatio;
+  gpsCoords: string;
+  ponPort: string;
+  faultyPorts?: number[];
+  notes?: string;
+  createdAt: string;
+}
+
+export interface FtthFieldTicket {
+  id: string;
+  subscriberId?: string;
+  subscriberName?: string;
+  fatBoxId?: string;
+  gpsCoords?: string;
+  preRepairDbm?: number | null;
+  postRepairDbm?: number | null;
+  issueType: 'fiber_cut' | 'high_attenuation' | 'power_outage' | 'new_drop';
+  priority: 'low' | 'medium' | 'high';
+  status: 'open' | 'in_progress' | 'dispatched' | 'resolved';
+  description: string;
+  assignedTech?: string;
+  createdAt: string;
+}
+
+export interface FtthTenantData {
+  olts: Record<string, FtthOltDevice>;
+  pon_ports: Record<string, FtthPonPort>;
+  discovered_onts: Record<string, FtthDiscoveredOnt>;
+  subscribers: Record<string, FtthSubscriber>;
+  fat_boxes: Record<string, FtthFatBox>;
+  field_tickets: Record<string, FtthFieldTicket>;
+}
+
+// === Global System AI Key Config (/system_settings/ai_config) ===
+
+export type AiProvider = 'gemini' | 'groq';
+
+export interface SystemAiConfig {
+  provider: AiProvider;
+  apiKey: string;
+  model?: string;
+  enabled: boolean;
+  updatedAt?: number;
+}
+
 
 
 

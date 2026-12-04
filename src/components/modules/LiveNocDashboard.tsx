@@ -6,6 +6,7 @@ import {
   Bell,
   Cpu,
   Gauge,
+  Globe,
   HardDriveDownload,
   Network,
   Power,
@@ -39,6 +40,7 @@ import {
   RouterInjectedAccount,
   RouterIpEntry,
   RouterLogEntry,
+  buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
   detectIpConflicts,
@@ -1076,6 +1078,22 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center justify-end gap-1.5">
+                            {buildCpeProxyUrl(effectiveTenant, ses.address) && (
+                              <a
+                                href={buildCpeProxyUrl(effectiveTenant, ses.address)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={
+                                  lang === 'ar'
+                                    ? `فتح راوتر المشترك (${ses.address}) 🌐`
+                                    : `Open Customer Router (${ses.address}) 🌐`
+                                }
+                                className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap"
+                              >
+                                <Globe className="h-3 w-3" />
+                                <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
+                              </a>
+                            )}
                             <button
                               type="button"
                               disabled={busyActionKey === `kick_${ses.user}`}
@@ -1532,28 +1550,46 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-end">
-                            <button
-                              type="button"
-                              disabled={!entry.mac}
-                              onClick={() =>
-                                sendCloudAction(
-                                  `block_ip_mac_${entry.mac}`,
-                                  buildBanMacCommand(entry.mac, entry.hostName || entry.address),
-                                  `تم حظر MAC المتطفل (${entry.mac})`,
-                                  `Blocked MAC ${entry.mac}`,
-                                  () => {
-                                    setSandboxInventory((prev) => ({
-                                      ...prev,
-                                      ip_table: prev.ip_table.filter((i) => i.mac !== entry.mac),
-                                    }));
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {buildCpeProxyUrl(effectiveTenant, entry.address) && (
+                                <a
+                                  href={buildCpeProxyUrl(effectiveTenant, entry.address)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={
+                                    lang === 'ar'
+                                      ? `فتح راوتر الجهاز (${entry.address}) 🌐`
+                                      : `Open Customer Router (${entry.address}) 🌐`
                                   }
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              <Ban className="h-3 w-3" />
-                              <span>{lang === 'ar' ? 'حظر MAC' : 'Block MAC'}</span>
-                            </button>
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap"
+                                >
+                                  <Globe className="h-3 w-3" />
+                                  <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                disabled={!entry.mac}
+                                onClick={() =>
+                                  sendCloudAction(
+                                    `block_ip_mac_${entry.mac}`,
+                                    buildBanMacCommand(entry.mac, entry.hostName || entry.address),
+                                    `تم حظر MAC المتطفل (${entry.mac})`,
+                                    `Blocked MAC ${entry.mac}`,
+                                    () => {
+                                      setSandboxInventory((prev) => ({
+                                        ...prev,
+                                        ip_table: prev.ip_table.filter((i) => i.mac !== entry.mac),
+                                      }));
+                                    }
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                              >
+                                <Ban className="h-3 w-3" />
+                                <span>{lang === 'ar' ? 'حظر MAC' : 'Block MAC'}</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );

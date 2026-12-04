@@ -300,9 +300,61 @@ const IMPORT_USERNAME_KEYS = new Set([
   'code',
   'pin',
   'serial',
+  'account',
+  'id',
   'login',
   'اسمالمستخدم',
+  'اسمالبطاقة',
+  'رقمالبطاقة',
+  'الكرت',
   'الكود',
+  'الاسم',
+]);
+
+const IMPORT_NON_USERNAME_KEYS = new Set([
+  'password',
+  'pass',
+  'pwd',
+  'secret',
+  'كلمةالمرور',
+  'كلمةالسر',
+  'package',
+  'profile',
+  'plan',
+  'planname',
+  'packageservice',
+  'srvid',
+  'srvname',
+  'group',
+  'groupname',
+  'الباقة',
+  'البروفايل',
+  'service',
+  'servicemode',
+  'type',
+  'الخدمة',
+  'status',
+  'state',
+  'enableuser',
+  'enabled',
+  'active',
+  'الحالة',
+  'branch',
+  'branchname',
+  'branchid',
+  'subbranch',
+  'comment',
+  'comments',
+  'note',
+  'notes',
+  'reseller',
+  'location',
+  'الفرع',
+  'اسمالفرع',
+  'الشبكةالفرعية',
+  'ملاحظة',
+  'ملاحظات',
+  'تعليق',
 ]);
 
 const IMPORT_BRANCH_KEYS_PRIORITY = [
@@ -330,6 +382,16 @@ function extractFirstMatchingUsername(row: Record<string, unknown>): string {
       const clean = sanitizeInput(String(v || '')).trim().toLowerCase();
       if (clean) return clean;
     }
+  }
+  for (const [k, v] of Object.entries(row)) {
+    if (!IMPORT_NON_USERNAME_KEYS.has(normalizeImportHeader(k))) {
+      const clean = sanitizeInput(String(v || '')).trim().toLowerCase();
+      if (clean) return clean;
+    }
+  }
+  for (const v of Object.values(row)) {
+    const clean = sanitizeInput(String(v || '')).trim().toLowerCase();
+    if (clean) return clean;
   }
   return '';
 }

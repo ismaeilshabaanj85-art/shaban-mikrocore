@@ -5,6 +5,7 @@ import {
   Clock,
   Download,
   Edit3,
+  Globe,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -26,7 +27,9 @@ import {
   getSubscriberLifecycleStatus,
 } from '../../../engine/radiusEngine';
 import {
+  RouterActiveSession,
   RouterCloudInventory,
+  buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
 } from '../../../utils/firebaseCloud';
@@ -42,6 +45,7 @@ interface RadiusPppoeTabProps {
   subscribers: RadiusPppoeSubscriber[];
   onSaveSubscribers: (next: RadiusPppoeSubscriber[]) => void;
   liveInventory: RouterCloudInventory | null;
+  activeSessions?: RouterActiveSession[];
 }
 
 export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
@@ -54,6 +58,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   subscribers,
   onSaveSubscribers,
   liveInventory,
+  activeSessions = [],
 }) => {
   const pppoePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'pppoe' || p.serviceMode === 'both'),
@@ -66,14 +71,25 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('123456');
   const [phone, setPhone] = useState('+9639');
+  const [staticIp, setStaticIp] = useState('');
   const [planId, setPlanId] = useState<string>(selectablePlans[0]?.id || '');
   const [paymentType, setPaymentType] = useState<'cash' | 'debt'>('cash');
   const [expiryDate, setExpiryDate] = useState(() =>
     new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'expired'>('all');
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const liveSessionMap = useMemo(() => {
+    const map = new Map<string, RouterActiveSession>();
+    for (const s of activeSessions) {
+      const key = s.user.trim().toLowerCase();
+      if (key) map.set(key, s);
+    }
+    return map;
+  }, [activeSessions]);
 
   const selectedPlan =
     selectablePlans.find((p) => p.id === planId) || selectablePlans[0] || null;
@@ -84,6 +100,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
     setUsername('');
     setPassword('123456');
     setPhone('+9639');
+    setStaticIp('');
     setPaymentType('cash');
   };
 
@@ -109,6 +126,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
       username: cleanUser,
       password: password.trim() || '123456',
       phone: sanitizeInput(phone),
+      staticIp: sanitizeInput(staticIp) || undefined,
       planId: selectedPlan.id,
       planName: selectedPlan.name,
       speedLabel: `${selectedPlan.downloadMbps}M/${selectedPlan.uploadMbps}M`,
@@ -148,6 +166,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
     setUsername(sub.username);
     setPassword(sub.password);
     setPhone(sub.phone);
+    setStaticIp(sub.staticIp || '');
     setPlanId(sub.planId);
     setPaymentType(sub.paymentType);
     setExpiryDate(sub.expiryDate);
@@ -306,14 +325,24 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return subscribers;
-    return subscribers.filter(
-      (s) =>
+    return subscribers.filter((s) => {
+      const lc = getSubscriberLifecycleStatus(s);
+      const liveSess = liveSessionMap.get(s.username.trim().toLowerCase());
+      const isOnlineNow = (Boolean(liveSess) || lc.status === 'online') && !s.disabled;
+
+      if (statusFilter === 'online' && !isOnlineNow) return false;
+      if (statusFilter === 'expired' && lc.status !== 'expired') return false;
+      if (statusFilter === 'offline' && (isOnlineNow || lc.status === 'expired')) return false;
+
+      if (!q) return true;
+      return (
         s.clientName.toLowerCase().includes(q) ||
         s.username.toLowerCase().includes(q) ||
-        s.planName.toLowerCase().includes(q)
-    );
-  }, [subscribers, searchQuery]);
+        s.planName.toLowerCase().includes(q) ||
+        (liveSess?.address || '').toLowerCase().includes(q)
+      );
+    });
+  }, [subscribers, searchQuery, statusFilter, liveSessionMap]);
 
   return (
     <div className="space-y-5">
@@ -469,7 +498,22 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
             </select>
           </div>
 
-          <div className="flex items-end gap-2">
+          <div>
+            <label htmlFor="rsub-static-ip" className="mb-1 block text-[11px] font-semibold text-slate-400">
+              {lang === 'ar' ? 'IP ثابت للراوتر (اختياري)' : 'Static Router IP (Optional)'}
+            </label>
+            <input
+              id="rsub-static-ip"
+              type="text"
+              value={staticIp}
+              onChange={(e) => setStaticIp(e.target.value)}
+              placeholder="10.10.20.15"
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
+            />
+          </div>
+
+          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
             <button
               type="submit"
               className="flex-1 rounded-xl bg-gradient-to-r from-indigo-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
@@ -508,15 +552,41 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
             </span>
           </div>
 
-          <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute top-2.5 start-3" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'ar' ? 'بحث بالاسم أو اليوزر...' : 'Search name/username...'}
-              className="rounded-xl border border-slate-700 bg-[#050A18]/85 ps-8 pe-3 py-1.5 text-xs text-white outline-none focus:border-indigo-400"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'all', ar: 'الكل', en: 'All' },
+                  { id: 'online', ar: 'متصل الآن 🟢', en: 'Online 🟢' },
+                  { id: 'offline', ar: 'غير متصل ⚪', en: 'Offline ⚪' },
+                  { id: 'expired', ar: 'منتهي 🔴', en: 'Expired 🔴' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    statusFilter === pill.id
+                      ? 'border-cyan-400 bg-cyan-400/20 text-cyan-200'
+                      : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {lang === 'ar' ? pill.ar : pill.en}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute top-2.5 start-3" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === 'ar' ? 'بحث بالاسم أو اليوزر...' : 'Search name/username...'}
+                className="rounded-xl border border-slate-700 bg-[#050A18]/85 ps-8 pe-3 py-1.5 text-xs text-white outline-none focus:border-indigo-400"
+              />
+            </div>
           </div>
         </div>
 
@@ -542,6 +612,10 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
               <tbody className="divide-y divide-slate-800/70">
                 {filtered.map((sub) => {
                   const lc = getSubscriberLifecycleStatus(sub);
+                  const liveSess = liveSessionMap.get(sub.username.trim().toLowerCase());
+                  const isLiveOnline = (Boolean(liveSess) || lc.status === 'online') && !sub.disabled;
+                  const cpeIp = liveSess?.address || sub.staticIp || '';
+                  const cpeProxyUrl = buildCpeProxyUrl(tenantUuid, cpeIp);
                   return (
                     <tr key={sub.id} className="hover:bg-indigo-500/5 transition">
                       <td className="px-4 py-3">
@@ -549,6 +623,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                         <p className="font-mono text-[11px] text-cyan-300" dir="ltr">
                           {sub.username}
                           {sub.macAddress ? ` · ${sub.macAddress}` : ''}
+                          {!liveSess?.address && sub.staticIp ? ` · ${sub.staticIp}` : ''}
                         </p>
                       </td>
                       <td className="px-4 py-3">
@@ -558,10 +633,17 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                         </p>
                       </td>
                       <td className="px-4 py-3">
-                        {lc.status === 'online' ? (
-                          <span className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                            {lang === 'ar' ? 'متصل الآن 🟢' : 'Online 🟢'}
-                          </span>
+                        {isLiveOnline ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                              {lang === 'ar' ? 'متصل الآن 🟢' : 'Online 🟢'}
+                            </span>
+                            {liveSess && (
+                              <p className="font-mono text-[10px] text-cyan-300" dir="ltr">
+                                {liveSess.address || '—'} · {liveSess.uptime || '0s'}
+                              </p>
+                            )}
+                          </div>
                         ) : lc.status === 'expired' ? (
                           <span className="inline-flex items-center rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-bold text-rose-300">
                             {sub.disabled
@@ -573,9 +655,14 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               : 'Expired 🔴'}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold text-slate-300">
-                            {lang === 'ar' ? 'غير متصل ⚪' : 'Offline ⚪'}
-                          </span>
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold text-slate-300">
+                              {lang === 'ar' ? 'غير متصل ⚪' : 'Offline ⚪'}
+                            </span>
+                            <p className="font-mono text-[10px] text-slate-400" dir="ltr">
+                              {sub.expiryDate}
+                            </p>
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs tabular-nums" dir="ltr">
@@ -621,6 +708,25 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center justify-end gap-1">
+                          {cpeProxyUrl && (
+                            <a
+                              href={cpeProxyUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={
+                                lang === 'ar'
+                                  ? `فتح راوتر المشترك (${cpeIp}) 🌐`
+                                  : `Open Customer Router (${cpeIp}) 🌐`
+                              }
+                              aria-label={`Open Router ${sub.username}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20"
+                            >
+                              <Globe className="h-3.5 w-3.5" />
+                              <span className="hidden xl:inline">
+                                {lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}
+                              </span>
+                            </a>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleEdit(sub)}

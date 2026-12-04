@@ -16,6 +16,7 @@ import {
   sanitizeInput,
   verifySaltedSha256,
 } from './security';
+import { sanitizeAllowedModules } from './rbac';
 
 export const FIREBASE_RTDB_URL = 'https://shaban-mikrocore-default-rtdb.firebaseio.com';
 
@@ -33,6 +34,7 @@ export interface CloudTenantRecord {
   isActive: boolean;
   status?: 'active' | 'suspended';
   accountType?: AccountType;
+  allowedModules?: string[];
   createdAt: string;
   updatedAt?: number;
 }
@@ -41,6 +43,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
   const cleanName = sanitizeInput(account.customerName);
   const resolvedAccountType: AccountType =
     account.accountType === 'reseller' ? 'reseller' : 'standard';
+  const normalizedModules = sanitizeAllowedModules(account.allowedModules);
   return {
     id: account.id,
     uid: account.tenantUuid,
@@ -55,6 +58,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
     isActive: account.status === 'active',
     status: account.status === 'suspended' ? 'suspended' : 'active',
     accountType: resolvedAccountType,
+    ...(normalizedModules !== undefined ? { allowedModules: normalizedModules } : {}),
     createdAt: account.createdAt,
     updatedAt: Date.now(),
   };
@@ -76,6 +80,7 @@ export function fromCloudTenantRecord(
   );
   const id = String(rec.id || resolvedUuid);
   const isSuspended = rec.isActive === false || rec.status === 'suspended';
+  const allowedModules = sanitizeAllowedModules(rec.allowedModules);
   return {
     id,
     tenantUuid: resolvedUuid,
@@ -86,6 +91,7 @@ export function fromCloudTenantRecord(
     expiryDate: String(rec.expiresAt || rec.expiryDate || ''),
     status: isSuspended ? 'suspended' : 'active',
     accountType: rec.accountType === 'reseller' ? 'reseller' : 'standard',
+    ...(allowedModules !== undefined ? { allowedModules } : {}),
     createdAt: String(rec.createdAt || new Date().toISOString()),
   };
 }
@@ -174,9 +180,12 @@ export async function cloudFetchAllTenants(): Promise<{
         return;
       }
       // Merge so reseller role and complete fields are never lost across /tenants and /users
+      const mergedModules =
+        mapped.allowedModules !== undefined ? mapped.allowedModules : existing.allowedModules;
       byKey.set(dedupeKey, {
         ...existing,
         ...mapped,
+        ...(mergedModules !== undefined ? { allowedModules: mergedModules } : {}),
         accountType:
           existing.accountType === 'reseller' || mapped.accountType === 'reseller'
             ? 'reseller'
@@ -2050,6 +2059,7 @@ function mapSubResellerRecord(
   if (!raw || typeof raw !== 'object' || !raw.passwordHash || !raw.parentTenantUuid || !raw.branchId) {
     return null;
   }
+  const allowedModules = sanitizeAllowedModules(raw.allowedModules);
   return {
     username: sanitizeInput(String(raw.username || fallbackUsername)).toLowerCase(),
     passwordHash: String(raw.passwordHash),
@@ -2061,6 +2071,7 @@ function mapSubResellerRecord(
     branchName: sanitizeInput(String(raw.branchName || fallbackUsername)),
     status: raw.status === 'paused' ? 'paused' : 'active',
     expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
+    ...(allowedModules !== undefined ? { allowedModules } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
   };
 }
@@ -2165,6 +2176,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
   if (!raw || typeof raw !== 'object') return null;
   const branchId = sanitizeCliToken(String(raw.branchId || fallbackBranchId), fallbackBranchId);
   const parentTenantUuid = sanitizeCliToken(String(raw.parentTenantUuid || ''), 'parent');
+  const allowedModules = sanitizeAllowedModules(raw.allowedModules);
   return {
     branchId,
     parentTenantUuid,
@@ -2175,6 +2187,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
       typeof raw.bound_router_serial === 'string' && raw.bound_router_serial.trim()
         ? raw.bound_router_serial.trim()
         : undefined,
+    ...(allowedModules !== undefined ? { allowedModules } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
     setup: raw.setup
       ? {
@@ -2291,6 +2304,33 @@ export async function cloudPatchBranch(
       body: JSON.stringify(patch),
     });
     return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudDeleteBranch(
+  parentTenantUuid: string,
+  branchId: string,
+  subResellerUsername?: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const requests: Promise<Response>[] = [
+      fetchWithTimeout(`${getRadiusBranchCloudBase(parentTenantUuid, branchId)}.json`, {
+        method: 'DELETE',
+      }),
+    ];
+    const cleanSub = sanitizeInput(String(subResellerUsername || '')).toLowerCase();
+    if (cleanSub) {
+      requests.push(
+        fetchWithTimeout(getSubResellerEndpoint(cleanSub), {
+          method: 'DELETE',
+        })
+      );
+    }
+    const responses = await Promise.all(requests);
+    const failed = responses.find((r) => !r.ok);
+    return failed ? { ok: false, error: `HTTP ${failed.status}` } : { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
@@ -2457,6 +2497,217 @@ export async function cloudFetchBranchLiveStatus(
     };
   }
 }
+
+// === Zero-IP Customer CPE Proxy Helper ===
+
+export const CPE_PROXY_BASE_URL = 'http://204.152.220.44:8080/cpe-proxy';
+
+export function buildCpeProxyUrl(tenantUuid: string, ip: string): string {
+  const cleanIp = sanitizeInput(String(ip || '')).trim();
+  const cleanTenant = sanitizeCliToken(String(tenantUuid || ''), '');
+  if (!cleanIp || !cleanTenant) return '';
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(cleanIp) && !/^[a-zA-Z0-9._:-]+$/.test(cleanIp)) {
+    return '';
+  }
+  return `${CPE_PROXY_BASE_URL}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanIp)}`;
+}
+
+// === Enterprise FTTH & OLT Pro (/ftth_data/{tenantUuid}) ===
+
+export function getFtthTenantCloudBase(tenantUuid: string): string {
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
+  return `${FIREBASE_RTDB_URL}/ftth_data/${encodeURIComponent(safeTenant)}`;
+}
+
+export async function cloudFetchFtthData(tenantUuid: string): Promise<{
+  ok: boolean;
+  data: import('../types/mikrocore').FtthTenantData;
+  error?: string;
+}> {
+  const empty: import('../types/mikrocore').FtthTenantData = {
+    olts: {},
+    pon_ports: {},
+    discovered_onts: {},
+    subscribers: {},
+    fat_boxes: {},
+    field_tickets: {},
+  };
+  try {
+    const res = await fetchWithTimeout(`${getFtthTenantCloudBase(tenantUuid)}.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, data: empty, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<import('../types/mikrocore').FtthTenantData> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, data: empty };
+    }
+    return {
+      ok: true,
+      data: {
+        olts: raw.olts && typeof raw.olts === 'object' ? raw.olts : {},
+        pon_ports: raw.pon_ports && typeof raw.pon_ports === 'object' ? raw.pon_ports : {},
+        discovered_onts:
+          raw.discovered_onts && typeof raw.discovered_onts === 'object' ? raw.discovered_onts : {},
+        subscribers: raw.subscribers && typeof raw.subscribers === 'object' ? raw.subscribers : {},
+        fat_boxes: raw.fat_boxes && typeof raw.fat_boxes === 'object' ? raw.fat_boxes : {},
+        field_tickets:
+          raw.field_tickets && typeof raw.field_tickets === 'object' ? raw.field_tickets : {},
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      data: empty,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudPutFtthItem<
+  K extends keyof import('../types/mikrocore').FtthTenantData
+>(
+  tenantUuid: string,
+  section: K,
+  itemId: string,
+  item: import('../types/mikrocore').FtthTenantData[K][string]
+): Promise<{ ok: boolean; error?: string }> {
+  const safeId = sanitizeFirebasePathKey(sanitizeCliToken(itemId, 'item'), 'item');
+  try {
+    const res = await fetchWithTimeout(
+      `${getFtthTenantCloudBase(tenantUuid)}/${encodeURIComponent(String(section))}/${encodeURIComponent(safeId)}.json`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudDeleteFtthItem(
+  tenantUuid: string,
+  section: keyof import('../types/mikrocore').FtthTenantData,
+  itemId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const safeId = sanitizeFirebasePathKey(sanitizeCliToken(itemId, 'item'), 'item');
+  try {
+    const res = await fetchWithTimeout(
+      `${getFtthTenantCloudBase(tenantUuid)}/${encodeURIComponent(String(section))}/${encodeURIComponent(safeId)}.json`,
+      { method: 'DELETE' }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function cloudSendFtthOltCommand(
+  tenantUuid: string,
+  command: import('../types/mikrocore').FtthOltCommand
+): Promise<{ ok: boolean; error?: string }> {
+  const safeCmdId = sanitizeFirebasePathKey(sanitizeCliToken(command.id, 'cmd'), 'cmd');
+  try {
+    const res = await fetchWithTimeout(
+      `${getFtthTenantCloudBase(tenantUuid)}/olt_commands/${encodeURIComponent(safeCmdId)}.json`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(command),
+      }
+    );
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+// === Global Free AI Key Config (/system_settings/ai_config) ===
+
+export const DEFAULT_SYSTEM_AI_CONFIG: import('../types/mikrocore').SystemAiConfig = {
+  provider: 'gemini',
+  apiKey: '',
+  model: 'gemini-2.5-flash',
+  enabled: true,
+};
+
+export async function cloudFetchSystemAiConfig(): Promise<{
+  ok: boolean;
+  config: import('../types/mikrocore').SystemAiConfig;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/ai_config.json`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, config: { ...DEFAULT_SYSTEM_AI_CONFIG }, error: `HTTP ${res.status}` };
+    }
+    const raw = (await res.json()) as Partial<import('../types/mikrocore').SystemAiConfig> | null;
+    if (!raw || typeof raw !== 'object') {
+      return { ok: true, config: { ...DEFAULT_SYSTEM_AI_CONFIG } };
+    }
+    const provider = raw.provider === 'groq' ? 'groq' : 'gemini';
+    const defaultModel = provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-2.5-flash';
+    return {
+      ok: true,
+      config: {
+        provider,
+        apiKey: String(raw.apiKey || '').trim(),
+        model: String(raw.model || defaultModel).trim() || defaultModel,
+        enabled: raw.enabled !== false,
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      config: { ...DEFAULT_SYSTEM_AI_CONFIG },
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function cloudSaveSystemAiConfig(
+  config: import('../types/mikrocore').SystemAiConfig
+): Promise<{
+  ok: boolean;
+  config: import('../types/mikrocore').SystemAiConfig;
+  error?: string;
+}> {
+  const provider = config.provider === 'groq' ? 'groq' : 'gemini';
+  const defaultModel = provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-2.5-flash';
+  const payload: import('../types/mikrocore').SystemAiConfig = {
+    provider,
+    apiKey: String(config.apiKey || '').trim(),
+    model: sanitizeInput(String(config.model || defaultModel)).trim() || defaultModel,
+    enabled: config.enabled !== false,
+    updatedAt: Date.now(),
+  };
+  try {
+    const res = await fetchWithTimeout(`${FIREBASE_RTDB_URL}/system_settings/ai_config.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok
+      ? { ok: true, config: payload }
+      : { ok: false, config: payload, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      config: payload,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
 
 
 

@@ -19,6 +19,11 @@ import {
   sha256Hex,
   verifySaltedSha256,
 } from './security';
+import {
+  getFirstAuthorizedModule,
+  isModuleAuthorized,
+  isModuleGroupAuthorized,
+} from './rbac';
 
 test('salted SHA-256 hashes and verifies credentials securely with unique random salts', async () => {
   const saltA = generateCryptoSalt(16);
@@ -112,3 +117,22 @@ test('getTenantStorageKey enforces strict multi-tenant namespace isolation', () 
   assert.notEqual(keyA, keyB);
   assert.equal(keyA, 'mikrocore_tenant_uuid-tenant-a_routers');
 });
+
+test('RBAC authorization enforces allowedModules while preserving legacy full access and unlocked tools', () => {
+  const legacyUser = { role: 'customer' as const, allowedModules: undefined };
+  assert.equal(isModuleGroupAuthorized(legacyUser, 'mikrotik'), true);
+  assert.equal(isModuleAuthorized(legacyUser, 'ftth_core'), true);
+
+  const restrictedUser = { role: 'customer' as const, allowedModules: ['radius', 'ftth'] };
+  assert.equal(isModuleAuthorized(restrictedUser, 'radius_vouchers'), true);
+  assert.equal(isModuleAuthorized(restrictedUser, 'ftth_core'), true);
+  assert.equal(isModuleAuthorized(restrictedUser, 'noc'), false);
+  assert.equal(isModuleAuthorized(restrictedUser, 'cisco_vlans'), false);
+  assert.equal(isModuleAuthorized(restrictedUser, 'towers'), false);
+  // Public utility modules remain always unlocked
+  assert.equal(isModuleAuthorized(restrictedUser, 'sandbox'), true);
+  assert.equal(isModuleAuthorized(restrictedUser, 'calculator'), true);
+  assert.equal(isModuleAuthorized(restrictedUser, 'guide'), true);
+  assert.equal(getFirstAuthorizedModule(restrictedUser), 'radius_setup');
+});
+

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   FIREBASE_RTDB_URL,
   applySubscriptionExtension,
+  buildCpeProxyUrl,
   cloudBatchPatchRadiusCards,
   cloudBindBranchRouterSerialIfUnbound,
   cloudBindRouterSerialIfUnbound,
   cloudClearAdminRateLimit,
+  cloudDeleteBranch,
+  cloudDeleteFtthItem,
   cloudDeleteTenant,
   cloudFetchAdminCredentials,
   cloudFetchAdminRateLimit,
@@ -17,10 +20,12 @@ import {
   cloudFetchBranchBoundRouterSerial,
   cloudFetchBranchData,
   cloudFetchBranchLiveStatus,
+  cloudFetchFtthData,
   cloudFetchRouterInventory,
   cloudFetchRouterTelemetry,
   cloudFetchRouterTopology,
   cloudFetchSubReseller,
+  cloudFetchSystemAiConfig,
   cloudFetchSystemBroadcast,
   cloudFetchSystemWireGuardConfig,
   cloudFetchTenant,
@@ -32,16 +37,19 @@ import {
   cloudPatchTenant,
   cloudPublishSystemBroadcast,
   cloudPutBranch,
+  cloudPutFtthItem,
   cloudPutSubReseller,
   cloudPutTenant,
   cloudRequestInventorySync,
   cloudResetBoundRouterSerial,
   cloudSaveAdminRateLimit,
   cloudSaveBranchRadiusSection,
+  cloudSaveSystemAiConfig,
   cloudSaveSystemWireGuardConfig,
   cloudSaveTenantVpnRecord,
   cloudSaveTenantWgPublicKey,
   cloudSendAndAwaitRouterCommand,
+  cloudSendFtthOltCommand,
   cloudSyncTenantSubscriptionStatus,
   cloudUpdateAdminCredentials,
   computeSubscriptionDisplayStatus,
@@ -1460,4 +1468,244 @@ test('sanitizeFirebasePathKey and tenant/sub-reseller RTDB helpers support dots,
     globalThis.fetch = originalFetch;
   }
 });
+
+test('allowedModules RBAC permissions persist through tenant/sub-reseller round-trip and cloudDeleteBranch wipes branch + login paths', async () => {
+  const originalFetch = globalThis.fetch;
+  const deletedPaths: string[] = [];
+
+  const rbacAcc: CustomerAccount = {
+    id: 'acc-rbac-1',
+    tenantUuid: 'uuid-rbac-1',
+    username: 'rbac_master',
+    passwordHash: 'hash',
+    customerName: 'RBAC Master',
+    maxRouters: 5,
+    expiryDate: '2027-12-31',
+    status: 'active',
+    accountType: 'reseller',
+    allowedModules: ['radius', 'ftth'],
+    createdAt: '2026-12-01T00:00:00.000Z',
+  };
+  const cloudRec = toCloudTenantRecord(rbacAcc);
+  assert.deepEqual(cloudRec.allowedModules, ['radius', 'ftth']);
+  const restored = fromCloudTenantRecord(cloudRec, 'rbac_master');
+  assert.deepEqual(restored?.allowedModules, ['radius', 'ftth']);
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    if (method === 'DELETE') {
+      deletedPaths.push(url.replace(FIREBASE_RTDB_URL, ''));
+      return new Response('null', { status: 200 });
+    }
+    return new Response('null', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const delRes = await cloudDeleteBranch('uuid-rbac-1', 'br_del_1', 'sub.del');
+    assert.equal(delRes.ok, true);
+    assert.ok(deletedPaths.includes('/radius_data/uuid-rbac-1/branches/br_del_1.json'));
+    assert.ok(deletedPaths.includes('/sub_resellers/sub_del.json'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Zero-IP CPE Proxy URL builder, /ftth_data/{tenantUuid}, and /system_settings/ai_config.json helpers work properly', async () => {
+  assert.equal(
+    buildCpeProxyUrl('tenant-abc-1', '10.20.0.55'),
+    'http://204.152.220.44:8080/cpe-proxy/tenant-abc-1/10.20.0.55'
+  );
+  assert.equal(buildCpeProxyUrl('tenant-abc-1', ''), '');
+
+  const originalFetch = globalThis.fetch;
+  const store: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const path = url.replace(FIREBASE_RTDB_URL, '');
+
+    if (method === 'PUT') {
+      store[path] = JSON.parse(String(init?.body || 'null'));
+      return new Response(JSON.stringify(store[path]), { status: 200 });
+    }
+    if (method === 'DELETE') {
+      delete store[path];
+      return new Response('null', { status: 200 });
+    }
+    if (path === '/ftth_data/t_ftth_1.json') {
+      return new Response(
+        JSON.stringify({
+          olts: {
+            olt_1: {
+              id: 'olt_1',
+              name: 'Core-MA5608T',
+              vendor: 'Huawei',
+              localIp: '10.10.1.2',
+              port: 23,
+              username: 'root',
+              password: 'pw',
+              status: 'online',
+              createdAt: '2026-12-01T00:00:00Z',
+            },
+          },
+          subscribers: {},
+          fat_boxes: {},
+          field_tickets: {},
+          pon_ports: {},
+          discovered_onts: {},
+        }),
+        { status: 200 }
+      );
+    }
+    if (path === '/system_settings/ai_config.json') {
+      return new Response(JSON.stringify(store[path] ?? null), { status: 200 });
+    }
+    return new Response('null', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const putOlt = await cloudPutFtthItem('t_ftth_1', 'olts', 'olt_1', {
+      id: 'olt_1',
+      name: 'Core-MA5608T',
+      vendor: 'Huawei',
+      localIp: '10.10.1.2',
+      port: 23,
+      username: 'root',
+      password: 'pw',
+      status: 'syncing',
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+    assert.equal(putOlt.ok, true);
+    assert.ok(store['/ftth_data/t_ftth_1/olts/olt_1.json']);
+
+    const syncCmd = await cloudSendFtthOltCommand('t_ftth_1', {
+      id: 'cmd_1',
+      oltId: 'olt_1',
+      oltName: 'Core-MA5608T',
+      vendor: 'Huawei',
+      action: 'SYNC_OPTICAL_SIGNALS',
+      status: 'pending',
+      requestedAt: Date.now(),
+    });
+    assert.equal(syncCmd.ok, true);
+    assert.ok(store['/ftth_data/t_ftth_1/olt_commands/cmd_1.json']);
+
+    const ftthData = await cloudFetchFtthData('t_ftth_1');
+    assert.equal(ftthData.ok, true);
+    assert.equal(ftthData.data.olts.olt_1?.name, 'Core-MA5608T');
+
+    const delOlt = await cloudDeleteFtthItem('t_ftth_1', 'olts', 'olt_1');
+    assert.equal(delOlt.ok, true);
+    assert.equal(store['/ftth_data/t_ftth_1/olts/olt_1.json'], undefined);
+
+    const saveAi = await cloudSaveSystemAiConfig({
+      provider: 'groq',
+      apiKey: 'gsk_12345',
+      model: 'llama-3.3-70b-versatile',
+      enabled: true,
+    });
+    assert.equal(saveAi.ok, true);
+
+    const fetchAi = await cloudFetchSystemAiConfig();
+    assert.equal(fetchAi.ok, true);
+    assert.equal(fetchAi.config.provider, 'groq');
+    assert.equal(fetchAi.config.apiKey, 'gsk_12345');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('FTTH extended workflow persists UPDATE_WIFI commands, FAT faultyPorts/address, and field ticket pre/post dBm', async () => {
+  const originalFetch = globalThis.fetch;
+  const store: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const path = url.replace(FIREBASE_RTDB_URL, '');
+
+    if (method === 'PUT') {
+      store[path] = JSON.parse(String(init?.body || 'null'));
+      return new Response(JSON.stringify(store[path]), { status: 200 });
+    }
+    if (path === '/ftth_data/t_ftth_ext.json') {
+      return new Response(
+        JSON.stringify({
+          olts: {},
+          pon_ports: {},
+          discovered_onts: {},
+          subscribers: {},
+          fat_boxes: {
+            fat_01: store['/ftth_data/t_ftth_ext/fat_boxes/fat_01.json'] ?? null,
+          },
+          field_tickets: {
+            tkt_01: store['/ftth_data/t_ftth_ext/field_tickets/tkt_01.json'] ?? null,
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('null', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const wifiCmd = await cloudSendFtthOltCommand('t_ftth_ext', {
+      id: 'wifi_1',
+      oltId: 'olt_1',
+      oltName: 'Core-MA5608T',
+      vendor: 'Huawei',
+      action: 'UPDATE_WIFI',
+      payload: { ontSerial: '485754439B21F401', ssid: 'Client_5G', wifiPassword: 'StrongPassword1' },
+      status: 'pending',
+      requestedAt: Date.now(),
+    });
+    assert.equal(wifiCmd.ok, true);
+    assert.equal(
+      (store['/ftth_data/t_ftth_ext/olt_commands/wifi_1.json'] as { action?: string })?.action,
+      'UPDATE_WIFI'
+    );
+
+    const fatPut = await cloudPutFtthItem('t_ftth_ext', 'fat_boxes', 'fat_01', {
+      id: 'fat_01',
+      code: 'FAT-01',
+      name: 'Midan Square',
+      address: 'Main St Block 4',
+      splitterRatio: '1:16',
+      ponPort: '0/1/0',
+      gpsCoords: '36.2025, 37.1350',
+      faultyPorts: [4, 12],
+      createdAt: '2026-12-04T00:00:00Z',
+    });
+    assert.equal(fatPut.ok, true);
+
+    const tktPut = await cloudPutFtthItem('t_ftth_ext', 'field_tickets', 'tkt_01', {
+      id: 'tkt_01',
+      subscriberName: 'Ahmad',
+      fatBoxId: 'FAT-01',
+      gpsCoords: '36.2025, 37.1350',
+      preRepairDbm: -34.2,
+      postRepairDbm: -19.1,
+      issueType: 'fiber_cut',
+      priority: 'high',
+      status: 'resolved',
+      description: 'Re-spliced drop cable',
+      assignedTech: 'Omar',
+      createdAt: '2026-12-04T00:00:00Z',
+    });
+    assert.equal(tktPut.ok, true);
+
+    const fetched = await cloudFetchFtthData('t_ftth_ext');
+    assert.equal(fetched.ok, true);
+    assert.deepEqual(fetched.data.fat_boxes.fat_01?.faultyPorts, [4, 12]);
+    assert.equal(fetched.data.fat_boxes.fat_01?.address, 'Main St Block 4');
+    assert.equal(fetched.data.field_tickets.tkt_01?.preRepairDbm, -34.2);
+    assert.equal(fetched.data.field_tickets.tkt_01?.postRepairDbm, -19.1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
 
