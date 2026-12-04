@@ -57,8 +57,8 @@ import {
   cloudPutFtthItem,
   cloudSendAndAwaitRouterCommand,
   cloudSendFtthOltCommand,
+  cloudSendRouterCommand,
   openCpeProxyRouterTab,
-  sendCloudCommand,
 } from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
@@ -2127,7 +2127,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                         event: e,
                                         onPreparingChange: (preparing) =>
                                           setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                        commandSender: sendCloudCommand,
+                                        commandSender: cloudSendRouterCommand,
                                       });
                                     }}
                                     title={isAr ? 'فتح راوتر العميل' : 'Open Customer Router'}
@@ -2298,7 +2298,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                   event: e,
                                   onPreparingChange: (preparing) =>
                                     setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                  commandSender: sendCloudCommand,
+                                  commandSender: cloudSendRouterCommand,
                                 });
                               }}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300"

@@ -43,9 +43,9 @@ import {
   buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
+  cloudSendRouterCommand,
   detectIpConflicts,
   openCpeProxyRouterTab,
-  sendCloudCommand,
 } from '../../utils/firebaseCloud';
 import {
   buildBanMacCommand,
@@ -1098,7 +1098,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                       event: e,
                                       onPreparingChange: (preparing) =>
                                         setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                      commandSender: sendCloudCommand,
+                                      commandSender: cloudSendRouterCommand,
                                     });
                                   }}
                                   title={
@@ -1595,7 +1595,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                         event: e,
                                         onPreparingChange: (preparing) =>
                                           setPreparingProxyUrl(preparing ? proxyUrl : null),
-                                        commandSender: sendCloudCommand,
+                                        commandSender: cloudSendRouterCommand,
                                       });
                                     }}
                                     title={

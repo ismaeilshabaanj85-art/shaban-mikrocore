@@ -32,8 +32,8 @@ import {
   buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
+  cloudSendRouterCommand,
   openCpeProxyRouterTab,
-  sendCloudCommand,
 } from '../../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
@@ -734,7 +734,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                                     proxyUrl: cpeProxyUrl,
                                     event: e,
                                     onPreparingChange: setPreparing,
-                                    commandSender: sendCloudCommand,
+                                    commandSender: cloudSendRouterCommand,
                                   });
                                 }
                               }}

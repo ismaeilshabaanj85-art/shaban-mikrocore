@@ -58,8 +58,8 @@ import {
   cloudFetchSystemRadiusSettings,
   cloudSaveBranchRadiusSection,
   cloudSaveRadiusSection,
+  cloudSendRouterCommand,
   openCpeProxyRouterTab,
-  sendCloudCommand,
 } from '../../utils/firebaseCloud';
 import {
   loadSystemRadiusSettings,
@@ -1289,7 +1289,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
               proxyUrl,
               event,
               onPreparingChange: setPreparing,
-              commandSender: sendCloudCommand,
+              commandSender: cloudSendRouterCommand,
             });
           }}
         />
