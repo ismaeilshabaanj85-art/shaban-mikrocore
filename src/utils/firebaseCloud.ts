@@ -2512,6 +2512,58 @@ export function buildCpeProxyUrl(tenantUuid: string, ip: string): string {
   return `${CPE_PROXY_BASE_URL}/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanIp)}`;
 }
 
+export const CPE_PROXY_SRC_NAT_COMMAND =
+  '/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0';
+
+const inFlightCpeProxyNatKeys = new Set<string>();
+
+export function getCpeProxyNatStorageKey(tenantUuid: string, routerId: string): string {
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
+  const safeRouter = sanitizeFirebasePathKey(sanitizeCliToken(routerId, 'default'), 'default');
+  return `mikrocore_cpe_proxy_nat_sent_${safeTenant}_${safeRouter}`;
+}
+
+export async function ensureCpeProxyNatRuleOnce(
+  tenantUuid: string,
+  routerId: string
+): Promise<{ sent: boolean; skipped?: boolean; ok: boolean; error?: string }> {
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(String(tenantUuid || ''), ''), '');
+  const safeRouter = sanitizeFirebasePathKey(sanitizeCliToken(String(routerId || ''), ''), '');
+  if (!safeTenant || !safeRouter) {
+    return { sent: false, skipped: true, ok: false, error: 'Missing tenantUuid or routerId' };
+  }
+
+  const storageKey = getCpeProxyNatStorageKey(safeTenant, safeRouter);
+  const storage = typeof globalThis !== 'undefined' && 'localStorage' in globalThis ? globalThis.localStorage : null;
+
+  try {
+    if (storage && storage.getItem(storageKey)) {
+      return { sent: false, skipped: true, ok: true };
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+
+  if (inFlightCpeProxyNatKeys.has(storageKey)) {
+    return { sent: false, skipped: true, ok: true };
+  }
+
+  inFlightCpeProxyNatKeys.add(storageKey);
+  try {
+    const res = await cloudSendRouterCommand(safeTenant, safeRouter, CPE_PROXY_SRC_NAT_COMMAND);
+    if (res.ok && storage) {
+      try {
+        storage.setItem(storageKey, '1');
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+    return { sent: true, ok: res.ok, error: res.error };
+  } finally {
+    inFlightCpeProxyNatKeys.delete(storageKey);
+  }
+}
+
 // === Enterprise FTTH & OLT Pro (/ftth_data/{tenantUuid}) ===
 
 export function getFtthTenantCloudBase(tenantUuid: string): string {

@@ -57,6 +57,7 @@ import {
   cloudPutFtthItem,
   cloudSendAndAwaitRouterCommand,
   cloudSendFtthOltCommand,
+  ensureCpeProxyNatRuleOnce,
 } from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
@@ -2116,6 +2117,9 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                     href={proxyUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={() => {
+                                      void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                                    }}
                                     title={isAr ? 'فتح راوتر العميل' : 'Open Customer Router'}
                                     className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition"
                                   >
@@ -2276,6 +2280,9 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                               href={proxyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={() => {
+                                void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                              }}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300"
                             >
                               <Globe className="h-3.5 w-3.5" />

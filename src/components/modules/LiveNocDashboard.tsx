@@ -44,6 +44,7 @@ import {
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
   detectIpConflicts,
+  ensureCpeProxyNatRuleOnce,
 } from '../../utils/firebaseCloud';
 import {
   buildBanMacCommand,
@@ -1083,6 +1084,9 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                 href={buildCpeProxyUrl(effectiveTenant, ses.address)}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() => {
+                                  void ensureCpeProxyNatRuleOnce(effectiveTenant, activeRouter.id);
+                                }}
                                 title={
                                   lang === 'ar'
                                     ? `فتح راوتر المشترك (${ses.address}) 🌐`
@@ -1556,6 +1560,9 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                   href={buildCpeProxyUrl(effectiveTenant, entry.address)}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  onClick={() => {
+                                    void ensureCpeProxyNatRuleOnce(effectiveTenant, activeRouter.id);
+                                  }}
                                   title={
                                     lang === 'ar'
                                       ? `فتح راوتر الجهاز (${entry.address}) 🌐`

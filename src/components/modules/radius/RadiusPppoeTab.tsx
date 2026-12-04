@@ -32,6 +32,7 @@ import {
   buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
+  ensureCpeProxyNatRuleOnce,
 } from '../../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
@@ -713,6 +714,9 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               href={cpeProxyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={() => {
+                                void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                              }}
                               title={
                                 lang === 'ar'
                                   ? `فتح راوتر المشترك (${cpeIp}) 🌐`

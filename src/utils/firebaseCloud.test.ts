@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CPE_PROXY_SRC_NAT_COMMAND,
   FIREBASE_RTDB_URL,
   applySubscriptionExtension,
   buildCpeProxyUrl,
@@ -54,8 +55,10 @@ import {
   cloudUpdateAdminCredentials,
   computeSubscriptionDisplayStatus,
   detectIpConflicts,
+  ensureCpeProxyNatRuleOnce,
   evaluateRouterAlerts,
   fromCloudTenantRecord,
+  getCpeProxyNatStorageKey,
   getRadiusBranchCloudBase,
   getRouterCloudBase,
   getTenantUserCloudUrl,
@@ -1706,6 +1709,93 @@ test('FTTH extended workflow persists UPDATE_WIFI commands, FAT faultyPorts/addr
     globalThis.fetch = originalFetch;
   }
 });
+
+test('ensureCpeProxyNatRuleOnce sends Shaban-CPE-Proxy masquerade rule once per routerId via localStorage', async () => {
+  const originalFetch = globalThis.fetch;
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const memStorage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k: string) => memStorage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memStorage.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        memStorage.delete(k);
+      },
+      clear: () => {
+        memStorage.clear();
+      },
+    },
+  });
+
+  const sentCalls: Array<{ url: string; method: string; body: string }> = [];
+  let failNext = true;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? init.body : '';
+    sentCalls.push({ url, method, body });
+    if (failNext) {
+      failNext = false;
+      return new Response('err', { status: 500 });
+    }
+    return new Response(body, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    // 1. Transient error does NOT mark localStorage so user can retry
+    const failedTry = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
+    assert.equal(failedTry.sent, true);
+    assert.equal(failedTry.ok, false);
+    assert.equal(memStorage.get(getCpeProxyNatStorageKey('tenant-cpe-1', 'router_1')), undefined);
+
+    // 2. First successful dispatch sends exact RouterOS masquerade rule & stores localStorage flag
+    const firstOk = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
+    assert.equal(firstOk.sent, true);
+    assert.equal(firstOk.ok, true);
+    assert.equal(sentCalls.length, 2);
+    assert.equal(
+      sentCalls[1].url,
+      `${FIREBASE_RTDB_URL}/routers/tenant-cpe-1/router_1/command.json`
+    );
+    assert.equal(sentCalls[1].method, 'PUT');
+    assert.equal(
+      JSON.parse(sentCalls[1].body),
+      '/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0'
+    );
+    assert.equal(CPE_PROXY_SRC_NAT_COMMAND, JSON.parse(sentCalls[1].body));
+    assert.equal(memStorage.get(getCpeProxyNatStorageKey('tenant-cpe-1', 'router_1')), '1');
+
+    // 3. Subsequent click for same routerId is idempotent & skips RTDB call
+    const secondClick = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
+    assert.equal(secondClick.sent, false);
+    assert.equal(secondClick.skipped, true);
+    assert.equal(secondClick.ok, true);
+    assert.equal(sentCalls.length, 2);
+
+    // 4. Different routerId dispatches its own one-time command
+    const otherRouter = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_2');
+    assert.equal(otherRouter.sent, true);
+    assert.equal(otherRouter.ok, true);
+    assert.equal(sentCalls.length, 3);
+    assert.equal(
+      sentCalls[2].url,
+      `${FIREBASE_RTDB_URL}/routers/tenant-cpe-1/router_2/command.json`
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (storageDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', storageDescriptor);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  }
+});
+
 
 
 
