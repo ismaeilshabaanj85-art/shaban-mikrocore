@@ -732,8 +732,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
             </h3>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {lang === 'ar'
-                ? 'ينشئ نفق MikroCore-VPN مع توجيه عودة كامل (MikroCore_VPN_RT + MikroCore_VPN_Conn) لـ RouterOS v6 و v7 لفتح صحون Ubiquiti وراوترات المشتركين فوراً دون المساس ببوابات الإنترنت أو الراديوس، مع تفعيل DHCP Option 43 للانضمام التلقائي لـ TR-069 ACS.'
-                : 'Configures MikroCore-VPN with full v6/v7 return-path policy routing (MikroCore_VPN_RT + MikroCore_VPN_Conn) for instant Ubiquiti/MikroTik/CPE access, plus non-intrusive TR-069 DHCP Option 43 auto-enrollment.'}
+                ? 'ينشئ نفق MikroCore-VPN مع تجاوز FastTrack، وتوجيه عودة كامل (MikroCore_VPN_RT + MikroCore_VPN_Conn)، وضبط TCP MSS=1360 لفتح صحون Ubiquiti وراوترات المشتركين بسرعة فائقة لـ RouterOS v6 و v7 دون المساس ببوابات الإنترنت، مع تفعيل DHCP Option 43 للانضمام التلقائي لـ TR-069 ACS.'
+                : 'Configures MikroCore-VPN with FastTrack bypass, full v6/v7 return-path policy routing (MikroCore_VPN_RT + MikroCore_VPN_Conn), and TCP MSS=1360 clamping for instant zero-fragmentation Ubiquiti/MikroTik/CPE access, plus safe TR-069 DHCP Option 43 auto-enrollment.'}
             </p>
           </div>
 
