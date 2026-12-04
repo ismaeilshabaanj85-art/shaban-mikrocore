@@ -30,9 +30,7 @@ import {
   buildStarlinkPeakSaverDisableCommand,
   buildStarlinkPeakSaverEnableCommand,
   buildTenantL2tpClientDisableCommand,
-  buildTenantL2tpClientDisableSteps,
   buildTenantL2tpClientEnableCommand,
-  buildTenantL2tpClientSteps,
   calculateThroughputMbps,
   classifyPublicIpStatus,
   computePingAndJitter,
@@ -274,17 +272,15 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
     });
     assert.equal(cmd.includes('\n'), false);
     const expectedExact =
-      ':do { /interface l2tp-client remove [find name="MikroCore-VPN"] } on-error={}; ' +
-      ':do { /routing table add name="MikroCore_VPN_RT" fib } on-error={}; ' +
+      '/interface l2tp-client remove [find name="MikroCore-VPN"]; ' +
       '/interface l2tp-client add name="MikroCore-VPN" connect-to=204.152.220.44 user="rtr_abc123456789" password="Pass1234567890" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"; ' +
+      ':do { /routing table add name="MikroCore_VPN_RT" fib } on-error={}; ' +
       ':do { /ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-table="MikroCore_VPN_RT" comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip route add dst-address=0.0.0.0/0 gateway=10.200.0.1 routing-mark="MikroCore_VPN_RT" comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip firewall filter add chain=forward connection-mark="MikroCore_VPN_Conn" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}; ' +
-      ':do { /ip firewall filter add chain=forward in-interface="MikroCore-VPN" action=accept place-before=0 comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip firewall mangle add chain=prerouting in-interface="MikroCore-VPN" action=mark-connection new-connection-mark="MikroCore_VPN_Conn" passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip firewall mangle add chain=prerouting connection-mark="MikroCore_VPN_Conn" in-interface!="MikroCore-VPN" action=mark-routing new-routing-mark="MikroCore_VPN_RT" passthrough=no comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip firewall mangle add chain=forward in-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
-      ':do { /ip firewall mangle add chain=forward out-interface="MikroCore-VPN" protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 passthrough=yes comment="MikroCore_VPN" } on-error={}; ' +
       ':do { /ip firewall nat add chain=srcnat connection-mark="MikroCore_VPN_Conn" action=masquerade comment="MikroCore_VPN" } on-error={}; ' +
       ':do { :if ([/ip dhcp-server option find name="shaban-acs"] = "") do={/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs} } on-error={}';
     assert.equal(cmd, expectedExact);
@@ -292,32 +288,15 @@ test('deriveTenantVpnIdentity and Tenant L2TP Client VPN commands enforce MikroC
 
   const rollback = buildTenantL2tpClientDisableCommand();
   assert.equal(rollback.includes('\n'), false);
-  assert.match(rollback, /\/interface l2tp-client remove \[find comment="MikroCore_VPN"\]/);
-  assert.match(rollback, /\/ip firewall nat remove \[find comment="MikroCore_VPN"\]/);
-  assert.match(rollback, /\/ip firewall mangle remove \[find comment="MikroCore_VPN"\]/);
-  assert.match(rollback, /\/ip route remove \[find comment="MikroCore_VPN"\]/);
-  assert.match(rollback, /\/routing table remove \[find name="MikroCore_VPN_RT"\]/);
-
-  const steps = buildTenantL2tpClientSteps({
-    osVersion: 'v7',
-    routerUser: id.routerUser,
-    vpnPass: 'Pass1234567890',
-  });
-  assert.equal(steps.length, 12);
-  assert.equal(steps[0], '/interface l2tp-client remove [find name="MikroCore-VPN"]');
-  assert.equal(steps[1], '/routing table add name="MikroCore_VPN_RT" fib');
   assert.equal(
-    steps[2],
-    '/interface l2tp-client add name="MikroCore-VPN" connect-to=204.152.220.44 user="rtr_abc123456789" password="Pass1234567890" add-default-route=no allow=mschap2 disabled=no comment="MikroCore_VPN"'
+    rollback,
+    '/interface l2tp-client remove [find name="MikroCore-VPN"]; ' +
+      ':do { /ip firewall mangle remove [find comment="MikroCore_VPN"] } on-error={}; ' +
+      ':do { /ip firewall nat remove [find comment="MikroCore_VPN"] } on-error={}; ' +
+      ':do { /ip firewall filter remove [find comment="MikroCore_VPN"] } on-error={}; ' +
+      ':do { /ip route remove [find comment="MikroCore_VPN"] } on-error={}; ' +
+      ':do { /routing table remove [find name="MikroCore_VPN_RT"] } on-error={}'
   );
-  assert.equal(
-    steps[11],
-    '/ip dhcp-server option add name="shaban-acs" code=43 value="0x011d687474703a2f2f3230342e3135322e3232302e34343a37353437"; /ip dhcp-server network set [find] dhcp-option=shaban-acs'
-  );
-
-  const disableSteps = buildTenantL2tpClientDisableSteps();
-  assert.equal(disableSteps.length, 7);
-  assert.equal(disableSteps[0], '/interface l2tp-client remove [find name="MikroCore-VPN"]');
 });
 
 test("Ismaeil's Method PCC Load Balancing & Rollback support 2/3 WANs on v6 & v7 tagged Ismaeil_LB", () => {

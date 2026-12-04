@@ -26,9 +26,8 @@ import {
 } from '../../engine/networkEngine';
 import {
   VPN_VPS_SERVER_IP,
-  buildTenantL2tpClientDisableSteps,
+  buildTenantL2tpClientDisableCommand,
   buildTenantL2tpClientEnableCommand,
-  buildTenantL2tpClientSteps,
   deriveTenantVpnIdentity,
   generateVpnPassword,
 } from '../../engine/enterpriseToolsEngine';
@@ -94,7 +93,6 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   const vpnIdentity = useMemo(() => deriveTenantVpnIdentity(user.tenantUuid), [user.tenantUuid]);
   const [vpnPass, setVpnPass] = useState<string>('');
   const [vpnBusy, setVpnBusy] = useState<'connect' | 'disconnect' | null>(null);
-  const [vpnProgress, setVpnProgress] = useState<{ current: number; total: number } | null>(null);
   const [vpnNotice, setVpnNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -353,30 +351,22 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     vpnPass: safeRtrPass,
     serverIp: VPN_VPS_SERVER_IP,
   });
-  const vpnConnectSteps = buildTenantL2tpClientSteps({
-    osVersion,
-    routerUser: vpnIdentity.routerUser,
-    vpnPass: safeRtrPass,
-    serverIp: VPN_VPS_SERVER_IP,
-  });
-  const vpnDisconnectSteps = buildTenantL2tpClientDisableSteps();
+  const vpnDisconnectScript = buildTenantL2tpClientDisableCommand();
 
   const handleVpnAction = async (action: 'connect' | 'disconnect') => {
-    const steps = action === 'connect' ? vpnConnectSteps : vpnDisconnectSteps;
+    const cmd = action === 'connect' ? vpnConnectScript : vpnDisconnectScript;
     setVpnBusy(action);
-    setVpnProgress({ current: 0, total: steps.length });
     setVpnNotice(null);
 
     if (mode === 'sandbox') {
       setVpnBusy(null);
-      setVpnProgress(null);
       setVpnNotice({
         ok: true,
         text:
           action === 'connect'
             ? lang === 'ar'
-              ? `وضع المحاكاة: تم تجهيز ${steps.length} أوامر متسلسلة لنفق MikroCore-VPN (v6/v7 + TR-069) — انتقل للوضع الحي للتنفيذ التلقائي.`
-              : `Sandbox mode: ${steps.length} sequential MikroCore-VPN commands (v6/v7 + TR-069) ready.`
+              ? 'وضع المحاكاة: سكربت ربط نفق MikroCore-VPN (v6/v7 + TR-069) جاهز — انتقل للوضع الحي للتنفيذ الفوري.'
+              : 'Sandbox mode: single-line MikroCore-VPN script (v6/v7 + TR-069) ready.'
             : lang === 'ar'
             ? 'وضع المحاكاة: سيتم إزالة عناصر MikroCore_VPN فقط دون المساس بأي إعدادات أخرى.'
             : 'Sandbox mode: Disconnect VPN removes ONLY MikroCore_VPN items safely.',
@@ -384,39 +374,25 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
       return;
     }
 
-    let dispatchError: string | null = null;
-    for (let i = 0; i < steps.length; i += 1) {
-      setVpnProgress({ current: i + 1, total: steps.length });
-      const res = await cloudSendRouterCommand(user.tenantUuid, activeRouter.id, steps[i]);
-      if (!res.ok) {
-        dispatchError =
-          res.error || (lang === 'ar' ? 'تعذر إرسال الأمر للراوتر.' : 'Failed to dispatch command to router.');
-        break;
-      }
-      if (i < steps.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1600));
-      }
-    }
-
+    const res = await cloudSendRouterCommand(user.tenantUuid, activeRouter.id, cmd);
     setVpnBusy(null);
-    setVpnProgress(null);
 
-    if (!dispatchError) {
+    if (res.ok) {
       setVpnNotice({
         ok: true,
         text:
           action === 'connect'
             ? lang === 'ar'
-              ? `تم إرسال جميع أوامر ربط MikroCore-VPN (${steps.length}/${steps.length}) بنجاح — يتضمن توجيه v6/v7 وفتح الصحون وتفعيل TR-069 ✅`
-              : `All ${steps.length}/${steps.length} MikroCore-VPN commands sent sequentially (v6/v7 + MSS + TR-069) ✅`
+              ? 'تم إرسال أمر ربط MikroCore-VPN بنجاح — سيتصل النفق خلال ثوانٍ مع تفعيل v6/v7 وفتح الصحون و TR-069 ✅'
+              : 'MikroCore-VPN single-line command sent via cloudSendRouterCommand — connects in seconds (v6/v7 + MSS + TR-069) ✅'
             : lang === 'ar'
-            ? `تم إرسال جميع أوامر فصل وإلغاء ربط MikroCore-VPN (${steps.length}/${steps.length}) بأمان ✅`
-            : `All ${steps.length}/${steps.length} Disconnect VPN cleanup commands sent safely ✅`,
+            ? 'تم إرسال أمر فصل وإلغاء ربط MikroCore-VPN بنجاح ✅'
+            : 'Disconnect VPN single-line cleanup command sent via cloudSendRouterCommand ✅',
       });
     } else {
       setVpnNotice({
         ok: false,
-        text: dispatchError,
+        text: res.error || (lang === 'ar' ? 'تعذر إرسال الأمر للراوتر.' : 'Failed to dispatch command to router.'),
       });
     }
   };
@@ -805,8 +781,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
             <span>
               {vpnBusy === 'connect'
                 ? lang === 'ar'
-                  ? `جارٍ ربط VPN (${vpnProgress?.current ?? 1}/${vpnProgress?.total ?? 12})...`
-                  : `Connecting VPN (${vpnProgress?.current ?? 1}/${vpnProgress?.total ?? 12})...`
+                  ? 'جارٍ إرسال أمر ربط VPN...'
+                  : 'Sending Connect VPN...'
                 : lang === 'ar'
                 ? 'ربط VPN 🚀'
                 : 'Connect VPN 🚀'}
@@ -823,8 +799,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
             <span>
               {vpnBusy === 'disconnect'
                 ? lang === 'ar'
-                  ? `جارٍ فصل VPN (${vpnProgress?.current ?? 1}/${vpnProgress?.total ?? 7})...`
-                  : `Disconnecting (${vpnProgress?.current ?? 1}/${vpnProgress?.total ?? 7})...`
+                  ? 'جارٍ إرسال أمر فصل VPN...'
+                  : 'Sending Disconnect VPN...'
                 : lang === 'ar'
                 ? 'فصل VPN 🔌'
                 : 'Disconnect VPN 🔌'}
