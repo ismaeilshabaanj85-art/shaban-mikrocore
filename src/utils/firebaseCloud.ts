@@ -843,6 +843,8 @@ export async function cloudSendRouterCommand(
   }
 }
 
+export const sendCloudCommand = cloudSendRouterCommand;
+
 export async function cloudWaitForCommandExecution(
   tenantUuid: string,
   routerId: string,
@@ -2513,7 +2515,9 @@ export function buildCpeProxyUrl(tenantUuid: string, ip: string): string {
 }
 
 export const CPE_PROXY_SRC_NAT_COMMAND =
-  '/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0';
+  ':if ([/ip firewall nat find comment="Shaban-CPE-Proxy"] = "") do={/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0}';
+
+export const CPE_PROXY_FIRST_CLICK_WAIT_MS = 2500;
 
 const inFlightCpeProxyNatKeys = new Set<string>();
 
@@ -2523,10 +2527,46 @@ export function getCpeProxyNatStorageKey(tenantUuid: string, routerId: string): 
   return `mikrocore_cpe_proxy_nat_sent_${safeTenant}_${safeRouter}`;
 }
 
+export function hasCpeProxyNatRuleBeenSent(tenantUuid: string, routerId: string): boolean {
+  const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(String(tenantUuid || ''), ''), '');
+  const safeRouter = sanitizeFirebasePathKey(sanitizeCliToken(String(routerId || ''), ''), '');
+  if (!safeTenant || !safeRouter) return false;
+  const storageKey = getCpeProxyNatStorageKey(safeTenant, safeRouter);
+  const storage =
+    typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? globalThis.localStorage
+      : null;
+  try {
+    return Boolean(storage && storage.getItem(storageKey));
+  } catch {
+    return false;
+  }
+}
+
+export function openUrlInNewTab(url: string): void {
+  if (typeof document === 'undefined' || !url) return;
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
 export async function ensureCpeProxyNatRuleOnce(
   tenantUuid: string,
-  routerId: string
-): Promise<{ sent: boolean; skipped?: boolean; ok: boolean; error?: string }> {
+  routerId: string,
+  options?: {
+    waitMs?: number;
+    commandSender?: (
+      tenantUuid: string,
+      routerId: string,
+      commandScript: string
+    ) => Promise<{ ok: boolean; error?: string }>;
+  }
+): Promise<{ sent: boolean; skipped?: boolean; waitedMs?: number; ok: boolean; error?: string }> {
   const safeTenant = sanitizeFirebasePathKey(sanitizeCliToken(String(tenantUuid || ''), ''), '');
   const safeRouter = sanitizeFirebasePathKey(sanitizeCliToken(String(routerId || ''), ''), '');
   if (!safeTenant || !safeRouter) {
@@ -2534,33 +2574,91 @@ export async function ensureCpeProxyNatRuleOnce(
   }
 
   const storageKey = getCpeProxyNatStorageKey(safeTenant, safeRouter);
-  const storage = typeof globalThis !== 'undefined' && 'localStorage' in globalThis ? globalThis.localStorage : null;
+  const storage =
+    typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? globalThis.localStorage
+      : null;
 
   try {
     if (storage && storage.getItem(storageKey)) {
-      return { sent: false, skipped: true, ok: true };
+      return { sent: false, skipped: true, waitedMs: 0, ok: true };
     }
   } catch {
     // Ignore storage access errors in restricted environments
   }
 
   if (inFlightCpeProxyNatKeys.has(storageKey)) {
-    return { sent: false, skipped: true, ok: true };
+    return { sent: false, skipped: true, waitedMs: 0, ok: true };
   }
+
+  const sender = options?.commandSender ?? sendCloudCommand;
+  const waitMs =
+    typeof options?.waitMs === 'number' && options.waitMs >= 0
+      ? options.waitMs
+      : CPE_PROXY_FIRST_CLICK_WAIT_MS;
 
   inFlightCpeProxyNatKeys.add(storageKey);
   try {
-    const res = await cloudSendRouterCommand(safeTenant, safeRouter, CPE_PROXY_SRC_NAT_COMMAND);
-    if (res.ok && storage) {
-      try {
-        storage.setItem(storageKey, '1');
-      } catch {
-        // Ignore storage write errors
+    const res = await sender(safeTenant, safeRouter, CPE_PROXY_SRC_NAT_COMMAND);
+    if (res.ok) {
+      if (storage) {
+        try {
+          storage.setItem(storageKey, '1');
+        } catch {
+          // Ignore storage write errors
+        }
       }
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      return { sent: true, waitedMs: waitMs, ok: true };
     }
-    return { sent: true, ok: res.ok, error: res.error };
+    return { sent: true, waitedMs: 0, ok: false, error: res.error };
   } finally {
     inFlightCpeProxyNatKeys.delete(storageKey);
+  }
+}
+
+export async function openCpeProxyRouterTab(params: {
+  tenantUuid: string;
+  routerId: string;
+  proxyUrl: string;
+  event?: { preventDefault: () => void };
+  onPreparingChange?: (preparing: boolean) => void;
+  waitMs?: number;
+  commandSender?: (
+    tenantUuid: string,
+    routerId: string,
+    commandScript: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+}): Promise<{ openedInNewTab: boolean; waitedMs: number }> {
+  const {
+    tenantUuid,
+    routerId,
+    proxyUrl,
+    event,
+    onPreparingChange,
+    waitMs = CPE_PROXY_FIRST_CLICK_WAIT_MS,
+    commandSender = sendCloudCommand,
+  } = params;
+  if (!proxyUrl) {
+    return { openedInNewTab: false, waitedMs: 0 };
+  }
+  if (hasCpeProxyNatRuleBeenSent(tenantUuid, routerId)) {
+    return { openedInNewTab: true, waitedMs: 0 };
+  }
+
+  event?.preventDefault();
+  onPreparingChange?.(true);
+  try {
+    const res = await ensureCpeProxyNatRuleOnce(tenantUuid, routerId, {
+      waitMs,
+      commandSender,
+    });
+    openUrlInNewTab(proxyUrl);
+    return { openedInNewTab: true, waitedMs: res.waitedMs || 0 };
+  } finally {
+    onPreparingChange?.(false);
   }
 }
 

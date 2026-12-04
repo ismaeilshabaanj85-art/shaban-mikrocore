@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CPE_PROXY_FIRST_CLICK_WAIT_MS,
   CPE_PROXY_SRC_NAT_COMMAND,
   FIREBASE_RTDB_URL,
   applySubscriptionExtension,
@@ -62,10 +63,13 @@ import {
   getRadiusBranchCloudBase,
   getRouterCloudBase,
   getTenantUserCloudUrl,
+  hasCpeProxyNatRuleBeenSent,
   isTelemetryFresh,
+  openCpeProxyRouterTab,
   parseRouterOsPingMs,
   parseTelemetryNumber,
   sanitizeFirebasePathKey,
+  sendCloudCommand,
   toCloudTenantRecord,
   validateTenantLoginState,
   verifyAdminCredentialsAgainstRecord,
@@ -1710,7 +1714,7 @@ test('FTTH extended workflow persists UPDATE_WIFI commands, FAT faultyPorts/addr
   }
 });
 
-test('ensureCpeProxyNatRuleOnce sends Shaban-CPE-Proxy masquerade rule once per routerId via localStorage', async () => {
+test('ensureCpeProxyNatRuleOnce and openCpeProxyRouterTab send exact :if Shaban-CPE-Proxy command via sendCloudCommand and wait 2500ms on first click only', async () => {
   const originalFetch = globalThis.fetch;
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const memStorage = new Map<string, string>();
@@ -1747,38 +1751,76 @@ test('ensureCpeProxyNatRuleOnce sends Shaban-CPE-Proxy masquerade rule once per 
   }) as typeof fetch;
 
   try {
+    assert.equal(CPE_PROXY_FIRST_CLICK_WAIT_MS, 2500);
+    assert.equal(
+      CPE_PROXY_SRC_NAT_COMMAND,
+      ':if ([/ip firewall nat find comment="Shaban-CPE-Proxy"] = "") do={/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0}'
+    );
+
     // 1. Transient error does NOT mark localStorage so user can retry
-    const failedTry = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
+    const failedTry = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1', {
+      waitMs: 0,
+      commandSender: sendCloudCommand,
+    });
     assert.equal(failedTry.sent, true);
     assert.equal(failedTry.ok, false);
-    assert.equal(memStorage.get(getCpeProxyNatStorageKey('tenant-cpe-1', 'router_1')), undefined);
+    assert.equal(hasCpeProxyNatRuleBeenSent('tenant-cpe-1', 'router_1'), false);
 
-    // 2. First successful dispatch sends exact RouterOS masquerade rule & stores localStorage flag
-    const firstOk = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
-    assert.equal(firstOk.sent, true);
-    assert.equal(firstOk.ok, true);
+    // 2. First successful click calls preventDefault, sends exact command string, and waits 2500ms
+    let prevented = false;
+    const states: boolean[] = [];
+    const startedAt = Date.now();
+    const firstClick = await openCpeProxyRouterTab({
+      tenantUuid: 'tenant-cpe-1',
+      routerId: 'router_1',
+      proxyUrl: 'http://204.152.220.44:8080/cpe-proxy/tenant-cpe-1/10.200.0.15',
+      event: {
+        preventDefault: () => {
+          prevented = true;
+        },
+      },
+      onPreparingChange: (p) => states.push(p),
+      commandSender: sendCloudCommand,
+    });
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(prevented, true);
+    assert.deepEqual(states, [true, false]);
+    assert.equal(firstClick.openedInNewTab, true);
+    assert.equal(firstClick.waitedMs, 2500);
+    assert.ok(elapsedMs >= 2450, `Expected >=2450ms wait, got ${elapsedMs}ms`);
     assert.equal(sentCalls.length, 2);
     assert.equal(
       sentCalls[1].url,
       `${FIREBASE_RTDB_URL}/routers/tenant-cpe-1/router_1/command.json`
     );
     assert.equal(sentCalls[1].method, 'PUT');
-    assert.equal(
-      JSON.parse(sentCalls[1].body),
-      '/ip firewall nat add chain=srcnat src-address=10.200.0.0/16 action=masquerade comment="Shaban-CPE-Proxy" place-before=0'
-    );
-    assert.equal(CPE_PROXY_SRC_NAT_COMMAND, JSON.parse(sentCalls[1].body));
+    assert.equal(JSON.parse(sentCalls[1].body), CPE_PROXY_SRC_NAT_COMMAND);
+    assert.equal(hasCpeProxyNatRuleBeenSent('tenant-cpe-1', 'router_1'), true);
     assert.equal(memStorage.get(getCpeProxyNatStorageKey('tenant-cpe-1', 'router_1')), '1');
 
-    // 3. Subsequent click for same routerId is idempotent & skips RTDB call
-    const secondClick = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_1');
-    assert.equal(secondClick.sent, false);
-    assert.equal(secondClick.skipped, true);
-    assert.equal(secondClick.ok, true);
+    // 3. Subsequent click for same routerId does NOT preventDefault, skips command, and waits 0ms
+    let secondPrevented = false;
+    const secondClick = await openCpeProxyRouterTab({
+      tenantUuid: 'tenant-cpe-1',
+      routerId: 'router_1',
+      proxyUrl: 'http://204.152.220.44:8080/cpe-proxy/tenant-cpe-1/10.200.0.15',
+      event: {
+        preventDefault: () => {
+          secondPrevented = true;
+        },
+      },
+      commandSender: sendCloudCommand,
+    });
+    assert.equal(secondPrevented, false);
+    assert.equal(secondClick.waitedMs, 0);
     assert.equal(sentCalls.length, 2);
 
     // 4. Different routerId dispatches its own one-time command
-    const otherRouter = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_2');
+    const otherRouter = await ensureCpeProxyNatRuleOnce('tenant-cpe-1', 'router_2', {
+      waitMs: 10,
+      commandSender: sendCloudCommand,
+    });
     assert.equal(otherRouter.sent, true);
     assert.equal(otherRouter.ok, true);
     assert.equal(sentCalls.length, 3);

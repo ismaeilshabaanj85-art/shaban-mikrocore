@@ -57,7 +57,8 @@ import {
   cloudPutFtthItem,
   cloudSendAndAwaitRouterCommand,
   cloudSendFtthOltCommand,
-  ensureCpeProxyNatRuleOnce,
+  openCpeProxyRouterTab,
+  sendCloudCommand,
 } from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
@@ -230,6 +231,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     null
   );
   const [busySubId, setBusySubId] = useState<string | null>(null);
+  const [preparingProxyUrl, setPreparingProxyUrl] = useState<string | null>(null);
 
   // Remote Wi-Fi Change Modal
   const [wifiModalSub, setWifiModalSub] = useState<FtthSubscriber | null>(null);
@@ -2117,14 +2119,22 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                     href={proxyUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    onClick={() => {
-                                      void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                                    onClick={(e) => {
+                                      void openCpeProxyRouterTab({
+                                        tenantUuid,
+                                        routerId: activeRouter.id,
+                                        proxyUrl,
+                                        event: e,
+                                        onPreparingChange: (preparing) =>
+                                          setPreparingProxyUrl(preparing ? proxyUrl : null),
+                                        commandSender: sendCloudCommand,
+                                      });
                                     }}
                                     title={isAr ? 'فتح راوتر العميل' : 'Open Customer Router'}
                                     className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition"
                                   >
-                                    <Globe className="h-3 w-3" />
-                                    CPE
+                                    <Globe className={`h-3 w-3 ${preparingProxyUrl === proxyUrl ? 'animate-spin' : ''}`} />
+                                    {preparingProxyUrl === proxyUrl ? (isAr ? 'تهيئة...' : 'Wait...') : 'CPE'}
                                   </a>
                                 ) : (
                                   <span
@@ -2280,13 +2290,27 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                               href={proxyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              onClick={() => {
-                                void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                              onClick={(e) => {
+                                void openCpeProxyRouterTab({
+                                  tenantUuid,
+                                  routerId: activeRouter.id,
+                                  proxyUrl,
+                                  event: e,
+                                  onPreparingChange: (preparing) =>
+                                    setPreparingProxyUrl(preparing ? proxyUrl : null),
+                                  commandSender: sendCloudCommand,
+                                });
                               }}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-bold text-sky-300"
                             >
-                              <Globe className="h-3.5 w-3.5" />
-                              {isAr ? 'فتح راوتر العميل 🌐' : 'Open Router 🌐'}
+                              <Globe className={`h-3.5 w-3.5 ${preparingProxyUrl === proxyUrl ? 'animate-spin' : ''}`} />
+                              {preparingProxyUrl === proxyUrl
+                                ? isAr
+                                  ? 'جاري التهيئة...'
+                                  : 'Preparing...'
+                                : isAr
+                                ? 'فتح راوتر العميل 🌐'
+                                : 'Open Router 🌐'}
                             </a>
                           )}
                           <a

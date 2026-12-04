@@ -58,6 +58,8 @@ import {
   cloudFetchSystemRadiusSettings,
   cloudSaveBranchRadiusSection,
   cloudSaveRadiusSection,
+  openCpeProxyRouterTab,
+  sendCloudCommand,
 } from '../../utils/firebaseCloud';
 import {
   loadSystemRadiusSettings,
@@ -1280,6 +1282,16 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           onSaveSubscribers={(next: RadiusPppoeSubscriber[]) => updateSection('subscribers', next)}
           liveInventory={liveInventory}
           activeSessions={liveSessionMetrics.activeSessions}
+          onOpenCpeRouter={async (proxyUrl, event, setPreparing) => {
+            await openCpeProxyRouterTab({
+              tenantUuid,
+              routerId: activeRouter.id,
+              proxyUrl,
+              event,
+              onPreparingChange: setPreparing,
+              commandSender: sendCloudCommand,
+            });
+          }}
         />
       )}
 

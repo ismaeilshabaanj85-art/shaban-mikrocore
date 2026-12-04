@@ -32,7 +32,8 @@ import {
   buildCpeProxyUrl,
   cloudRequestInventorySync,
   cloudSendAndAwaitRouterCommand,
-  ensureCpeProxyNatRuleOnce,
+  openCpeProxyRouterTab,
+  sendCloudCommand,
 } from '../../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../../utils/security';
 
@@ -47,6 +48,11 @@ interface RadiusPppoeTabProps {
   onSaveSubscribers: (next: RadiusPppoeSubscriber[]) => void;
   liveInventory: RouterCloudInventory | null;
   activeSessions?: RouterActiveSession[];
+  onOpenCpeRouter?: (
+    proxyUrl: string,
+    event: React.MouseEvent<HTMLAnchorElement>,
+    setPreparing: (preparing: boolean) => void
+  ) => Promise<void>;
 }
 
 export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
@@ -60,6 +66,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   onSaveSubscribers,
   liveInventory,
   activeSessions = [],
+  onOpenCpeRouter,
 }) => {
   const pppoePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'pppoe' || p.serviceMode === 'both'),
@@ -81,6 +88,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'expired'>('all');
   const [importing, setImporting] = useState(false);
+  const [preparingProxyUrl, setPreparingProxyUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const liveSessionMap = useMemo(() => {
@@ -714,8 +722,21 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               href={cpeProxyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              onClick={() => {
-                                void ensureCpeProxyNatRuleOnce(tenantUuid, activeRouter.id);
+                              onClick={(e) => {
+                                const setPreparing = (preparing: boolean) =>
+                                  setPreparingProxyUrl(preparing ? cpeProxyUrl : null);
+                                if (onOpenCpeRouter) {
+                                  void onOpenCpeRouter(cpeProxyUrl, e, setPreparing);
+                                } else {
+                                  void openCpeProxyRouterTab({
+                                    tenantUuid,
+                                    routerId: activeRouter.id,
+                                    proxyUrl: cpeProxyUrl,
+                                    event: e,
+                                    onPreparingChange: setPreparing,
+                                    commandSender: sendCloudCommand,
+                                  });
+                                }
                               }}
                               title={
                                 lang === 'ar'
@@ -725,9 +746,15 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               aria-label={`Open Router ${sub.username}`}
                               className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20"
                             >
-                              <Globe className="h-3.5 w-3.5" />
+                              <Globe className={`h-3.5 w-3.5 ${preparingProxyUrl === cpeProxyUrl ? 'animate-spin' : ''}`} />
                               <span className="hidden xl:inline">
-                                {lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}
+                                {preparingProxyUrl === cpeProxyUrl
+                                  ? lang === 'ar'
+                                    ? 'جاري التهيئة...'
+                                    : 'Preparing...'
+                                  : lang === 'ar'
+                                  ? 'فتح الراوتر 🌐'
+                                  : 'Open Router 🌐'}
                               </span>
                             </a>
                           )}
