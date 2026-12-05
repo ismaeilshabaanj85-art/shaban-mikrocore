@@ -197,3 +197,105 @@ test('MultiVendorEngine pre-populates central RADIUS, TR-069 ACS, and vendor CLI
   assert.ok(olt.includes(SHABAN_TR069_ACS_URL));
   assert.ok(olt.includes('service-port vlan 110'));
 });
+
+test('PacketTracerEngine rejects LAN subnet mismatch, invalid gateway, missing DNS, and empty DHCP pool', () => {
+  const lab = createVendorLabPreset('mikrotik');
+  const mik = lab.nodes.find((n) => n.kind === 'mikrotik')!;
+  const cpe = lab.nodes.find((n) => n.kind === 'cpe')!;
+  cpe.config.cpeConfig.mode = 'dhcp';
+
+  // Subnet mismatch between LAN port and CPE
+  cpe.config.cpeConfig.ip = '192.168.99.25/24';
+  const badSubnet = runPacketSimulation(lab);
+  assert.equal(badSubnet.success, false);
+  assert.ok(badSubnet.reasonEn.includes('Subnet mismatch'));
+
+  // Restore IP & test wrong gateway
+  cpe.config.cpeConfig.ip = '192.168.88.25/24';
+  cpe.config.cpeConfig.gateway = '192.168.88.254';
+  const badGw = runPacketSimulation(lab);
+  assert.equal(badGw.success, false);
+  assert.ok(badGw.reasonEn.includes('Subnet mismatch'));
+
+  // Restore gateway & remove DNS
+  cpe.config.cpeConfig.gateway = '192.168.88.1';
+  mik.config.dnsServers = [];
+  const noDns = runPacketSimulation(lab);
+  assert.equal(noDns.success, false);
+  assert.ok(noDns.reasonEn.includes('DNS'));
+
+  // Restore DNS & clear DHCP pool
+  mik.config.dnsServers = ['8.8.8.8', '1.1.1.1'];
+  mik.config.dhcpEnabled = true;
+  mik.config.dhcpPool = '   ';
+  const noPool = runPacketSimulation(lab);
+  assert.equal(noPool.success, false);
+  assert.ok(noPool.reasonEn.includes('Pool'));
+});
+
+test('PacketTracerEngine rejects WAN gateway mismatch, missing Default Route, and unbound NAT WAN port', () => {
+  const lab = createVendorLabPreset('mikrotik');
+  const mik = lab.nodes.find((n) => n.kind === 'mikrotik')!;
+  const cpe = lab.nodes.find((n) => n.kind === 'cpe')!;
+  cpe.config.cpeConfig.mode = 'dhcp';
+
+  // WAN1 & WAN2 IP moved to wrong subnet
+  mik.config.ports.wan1.ip = '172.16.1.2/24';
+  mik.config.ports.wan2.ip = '172.16.2.2/24';
+  const wanMismatch = runPacketSimulation(lab);
+  assert.equal(wanMismatch.success, false);
+  assert.ok(wanMismatch.reasonEn.includes('WAN L3 IP/Subnet mismatch'));
+
+  // Restore WAN IPs & remove default routes
+  mik.config.ports.wan1.ip = '192.168.100.2/24';
+  mik.config.ports.wan2.ip = '192.168.200.2/24';
+  mik.config.defaultRouteWanPorts = [];
+  const noRoute = runPacketSimulation(lab);
+  assert.equal(noRoute.success, false);
+  assert.ok(noRoute.reasonEn.includes('Missing Default Route'));
+
+  // Restore routes & bind NAT to non-matching port
+  mik.config.defaultRouteWanPorts = ['wan1', 'wan2'];
+  mik.config.natWanPorts = ['sfp1'];
+  const badNatPort = runPacketSimulation(lab);
+  assert.equal(badNatPort.success, false);
+  assert.ok(badNatPort.reasonEn.includes('NAT Masquerade not bound'));
+});
+
+test('PacketTracerEngine rejects RADIUS server IP mismatch, disabled RADIUS link, RF channel mismatch, and invalid CLI syntax', () => {
+  const pfFault = JSON.parse(JSON.stringify(getVendorLabScenarios('pfsense')[2].state)) as ReturnType<
+    typeof createVendorLabPreset
+  >;
+  const pf = pfFault.nodes.find((n) => n.kind === 'pfsense')!;
+  pf.config.pppoeServer.radiusSecret = SHABAN_DEFAULT_RADIUS_SECRET;
+
+  // Wrong RADIUS Server IP
+  pf.config.pppoeServer.radiusServerIp = '10.10.10.10';
+  const badRadiusIp = runPacketSimulation(pfFault);
+  assert.equal(badRadiusIp.success, false);
+  assert.ok(badRadiusIp.reasonEn.includes('RADIUS IP'));
+
+  // Correct RADIUS IP, but disable port toward RADIUS server
+  pf.config.pppoeServer.radiusServerIp = SHABAN_CENTRAL_SERVER_IP;
+  pf.config.ports.wan2.enabled = false;
+  const deadRadiusLink = runPacketSimulation(pfFault);
+  assert.equal(deadRadiusLink.success, false);
+  assert.ok(deadRadiusLink.reasonEn.includes('RADIUS server unreachable'));
+
+  // Wireless RF Channel Width & same-mode rejection
+  const ubnt = createVendorLabPreset('ubiquiti');
+  const ap = ubnt.nodes.find((n) => n.kind === 'dish_ap')!;
+  const sta = ubnt.nodes.find((n) => n.kind === 'dish_sta')!;
+  sta.config.wirelessConfig.channelWidthMhz = 80;
+  assert.equal(evaluateWirelessBridge(ap, sta).ok, false);
+  sta.config.wirelessConfig.channelWidthMhz = 40;
+  sta.config.wirelessConfig.mode = 'ap_ptp';
+  assert.equal(evaluateWirelessBridge(ap, sta).ok, false);
+
+  // Strict CLI command syntax rejection leaves config intact
+  const prevIp = pf.config.ports.wan1.ip;
+  const badCli = executeLabCliCommand(pf, 'foobar invalid unknown syntax', 'en');
+  assert.equal(badCli.ok, false);
+  assert.equal(badCli.nextConfig.ports.wan1.ip, prevIp);
+});
+

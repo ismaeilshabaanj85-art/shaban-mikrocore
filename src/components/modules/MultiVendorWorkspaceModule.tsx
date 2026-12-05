@@ -31,6 +31,8 @@ interface MultiVendorWorkspaceModuleProps {
   activeRouter: RouterProfile;
   tenantUuid: string;
   initialTab?: MultiVendorTabIntent;
+  hideHeader?: boolean;
+  onTabChange?: (tab: MultiVendorTabIntent) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
 
@@ -40,6 +42,8 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
   mode,
   activeRouter,
   initialTab = 'primary',
+  hideHeader = false,
+  onTabChange,
   onSaveToVault,
 }) => {
   const isAr = lang === 'ar';
@@ -51,8 +55,8 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
   const [pfTab, setPfTab] = useState<'gateway' | 'firewall' | 'visual_lab'>(
     initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'firewall' : 'gateway'
   );
-  const [hwTab, setHwTab] = useState<'config' | 'visual_lab'>(
-    initialTab === 'visual_lab' ? 'visual_lab' : 'config'
+  const [hwTab, setHwTab] = useState<'config' | 'profiles' | 'visual_lab'>(
+    initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'profiles' : 'config'
   );
 
   useEffect(() => {
@@ -62,7 +66,9 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
     setPfTab(
       initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'firewall' : 'gateway'
     );
-    setHwTab(initialTab === 'visual_lab' ? 'visual_lab' : 'config');
+    setHwTab(
+      initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'profiles' : 'config'
+    );
   }, [vendor, initialTab]);
 
   // Ubiquiti EdgeOS state
@@ -109,6 +115,12 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
   const [hwSn, setHwSn] = useState('485754431234ABCD');
   const [hwSecret, setHwSecret] = useState(SHABAN_DEFAULT_RADIUS_SECRET);
   const [hwPool, setHwPool] = useState('10.60.0.1/16');
+  const [hwDbaType, setHwDbaType] = useState<'type1_fixed' | 'type3_assured' | 'type4_max'>('type4_max');
+  const [hwDbaProfileId, setHwDbaProfileId] = useState(10);
+  const [hwLineProfileId, setHwLineProfileId] = useState(11);
+  const [hwSrvProfileId, setHwSrvProfileId] = useState(12);
+  const [hwTcontId, setHwTcontId] = useState(1);
+  const [hwGemPortId, setHwGemPortId] = useState(1);
 
   if (vendor === 'ubiquiti') {
     const edgeCli = generateUbiquitiEdgeCli({
@@ -183,7 +195,12 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setUbntTab(t.id)}
+                  onClick={() => {
+                    setUbntTab(t.id);
+                    onTabChange?.(
+                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'airmax' ? 'secondary' : 'primary'
+                    );
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
                     ubntTab === t.id
                       ? 'border-blue-400 bg-blue-500/20 text-blue-100'
@@ -490,7 +507,12 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setPfTab(t.id)}
+                  onClick={() => {
+                    setPfTab(t.id);
+                    onTabChange?.(
+                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'firewall' ? 'secondary' : 'primary'
+                    );
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
                     pfTab === t.id
                       ? 'border-teal-400 bg-teal-500/20 text-teal-100'
@@ -701,60 +723,122 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
     pppoePoolCidr: hwPool,
   });
 
+  const hwProfileCli =
+    hwModel === 'zte_olt'
+      ? [
+          `# ZTE C320 / C600 GPON DBA, Line & Service Profiles`,
+          `configure terminal`,
+          `gpon`,
+          ` profile tcont SHABAN-${hwDba}M ${
+            hwDbaType === 'type1_fixed'
+              ? `type 1 fixed ${hwDba * 1024}`
+              : hwDbaType === 'type3_assured'
+              ? `type 3 assured ${Math.round(hwDba * 512)} maximum ${hwDba * 1024}`
+              : `type 4 maximum ${hwDba * 1024}`
+          }`,
+          ` profile traffic SHABAN-TF-${hwDba}M sir ${hwDba * 1024} pir ${hwDba * 1024}`,
+          `exit`,
+          `pon`,
+          ` onu-profile gpon line SHABAN-LINE-${hwLineProfileId}`,
+          `  tcont ${hwTcontId} name T1 profile SHABAN-${hwDba}M`,
+          `  gemport ${hwGemPortId} name GEM1 unicast tcont ${hwTcontId}`,
+          `  switchport-bind gemport ${hwGemPortId} vlan ${hwVlan}`,
+          ` exit`,
+          ` onu-profile gpon remote SHABAN-SRV-${hwSrvProfileId}`,
+          `  service HSI gemport ${hwGemPortId} vlan ${hwVlan}`,
+          ` exit`,
+          `exit`,
+        ].join('\n')
+      : [
+          `# Huawei MA5608T / MA5800 GPON DBA, Line & Service Profiles`,
+          `system-view`,
+          `dba-profile add profile-id ${hwDbaProfileId} profile-name "SHABAN_DBA_${hwDba}M" ${
+            hwDbaType === 'type1_fixed'
+              ? `type1 fix ${hwDba * 1024}`
+              : hwDbaType === 'type3_assured'
+              ? `type3 assure ${Math.round(hwDba * 512)} max ${hwDba * 1024}`
+              : `type4 max ${hwDba * 1024}`
+          }`,
+          `ont-lineprofile gpon profile-id ${hwLineProfileId} profile-name "SHABAN_LINE_V${hwVlan}"`,
+          ` tcont ${hwTcontId} dba-profile-id ${hwDbaProfileId}`,
+          ` gem add ${hwGemPortId} eth tcont ${hwTcontId}`,
+          ` gem mapping ${hwGemPortId} 0 vlan ${hwVlan}`,
+          ` commit`,
+          ` quit`,
+          `ont-srvprofile gpon profile-id ${hwSrvProfileId} profile-name "SHABAN_SRV_V${hwVlan}"`,
+          ` ont-port eth 4`,
+          ` port vlan eth 1 translation ${hwVlan} user-vlan ${hwVlan}`,
+          ` commit`,
+          ` quit`,
+        ].join('\n');
+
   return (
     <div className="space-y-6" data-testid="workspace-huawei-zte">
-      <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
-              <HardDrive className="h-5 w-5" />
+      {!hideHeader && (
+        <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-xl font-extrabold text-white">
+                  {isAr
+                    ? 'قسم Huawei / ZTE (OLT & BRAS Pro)'
+                    : 'Huawei / ZTE Enterprise (OLT & BRAS Pro)'}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {isAr
+                    ? `برمجة Huawei MA5608T/MA5800 و ZTE C320/C600 و BRAS NE40E مع ربط TR-069 (${SHABAN_TR069_ACS_URL}) و RADIUS (${SHABAN_CENTRAL_SERVER_IP}).`
+                    : `Huawei MA5608T/MA5800 OLT, ZTE C320/C600, & Huawei BRAS with Cloud RADIUS & TR-069 ACS (${SHABAN_TR069_ACS_URL}).`}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-xl font-extrabold text-white">
-                {isAr
-                  ? 'قسم Huawei / ZTE (OLT & BRAS Pro)'
-                  : 'Huawei / ZTE Enterprise (OLT & BRAS Pro)'}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                {isAr
-                  ? `برمجة Huawei MA5608T/MA5800 و ZTE C320/C600 و BRAS NE40E مع ربط TR-069 (${SHABAN_TR069_ACS_URL}) و RADIUS (${SHABAN_CENTRAL_SERVER_IP}).`
-                  : `Huawei MA5608T/MA5800 OLT, ZTE C320/C600, & Huawei BRAS with Cloud RADIUS & TR-069 ACS (${SHABAN_TR069_ACS_URL}).`}
-              </p>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              {
-                id: 'config' as const,
-                labelAr: 'برمجة OLT / BRAS',
-                labelEn: 'OLT / BRAS Config Generator',
-                icon: <Cable className="h-3.5 w-3.5" />,
-              },
-              {
-                id: 'visual_lab' as const,
-                labelAr: 'المحاكي البصري التفاعلي (Visual Lab)',
-                labelEn: 'Interactive Visual Lab',
-                icon: <Sparkles className="h-3.5 w-3.5" />,
-              },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setHwTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
-                  hwTab === t.id
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-100'
-                    : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-amber-400/40'
-                }`}
-              >
-                {t.icon}
-                <span>{isAr ? t.labelAr : t.labelEn}</span>
-              </button>
-            ))}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                {
+                  id: 'config' as const,
+                  labelAr: 'برمجة OLT / BRAS',
+                  labelEn: 'OLT / BRAS Config',
+                  icon: <Cable className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'profiles' as const,
+                  labelAr: 'بروفايلات DBA/Line/Service',
+                  labelEn: 'DBA / Line / Service Profiles',
+                  icon: <HardDrive className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'visual_lab' as const,
+                  labelAr: 'محاكي OLT التفاعلي (Visual Lab)',
+                  labelEn: 'OLT Visual Lab',
+                  icon: <Sparkles className="h-3.5 w-3.5" />,
+                },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setHwTab(t.id);
+                    onTabChange?.(
+                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'profiles' ? 'secondary' : 'primary'
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+                    hwTab === t.id
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                      : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-amber-400/40'
+                  }`}
+                >
+                  {t.icon}
+                  <span>{isAr ? t.labelAr : t.labelEn}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {hwTab === 'config' && (
         <div className="space-y-5">
@@ -843,6 +927,121 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
             }
             code={hwCli}
             filename={`${hwModel}_config.cfg`}
+            lang={lang}
+            mode={mode}
+            activeRouter={activeRouter}
+            syntax="cisco"
+            onSaveToVault={onSaveToVault}
+            showRestApply={false}
+          />
+        </div>
+      )}
+
+      {hwTab === 'profiles' && (
+        <div className="space-y-5">
+          <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                {isAr ? 'نوع منصة OLT' : 'OLT Platform'}
+              </label>
+              <select
+                value={hwModel}
+                onChange={(e) =>
+                  setHwModel(e.target.value as 'huawei_olt' | 'zte_olt' | 'huawei_bras')
+                }
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-bold text-amber-200"
+              >
+                <option value="huawei_olt">Huawei MA5608T / MA5800</option>
+                <option value="zte_olt">ZTE C320 / C600</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                {isAr ? 'نوع DBA Profile' : 'DBA Bandwidth Type'}
+              </label>
+              <select
+                value={hwDbaType}
+                onChange={(e) =>
+                  setHwDbaType(e.target.value as 'type1_fixed' | 'type3_assured' | 'type4_max')
+                }
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-bold text-cyan-200"
+              >
+                <option value="type4_max">Type 4 (Best-Effort Max)</option>
+                <option value="type3_assured">Type 3 (Assured + Max)</option>
+                <option value="type1_fixed">Type 1 (Fixed Dedicated)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                {isAr ? 'السرعة القصوى (Mbps)' : 'DBA Max Speed (Mbps)'}
+              </label>
+              <input
+                type="number"
+                value={hwDba}
+                onChange={(e) => setHwDba(Math.max(10, Number(e.target.value) || 100))}
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-emerald-200"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">DBA Profile ID</label>
+              <input
+                type="number"
+                value={hwDbaProfileId}
+                onChange={(e) => setHwDbaProfileId(Math.max(1, Number(e.target.value) || 10))}
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Line / Service Profile ID</label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  value={hwLineProfileId}
+                  onChange={(e) => setHwLineProfileId(Math.max(1, Number(e.target.value) || 11))}
+                  className="w-1/2 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-white"
+                  title="Line Profile ID"
+                />
+                <input
+                  type="number"
+                  value={hwSrvProfileId}
+                  onChange={(e) => setHwSrvProfileId(Math.max(1, Number(e.target.value) || 12))}
+                  className="w-1/2 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-white"
+                  title="Service Profile ID"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">T-CONT / GEM Port / VLAN</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  value={hwTcontId}
+                  onChange={(e) => setHwTcontId(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-1/3 rounded-xl border border-slate-700 bg-[#050A18] px-2.5 py-2 font-mono text-white"
+                  title="T-CONT ID"
+                />
+                <input
+                  type="number"
+                  value={hwGemPortId}
+                  onChange={(e) => setHwGemPortId(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-1/3 rounded-xl border border-slate-700 bg-[#050A18] px-2.5 py-2 font-mono text-white"
+                  title="GEM Port ID"
+                />
+                <input
+                  type="number"
+                  value={hwVlan}
+                  onChange={(e) => setHwVlan(Math.max(1, Number(e.target.value) || 110))}
+                  className="w-1/3 rounded-xl border border-slate-700 bg-[#050A18] px-2.5 py-2 font-mono text-cyan-200"
+                  title="VLAN ID"
+                />
+              </div>
+            </div>
+          </div>
+
+          <CodeTerminalBox
+            title={isAr ? 'بروفايلات DBA و Line و Service الجاهزة' : 'GPON DBA / Line / Service Profiles CLI'}
+            code={hwProfileCli}
+            filename={`${hwModel}_profiles.cfg`}
             lang={lang}
             mode={mode}
             activeRouter={activeRouter}

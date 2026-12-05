@@ -136,15 +136,25 @@ export function getRbacGroupLabel(group: RbacModuleGroup, lang: Language): strin
   return lang === 'ar' ? found.shortAr : found.shortEn;
 }
 
+export function canAccessPermissionsPanel(
+  user: Pick<SessionUser, 'role' | 'accountType' | 'branchId'> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.role === 'superadmin') return true;
+  return user.accountType === 'reseller' && !user.branchId;
+}
+
 export function getModuleRbacGroup(
   moduleId: ModuleId
 ): RbacModuleGroup | 'public' | 'admin' {
-  if (moduleId === 'admin') return 'admin';
+  if (moduleId === 'admin' || moduleId === 'rbac_center') return 'admin';
   if (
     moduleId === 'sandbox' ||
     moduleId === 'calculator' ||
     moduleId === 'vault' ||
-    moduleId === 'guide'
+    moduleId === 'guide' ||
+    moduleId === 'connection' ||
+    moduleId === 'ai_assistant'
   ) {
     return 'public';
   }
@@ -189,10 +199,14 @@ export function isModuleGroupAuthorized(
 }
 
 export function isModuleAuthorized(
-  user: Pick<SessionUser, 'role' | 'allowedModules'> | null | undefined,
+  user:
+    | Pick<SessionUser, 'role' | 'allowedModules' | 'accountType' | 'branchId'>
+    | null
+    | undefined,
   moduleId: ModuleId
 ): boolean {
   if (!user) return false;
+  if (moduleId === 'rbac_center') return canAccessPermissionsPanel(user);
   const group = getModuleRbacGroup(moduleId);
   if (group === 'admin') return user.role === 'superadmin';
   if (group === 'public') return true;

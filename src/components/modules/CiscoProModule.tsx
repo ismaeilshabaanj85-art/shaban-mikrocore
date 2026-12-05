@@ -37,6 +37,7 @@ interface CiscoProModuleProps {
   activeRouter: RouterProfile;
   tenantUuid?: string;
   focusedTab?: CiscoTabId;
+  onTabChange?: (tab: CiscoTabId) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
 
@@ -46,6 +47,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
   activeRouter,
   tenantUuid,
   focusedTab = 'vlans',
+  onTabChange,
   onSaveToVault,
 }) => {
   const [subTab, setSubTab] = useState<CiscoTabId>(focusedTab);
@@ -223,7 +225,10 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubTab(tab.id)}
+              onClick={() => {
+                setSubTab(tab.id);
+                onTabChange?.(tab.id);
+              }}
               className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
                 subTab === tab.id
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'

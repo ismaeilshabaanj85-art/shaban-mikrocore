@@ -247,7 +247,7 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -256,7 +256,7 @@ export const CustomerRouterControlModal: React.FC<CustomerRouterControlModalProp
           : 'Customer Router Remote Control (TR-069 & Web)'
       }
     >
-      <div className="noc-glass w-full max-w-2xl rounded-2xl border border-sky-500/30 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="noc-glass bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 px-5 py-4">
           <div className="space-y-1 min-w-0">

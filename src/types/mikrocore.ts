@@ -65,7 +65,10 @@ export type ModuleId =
   | 'calculator'
   | 'guide'
   | 'sandbox'
-  | 'admin';
+  | 'admin'
+  | 'mikrotik_workspace'
+  | 'rbac_center'
+  | 'ai_assistant';
 
 export interface SubscriptionSettings {
   monthlyPriceUsd: number;

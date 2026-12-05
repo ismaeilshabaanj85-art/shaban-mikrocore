@@ -61,9 +61,17 @@ import {
   buildRebootDishCommand,
 } from '../../engine/enterpriseToolsEngine';
 import { loadSession } from '../../utils/storage';
-import { VisualNetworkLab } from '../VisualNetworkLab';
+import { LiveTopologyModule } from './LiveTopologyModule';
 
-export type NocTab = 'sessions' | 'accounts' | 'dishes' | 'ips' | 'logs' | 'visual_lab';
+export type NocTab =
+  | 'overview'
+  | 'topology'
+  | 'sessions'
+  | 'dishes'
+  | 'ips'
+  | 'logs'
+  | 'accounts'
+  | 'visual_lab';
 
 interface LiveNocDashboardProps {
   lang: Language;
@@ -75,6 +83,8 @@ interface LiveNocDashboardProps {
   routerSerial?: string | null;
   nocAlerts?: NocAlertItem[];
   initialTab?: NocTab;
+  forcedTab?: NocTab;
+  hideHeader?: boolean;
   onTabChange?: (tab: NocTab) => void;
   onInventoryUpdated?: (inv: RouterCloudInventory) => void;
   onQuickBackup: () => void;
@@ -308,6 +318,8 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   routerSerial,
   nocAlerts = [],
   initialTab,
+  forcedTab,
+  hideHeader = false,
   onTabChange,
   onInventoryUpdated,
   onQuickBackup,
@@ -337,10 +349,16 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
     })),
   }));
 
-  const [activeTab, setActiveTab] = useState<NocTab>(initialTab || 'sessions');
+  const [activeTab, setActiveTab] = useState<NocTab>(forcedTab || initialTab || 'overview');
   useEffect(() => {
-    if (initialTab) setActiveTab(initialTab);
-  }, [initialTab]);
+    if (forcedTab) {
+      setActiveTab(forcedTab);
+    } else if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, forcedTab]);
+  const resolvedTab: NocTab =
+    forcedTab ?? (activeTab === 'visual_lab' ? 'overview' : activeTab);
   const [sessionSearch, setSessionSearch] = useState('');
   const [accountSearch, setAccountSearch] = useState('');
   const [speedModalSession, setSpeedModalSession] = useState<RouterActiveSession | null>(null);
@@ -645,399 +663,431 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
       : `${pingValue} ms`;
 
   return (
-    <div className="space-y-6">
-      {/* Top Action Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
-            <Activity className="h-5 w-5 text-cyan-400" />
-            <span>
-              {lang === 'ar' ? 'لوحة القيادة الحية (NOC)' : 'Live NOC Telemetry Dashboard'}
-            </span>
-          </h2>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-            <span>
-              {activeRouter.name} · {liveTelemetry?.board || activeRouter.model}
-              {liveTelemetry?.version ? ` · v${liveTelemetry.version}` : ''} · Uptime:{' '}
-              <span className="font-mono text-cyan-300" dir="ltr">
-                {telemetry.uptime}
-              </span>
-            </span>
-            <span
-              data-testid="noc-router-serial"
-              className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/25 bg-[#050A18]/80 px-2 py-0.5 text-[11px] font-mono text-cyan-300"
-              dir="ltr"
-            >
-              <span className="text-slate-400">Serial Number:</span>
-              <span className="font-bold">
-                {routerSerial ||
-                  liveTelemetry?.serialNumber ||
-                  (mode === 'sandbox'
-                    ? 'RB-SNDBX-9A4F'
-                    : lang === 'ar'
-                    ? 'بانتظار الربط'
-                    : 'Not Bound')}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {notifPerm === 'default' && (
-            <button
-              type="button"
-              onClick={handleEnableBrowserNotifications}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
-            >
-              <Bell className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'تفعيل تنبيهات المتصفح' : 'Enable Push Alerts'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleQuickBackup}
-            className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
-          >
-            <HardDriveDownload className="h-3.5 w-3.5" />
-            <span>{lang === 'ar' ? 'نسخة احتياطية فورية' : 'Quick Backup'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleClearStaleSessions}
-            className="flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{lang === 'ar' ? 'تنظيف الجلسات المعلقة' : 'Clear Stale Sessions'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRebootConfirm(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>{lang === 'ar' ? 'إعادة تشغيل آمنة' : 'Safe Reboot'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Smart NOC Alerts Banner */}
-      {nocAlerts.length > 0 && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-rose-500/45 bg-rose-500/12 p-4 space-y-2"
-        >
-          <div className="flex items-center gap-2 text-xs font-extrabold text-rose-200">
-            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
-            <span>
-              {lang === 'ar'
-                ? `تنبيهات المراقبة الذكية (${nocAlerts.length})`
-                : `Smart NOC Alerts (${nocAlerts.length})`}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {nocAlerts.map((alert) => (
-              <div
-                key={alert.id}
-                className={`rounded-xl border px-3 py-2 text-xs ${
-                  alert.severity === 'critical'
-                    ? 'border-rose-500/40 bg-rose-950/50 text-rose-100'
-                    : 'border-amber-500/40 bg-amber-950/40 text-amber-100'
-                }`}
-              >
-                <p className="font-bold">{lang === 'ar' ? alert.titleAr : alert.titleEn}</p>
-                <p className="mt-0.5 text-[11px] opacity-85">
-                  {lang === 'ar' ? alert.detailAr : alert.detailEn}
-                </p>
+    <div className="space-y-5" data-testid={hideHeader ? 'noc-embedded-accounts' : 'workspace-noc-dashboard'}>
+      {/* Single-Level Standalone NOC Dashboard Sub-Tabs */}
+      {!hideHeader && (
+        <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2.5">
+                <Activity className="h-5 w-5 text-cyan-400" />
+                <span>
+                  {lang === 'ar' ? 'لوحة التحكم والمراقبة الحية (NOC)' : 'Live NOC Telemetry & Control Dashboard'}
+                </span>
+              </h2>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+                <span>
+                  {activeRouter.name} · {liveTelemetry?.board || activeRouter.model}
+                  {liveTelemetry?.version ? ` · v${liveTelemetry.version}` : ''} · Uptime:{' '}
+                  <span className="font-mono text-cyan-300" dir="ltr">
+                    {telemetry.uptime}
+                  </span>
+                </span>
+                <span
+                  data-testid="noc-router-serial"
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/25 bg-[#050A18]/80 px-2 py-0.5 text-[11px] font-mono text-cyan-300"
+                  dir="ltr"
+                >
+                  <span className="text-slate-400">Serial:</span>
+                  <span className="font-bold">
+                    {routerSerial ||
+                      liveTelemetry?.serialNumber ||
+                      (mode === 'sandbox'
+                        ? 'RB-SNDBX-9A4F'
+                        : lang === 'ar'
+                        ? 'بانتظار الربط'
+                        : 'Not Bound')}
+                  </span>
+                </span>
               </div>
-            ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {notifPerm === 'default' && (
+                <button
+                  type="button"
+                  onClick={handleEnableBrowserNotifications}
+                  className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>{lang === 'ar' ? 'تفعيل تنبيهات المتصفح' : 'Push Alerts'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleQuickBackup}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+              >
+                <HardDriveDownload className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'نسخة احتياطية فورية' : 'Quick Backup'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClearStaleSessions}
+                className="flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'تنظيف الجلسات المعلقة' : 'Clear Stale Sessions'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRebootConfirm(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'إعادة تشغيل آمنة' : 'Safe Reboot'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label={lang === 'ar' ? 'أقسام لوحة التحكم والمراقبة' : 'NOC Dashboard Tabs'}
+            className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
+          >
+            {(
+              [
+                {
+                  id: 'overview' as NocTab,
+                  icon: Activity,
+                  labelAr: 'المؤشرات والأداء الحي',
+                  labelEn: 'Overview & KPIs',
+                },
+                {
+                  id: 'topology' as NocTab,
+                  icon: Network,
+                  labelAr: 'خريطة الشبكة الحية',
+                  labelEn: 'Live Topology Map',
+                },
+                {
+                  id: 'sessions' as NocTab,
+                  icon: Users,
+                  labelAr: 'المتصلون الآن',
+                  labelEn: 'Active Sessions',
+                  count: activeSessions.length,
+                },
+                {
+                  id: 'dishes' as NocTab,
+                  icon: Radar,
+                  labelAr: 'الصحون والأبراج',
+                  labelEn: 'Dishes & Neighbors',
+                  count: currentInventory.dishes.length,
+                },
+                {
+                  id: 'ips' as NocTab,
+                  icon: ShieldAlert,
+                  labelAr: 'الآيبيات وكاشف المتطفلين',
+                  labelEn: 'IP & Anti-Sniffer',
+                  count: currentInventory.ip_table.length,
+                },
+                {
+                  id: 'logs' as NocTab,
+                  icon: ScrollText,
+                  labelAr: 'السجلات والأوامر',
+                  labelEn: 'System Logs & Console',
+                  count: currentInventory.logs.length,
+                },
+              ] as Array<{
+                id: NocTab;
+                icon: React.ComponentType<{ className?: string }>;
+                labelAr: string;
+                labelEn: string;
+                count?: number;
+              }>
+            ).map((tabItem) => {
+              const Icon = tabItem.icon;
+              const isActive = resolvedTab === tabItem.id;
+              return (
+                <button
+                  key={tabItem.id}
+                  role="tab"
+                  aria-selected={isActive}
+                  data-testid={`noc-subtab-${tabItem.id}`}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tabItem.id);
+                    onTabChange?.(tabItem.id);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 min-h-[40px] text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-cyan-400 text-slate-950 shadow-sm'
+                      : 'border border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-cyan-500/40 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{lang === 'ar' ? tabItem.labelAr : tabItem.labelEn}</span>
+                  {typeof tabItem.count === 'number' && (
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        isActive ? 'text-slate-900' : 'text-cyan-300'
+                      }`}
+                    >
+                      ({tabItem.count})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* 4 Hardware Gauges (Real Sensors or "غير مدعوم") */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
-        <CircularGauge
-          label={lang === 'ar' ? 'معالج الراوتر (CPU)' : 'CPU Load'}
-          value={telemetry.cpuLoad}
-          unit="%"
-          colorClass={telemetry.cpuLoad > 85 ? 'text-rose-300' : 'text-cyan-300'}
-          strokeColor={telemetry.cpuLoad > 85 ? '#F43F5E' : '#00E5FF'}
-        />
-        <CircularGauge
-          label={lang === 'ar' ? 'الذاكرة العشوائية (RAM)' : 'Memory Usage'}
-          value={telemetry.ramUsedPercent}
-          unit="%"
-          colorClass="text-emerald-300"
-          strokeColor="#10B981"
-          subLabel={`${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB`}
-        />
-        <CircularGauge
-          label={lang === 'ar' ? 'حرارة المعالج' : 'Board Temp'}
-          value={telemetry.temperatureC}
-          displayText={
-            telemetry.temperatureC === null
-              ? lang === 'ar'
-                ? 'غير مدعوم'
-                : 'Unsupported'
-              : `${telemetry.temperatureC} °C`
-          }
-          max={85}
-          unit="°C"
-          colorClass={
-            telemetry.temperatureC !== null && telemetry.temperatureC > 65
-              ? 'text-rose-300'
-              : 'text-amber-300'
-          }
-          strokeColor={
-            telemetry.temperatureC !== null && telemetry.temperatureC > 65 ? '#F43F5E' : '#F59E0B'
-          }
-        />
-        <CircularGauge
-          label={lang === 'ar' ? 'جهد البطارية / الطاقة' : 'Voltage'}
-          value={telemetry.voltageV}
-          displayText={
-            telemetry.voltageV === null
-              ? lang === 'ar'
-                ? 'غير مدعوم'
-                : 'Unsupported'
-              : `${telemetry.voltageV} V`
-          }
-          max={30}
-          unit="V"
-          colorClass="text-sky-300"
-          strokeColor="#38BDF8"
-        />
-      </div>
-
-      {/* Bandwidth Graph + Ping & WAN Interfaces */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="noc-glass rounded-2xl p-6 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Zap className="h-4 w-4 text-cyan-400" />
-              <span>
-                {lang === 'ar' ? 'حركة الترافيك الحية (RX / TX)' : 'Live WAN Throughput (RX / TX)'}
-              </span>
-            </h3>
-            <div className="flex items-center gap-4 text-xs font-mono tabular-nums" dir="ltr">
-              <span className="text-cyan-300 font-bold">RX: {telemetry.rxMbps} Mbps</span>
-              <span className="text-emerald-300 font-bold">TX: {telemetry.txMbps} Mbps</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-cyan-500/15 bg-[#040814] p-3">
-            <svg viewBox="0 0 640 160" className="h-44 w-full overflow-visible">
-              <defs>
-                <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.32" />
-                  <stop offset="100%" stopColor="#00E5FF" stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-              <polygon points={chartPaths.rxArea} fill="url(#rxGrad)" />
-              <polyline
-                fill="none"
-                stroke="#00E5FF"
-                strokeWidth="2.5"
-                strokeLinejoin="round"
-                points={chartPaths.rxLine}
-              />
-              <polyline
-                fill="none"
-                stroke="#10B981"
-                strokeWidth="2"
-                strokeDasharray="5 4"
-                strokeLinejoin="round"
-                points={chartPaths.txLine}
-              />
-            </svg>
-          </div>
-
-          {/* Interface Running Status Strip */}
-          {telemetry.interfaces && telemetry.interfaces.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-slate-400">
-                {lang === 'ar' ? 'منافذ الشبكة والـ WAN:' : 'Router Interfaces:'}
-              </span>
-              {telemetry.interfaces.map((iface) => (
-                <span
-                  key={iface.name}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono ${
-                    iface.running
-                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                      : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
-                  }`}
-                >
-                  {iface.running ? (
-                    <Wifi className="h-3 w-3 text-emerald-400" />
-                  ) : (
-                    <WifiOff className="h-3 w-3 text-rose-400" />
-                  )}
-                  <span dir="ltr">{iface.name}</span>
-                  <span>
-                    · {iface.running ? (lang === 'ar' ? 'يعمل' : 'UP') : lang === 'ar' ? 'متوقف' : 'DOWN'}
-                  </span>
+      {/* TAB 0: OVERVIEW KPIs, CHARTS & QUICK PING (STRICTLY ISOLATED) */}
+      {resolvedTab === 'overview' && (
+        <div className="space-y-6" data-testid="noc-tab-overview">
+          {/* Smart NOC Alerts Banner */}
+          {nocAlerts.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-rose-500/45 bg-rose-500/12 p-4 space-y-2"
+            >
+              <div className="flex items-center gap-2 text-xs font-extrabold text-rose-200">
+                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? `تنبيهات المراقبة الذكية (${nocAlerts.length})`
+                    : `Smart NOC Alerts (${nocAlerts.length})`}
                 </span>
-              ))}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {nocAlerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={`rounded-xl border px-3 py-2 text-xs ${
+                      alert.severity === 'critical'
+                        ? 'border-rose-500/40 bg-rose-950/50 text-rose-100'
+                        : 'border-amber-500/40 bg-amber-950/40 text-amber-100'
+                    }`}
+                  >
+                    <p className="font-bold">{lang === 'ar' ? alert.titleAr : alert.titleEn}</p>
+                    <p className="mt-0.5 text-[11px] opacity-85">
+                      {lang === 'ar' ? alert.detailAr : alert.detailEn}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
-        </div>
 
-        {/* Active Subscribers & Ping Latency */}
-        <div className="space-y-6">
-          <div className="noc-glass rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Users className="h-4 w-4 text-emerald-400" />
-                <span>{lang === 'ar' ? 'المشتركون المتصلون الآن' : 'Active Subscribers'}</span>
-              </h3>
-              <span
-                dir="ltr"
-                className={`text-xs font-mono font-bold tabular-nums whitespace-nowrap shrink-0 ${
-                  pingValue === null || pingValue > 150
-                    ? 'text-rose-300'
-                    : pingValue > 80
-                    ? 'text-amber-300'
-                    : 'text-emerald-300'
-                }`}
-              >
-                Ping 1.1.1.1: {pingLabel}
-              </span>
+          {/* 4 Hardware Gauges */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
+            <CircularGauge
+              label={lang === 'ar' ? 'معالج الراوتر (CPU)' : 'CPU Load'}
+              value={telemetry.cpuLoad}
+              unit="%"
+              colorClass={telemetry.cpuLoad > 85 ? 'text-rose-300' : 'text-cyan-300'}
+              strokeColor={telemetry.cpuLoad > 85 ? '#F43F5E' : '#00E5FF'}
+            />
+            <CircularGauge
+              label={lang === 'ar' ? 'الذاكرة العشوائية (RAM)' : 'Memory Usage'}
+              value={telemetry.ramUsedPercent}
+              unit="%"
+              colorClass="text-emerald-300"
+              strokeColor="#10B981"
+              subLabel={`${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB`}
+            />
+            <CircularGauge
+              label={lang === 'ar' ? 'حرارة المعالج' : 'Board Temp'}
+              value={telemetry.temperatureC}
+              displayText={
+                telemetry.temperatureC === null
+                  ? lang === 'ar'
+                    ? 'غير مدعوم'
+                    : 'Unsupported'
+                  : `${telemetry.temperatureC} °C`
+              }
+              max={85}
+              unit="°C"
+              colorClass={
+                telemetry.temperatureC !== null && telemetry.temperatureC > 65
+                  ? 'text-rose-300'
+                  : 'text-amber-300'
+              }
+              strokeColor={
+                telemetry.temperatureC !== null && telemetry.temperatureC > 65 ? '#F43F5E' : '#F59E0B'
+              }
+            />
+            <CircularGauge
+              label={lang === 'ar' ? 'جهد البطارية / الطاقة' : 'Voltage'}
+              value={telemetry.voltageV}
+              displayText={
+                telemetry.voltageV === null
+                  ? lang === 'ar'
+                    ? 'غير مدعوم'
+                    : 'Unsupported'
+                  : `${telemetry.voltageV} V`
+              }
+              max={30}
+              unit="V"
+              colorClass="text-sky-300"
+              strokeColor="#38BDF8"
+            />
+          </div>
+
+          {/* Bandwidth Graph + Ping & WAN Interfaces */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="noc-glass rounded-2xl p-6 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-cyan-400" />
+                  <span>
+                    {lang === 'ar' ? 'حركة الترافيك الحية (RX / TX)' : 'Live WAN Throughput (RX / TX)'}
+                  </span>
+                </h3>
+                <div className="flex items-center gap-4 text-xs font-mono tabular-nums" dir="ltr">
+                  <span className="text-cyan-300 font-bold">RX: {telemetry.rxMbps} Mbps</span>
+                  <span className="text-emerald-300 font-bold">TX: {telemetry.txMbps} Mbps</span>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-cyan-500/15 bg-[#040814] p-3">
+                <svg viewBox="0 0 640 160" className="h-44 w-full overflow-visible">
+                  <defs>
+                    <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.32" />
+                      <stop offset="100%" stopColor="#00E5FF" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <polygon points={chartPaths.rxArea} fill="url(#rxGrad)" />
+                  <polyline
+                    fill="none"
+                    stroke="#00E5FF"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                    points={chartPaths.rxLine}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#10B981"
+                    strokeWidth="2"
+                    strokeDasharray="5 4"
+                    strokeLinejoin="round"
+                    points={chartPaths.txLine}
+                  />
+                </svg>
+              </div>
+
+              {telemetry.interfaces && telemetry.interfaces.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {lang === 'ar' ? 'منافذ الشبكة والـ WAN:' : 'Router Interfaces:'}
+                  </span>
+                  {telemetry.interfaces.map((iface) => (
+                    <span
+                      key={iface.name}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono ${
+                        iface.running
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                          : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                      }`}
+                    >
+                      {iface.running ? (
+                        <Wifi className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <WifiOff className="h-3 w-3 text-rose-400" />
+                      )}
+                      <span dir="ltr">{iface.name}</span>
+                      <span>
+                        · {iface.running ? (lang === 'ar' ? 'يعمل' : 'UP') : lang === 'ar' ? 'متوقف' : 'DOWN'}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-cyan-500/20 bg-[#050A18]/80 p-3.5">
-                <p className="text-[11px] text-slate-400">Hotspot Active</p>
-                <p className="mt-1 font-mono text-2xl font-extrabold text-cyan-300 tabular-nums">
-                  {telemetry.activeHotspot}
-                </p>
+            <div className="space-y-6">
+              <div className="noc-glass rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Users className="h-4 w-4 text-emerald-400" />
+                    <span>{lang === 'ar' ? 'المشتركون المتصلون الآن' : 'Active Subscribers'}</span>
+                  </h3>
+                  <span
+                    dir="ltr"
+                    className={`text-xs font-mono font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                      pingValue === null || pingValue > 150
+                        ? 'text-rose-300'
+                        : pingValue > 80
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    Ping 1.1.1.1: {pingLabel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-cyan-500/20 bg-[#050A18]/80 p-3.5">
+                    <p className="text-[11px] text-slate-400">Hotspot Active</p>
+                    <p className="mt-1 font-mono text-2xl font-extrabold text-cyan-300 tabular-nums">
+                      {telemetry.activeHotspot}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-500/20 bg-[#050A18]/80 p-3.5">
+                    <p className="text-[11px] text-slate-400">PPPoE Active</p>
+                    <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-300 tabular-nums">
+                      {telemetry.activePppoe}
+                    </p>
+                  </div>
+                </div>
               </div>
-              <div className="rounded-xl border border-emerald-500/20 bg-[#050A18]/80 p-3.5">
-                <p className="text-[11px] text-slate-400">PPPoE Active</p>
-                <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-300 tabular-nums">
-                  {telemetry.activePppoe}
-                </p>
+
+              <div className="noc-glass rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Cpu className="h-4 w-4 text-cyan-400" />
+                  <span>{lang === 'ar' ? 'اختبار البنق السريع (Ping)' : 'Quick Ping Test'}</span>
+                </h3>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={pingTarget}
+                    onChange={(e) => setPingTarget(e.target.value)}
+                    dir="ltr"
+                    aria-label={lang === 'ar' ? 'هدف فحص البنق' : 'Ping target'}
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handlePingTest}
+                    disabled={busyActionKey === 'quick_ping'}
+                    className="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Ping</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-
-          <div className="noc-glass rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-cyan-400" />
-              <span>{lang === 'ar' ? 'اختبار البنق السريع (Ping)' : 'Quick Ping Test'}</span>
-            </h3>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={pingTarget}
-                onChange={(e) => setPingTarget(e.target.value)}
-                dir="ltr"
-                aria-label={lang === 'ar' ? 'هدف فحص البنق' : 'Ping target'}
-                className="flex-1 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white outline-none focus:border-cyan-400"
-              />
-              <button
-                type="button"
-                onClick={handlePingTest}
-                disabled={busyActionKey === 'quick_ping'}
-                className="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Ping</span>
-              </button>
-            </div>
-          </div>
         </div>
-      </div>
+      )}
 
-      {/* 5-Tab Enterprise Live NOC Workspace */}
-      <div className="noc-glass rounded-2xl overflow-hidden">
-        <div
-          role="tablist"
-          aria-label={lang === 'ar' ? 'أقسام المراقبة والتحكم المباشر' : 'NOC Live Sub-Tabs'}
-          className="flex flex-wrap items-center gap-1.5 border-b border-cyan-500/20 bg-slate-950/65 p-3"
-        >
-          {(
-            [
-              {
-                id: 'sessions' as NocTab,
-                icon: Users,
-                labelAr: 'المتصلون الآن',
-                labelEn: 'Active Sessions',
-                count: activeSessions.length,
-              },
-              {
-                id: 'accounts' as NocTab,
-                icon: UserCheck,
-                labelAr: 'الحسابات المحقونة',
-                labelEn: 'Injected Accounts',
-                count: currentInventory.injected_accounts.length,
-              },
-              {
-                id: 'dishes' as NocTab,
-                icon: Radar,
-                labelAr: 'الصحون والأبراج',
-                labelEn: 'Dishes & Neighbors',
-                count: currentInventory.dishes.length,
-              },
-              {
-                id: 'ips' as NocTab,
-                icon: Network,
-                labelAr: 'الآيبيات وكاشف المتطفلين',
-                labelEn: 'IP & Anti-Sniffer',
-                count: currentInventory.ip_table.length,
-              },
-              {
-                id: 'logs' as NocTab,
-                icon: ScrollText,
-                labelAr: 'سجل النظام',
-                labelEn: 'Live Router Logs',
-                count: currentInventory.logs.length,
-              },
-              {
-                id: 'visual_lab' as NocTab,
-                icon: Sparkles,
-                labelAr: 'المحاكي البصري التفاعلي (Visual Lab)',
-                labelEn: 'Visual Lab',
-                count: 5,
-              },
-            ] as const
-          ).map((tabItem) => {
-            const Icon = tabItem.icon;
-            const isActive = activeTab === tabItem.id;
-            return (
-              <button
-                key={tabItem.id}
-                role="tab"
-                aria-selected={isActive}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tabItem.id);
-                  onTabChange?.(tabItem.id);
-                }}
-                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'bg-cyan-400 text-slate-950 shadow-sm'
-                    : 'border border-slate-800 bg-[#0B142B]/80 text-slate-300 hover:border-cyan-500/40 hover:text-white'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? tabItem.labelAr : tabItem.labelEn}</span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    isActive ? 'text-slate-900' : 'text-cyan-300'
-                  }`}
-                >
-                  ({tabItem.count})
-                </span>
-              </button>
-            );
-          })}
+      {/* TAB: LIVE NETWORK TOPOLOGY MAP (STRICTLY ISOLATED) */}
+      {resolvedTab === 'topology' && (
+        <div data-testid="noc-tab-topology">
+          <LiveTopologyModule
+            lang={lang}
+            mode={mode}
+            activeRouter={activeRouter}
+            tenantUuid={effectiveTenant}
+            liveTelemetry={liveTelemetry ?? null}
+          />
         </div>
+      )}
 
+      {/* TAB: ACTIVE SESSIONS / ACCOUNTS / DISHES / IPS / LOGS */}
+      {(resolvedTab === 'sessions' ||
+        resolvedTab === 'accounts' ||
+        resolvedTab === 'dishes' ||
+        resolvedTab === 'ips' ||
+        resolvedTab === 'logs') && (
+        <div className="noc-glass rounded-2xl overflow-hidden">
         {/* TAB 1: Active Sessions */}
-        {activeTab === 'sessions' && (
+        {resolvedTab === 'sessions' && (
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -1186,7 +1236,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         )}
 
         {/* TAB 2: Injected Accounts */}
-        {activeTab === 'accounts' && (
+        {resolvedTab === 'accounts' && (
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -1382,7 +1432,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         )}
 
         {/* TAB 3: Dishes & Neighbors */}
-        {activeTab === 'dishes' && (
+        {resolvedTab === 'dishes' && (
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-300">
@@ -1504,7 +1554,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         )}
 
         {/* TAB 4: IP & Anti-Sniffer */}
-        {activeTab === 'ips' && (
+        {resolvedTab === 'ips' && (
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-300">
@@ -1641,8 +1691,8 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 5: Live Router Logs */}
-        {activeTab === 'logs' && (
+        {/* TAB 5: Live Router Logs + Action Diagnostic Console (Strictly Isolated inside Logs Tab) */}
+        {resolvedTab === 'logs' && (
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-300">
@@ -1704,33 +1754,22 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                 })}
               </div>
             )}
+
+            <div className="rounded-xl border border-cyan-500/20 overflow-hidden mt-4">
+              <div className="flex items-center gap-2 border-b border-cyan-500/20 px-4 py-2.5 text-xs font-bold text-slate-200 bg-[#060B19]">
+                <Terminal className="h-4 w-4 text-cyan-400" />
+                <span>{lang === 'ar' ? 'سجل أوامر الطوارئ والفحص' : 'NOC Action & Diagnostic Log'}</span>
+              </div>
+              <div dir="ltr" className="max-h-36 overflow-y-auto bg-[#030712]/90 p-3.5 font-mono text-xs text-emerald-300 space-y-1">
+                {consoleLog.map((line, idx) => (
+                  <div key={idx}>{line}</div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
-
-        {activeTab === 'visual_lab' && (
-          <div className="p-4">
-            <VisualNetworkLab
-              lang={lang}
-              vendor="mikrotik"
-              titleAr="المحاكي البصري التفاعلي لراوترات مايكروتك (Packet Tracer)"
-              titleEn="MikroTik Interactive Visual Packet Tracer Lab"
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Live Action Console */}
-      <div className="noc-glass rounded-2xl overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-cyan-500/20 px-4 py-2.5 text-xs font-bold text-slate-200">
-          <Terminal className="h-4 w-4 text-cyan-400" />
-          <span>{lang === 'ar' ? 'سجل أوامر الطوارئ والفحص' : 'NOC Action & Diagnostic Log'}</span>
         </div>
-        <div dir="ltr" className="max-h-36 overflow-y-auto bg-[#030712]/90 p-3.5 font-mono text-xs text-emerald-300 space-y-1">
-          {consoleLog.map((line, idx) => (
-            <div key={idx}>{line}</div>
-          ))}
-        </div>
-      </div>
+      )}
 
       {/* Speed Limit Modal */}
       {speedModalSession && (

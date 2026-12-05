@@ -43,6 +43,7 @@ export interface LabDeviceConfig {
   ports: Record<string, LabPortState>;
   dhcpEnabled: boolean;
   dhcpPool: string;
+  dnsServers: string[];
   natMasquerade: boolean;
   natWanPorts: string[];
   defaultRouteWanPorts: string[];
@@ -197,7 +198,7 @@ export function createDefaultLabNode(
   const defaults: Record<LabDeviceKind, { host: string; ports: LabPortState[] }> = {
     isp_wan: {
       host: customHostname || 'ISP WAN Cloud',
-      ports: [{ id: 'wan-out', label: 'WAN-Out', media: 'copper', enabled: true, ip: '198.51.100.1/24' }],
+      ports: [{ id: 'wan-out', label: 'WAN-Out', media: 'copper', enabled: true, ip: '192.168.100.1/24' }],
     },
     radius_server: {
       host: customHostname || 'Shaban RADIUS',
@@ -317,6 +318,7 @@ export function createDefaultLabNode(
       ports: makePorts(d.ports),
       dhcpEnabled: true,
       dhcpPool: '192.168.88.10-192.168.88.250',
+      dnsServers: ['8.8.8.8', '1.1.1.1'],
       natMasquerade: true,
       natWanPorts: kind === 'cisco' ? ['gi0/0'] : ['wan1', 'wan2'],
       defaultRouteWanPorts: kind === 'cisco' ? ['gi0/0'] : ['wan1'],
@@ -392,7 +394,17 @@ export function evaluateWirelessBridge(
   const cfgA = nodeA.config.wirelessConfig;
   const cfgB = nodeB.config.wirelessConfig;
 
-  if (cfgA.ssid.trim() !== cfgB.ssid.trim()) {
+  if (cfgA.mode === cfgB.mode) {
+    return {
+      ok: false,
+      signalDbm: null,
+      ccqPercent: 0,
+      reasonAr: `تعارض وضع التشغيل اللاسلكي: كلا الجهازين ${nodeA.config.hostname} و ${nodeB.config.hostname} مضبوط على (${cfgA.mode}). يجب ضبط أحدهما AP Bridge والآخر Station.`,
+      reasonEn: `Wireless mode conflict: both ${nodeA.config.hostname} and ${nodeB.config.hostname} are set to ${cfgA.mode}. One must be AP Bridge and the other Station.`,
+    };
+  }
+
+  if (!cfgA.ssid.trim() || cfgA.ssid.trim() !== cfgB.ssid.trim()) {
     return {
       ok: false,
       signalDbm: null,
@@ -412,7 +424,17 @@ export function evaluateWirelessBridge(
     };
   }
 
-  if (cfgA.wpaKey.trim() && cfgB.wpaKey.trim() && cfgA.wpaKey.trim() !== cfgB.wpaKey.trim()) {
+  if (cfgA.channelWidthMhz !== cfgB.channelWidthMhz) {
+    return {
+      ok: false,
+      signalDbm: null,
+      ccqPercent: 0,
+      reasonAr: `انقطاع الجسر اللاسلكي: تعارض عرض القناة (Channel Width) بين ${nodeA.config.hostname} (${cfgA.channelWidthMhz} MHz) و ${nodeB.config.hostname} (${cfgB.channelWidthMhz} MHz).`,
+      reasonEn: `Wireless bridge down: Channel Width mismatch (${cfgA.channelWidthMhz} MHz vs ${cfgB.channelWidthMhz} MHz).`,
+    };
+  }
+
+  if (cfgA.wpaKey.trim() !== cfgB.wpaKey.trim()) {
     return {
       ok: false,
       signalDbm: null,
@@ -425,18 +447,17 @@ export function evaluateWirelessBridge(
   const dist = Math.max(0.2, (cfgA.distanceKm + cfgB.distanceKm) / 2);
   const avgTx = (cfgA.txPowerDbm + cfgB.txPowerDbm) / 2;
   const widthPenalty = cfgA.channelWidthMhz === 80 ? 3 : cfgA.channelWidthMhz === 40 ? 1 : 0;
-  const widthMismatchPenalty = cfgA.channelWidthMhz !== cfgB.channelWidthMhz ? 4 : 0;
-  const rawRx = Math.round(avgTx - 71 - Math.log10(dist + 0.5) * 14 - widthPenalty - widthMismatchPenalty);
+  const rawRx = Math.round(avgTx - 71 - Math.log10(dist + 0.5) * 14 - widthPenalty);
   const signalDbm = Math.max(-88, Math.min(-38, rawRx));
   const ccqBase = signalDbm >= -56 ? 99 : signalDbm >= -65 ? 95 : signalDbm >= -74 ? 86 : 72;
-  const ccqPercent = Math.max(55, Math.min(99, ccqBase - (cfgA.channelWidthMhz !== cfgB.channelWidthMhz ? 8 : 0)));
+  const ccqPercent = Math.max(55, Math.min(99, ccqBase));
 
   return {
     ok: true,
     signalDbm,
     ccqPercent,
-    reasonAr: `ارتباط لاسلكي ممتاز (${signalDbm} dBm · CCQ ${ccqPercent}%)`,
-    reasonEn: `Wireless RF link UP (${signalDbm} dBm · CCQ ${ccqPercent}%)`,
+    reasonAr: `ارتباط لاسلكي ممتاز (${signalDbm} dBm · CCQ ${ccqPercent}% · ${cfgA.channelWidthMhz}MHz)`,
+    reasonEn: `Wireless RF link UP (${signalDbm} dBm · CCQ ${ccqPercent}% · ${cfgA.channelWidthMhz}MHz)`,
   };
 }
 
@@ -503,12 +524,44 @@ export function evaluateLinkHealth(link: LabLink, nodes: LabNode[]): LinkHealthS
   };
 }
 
-function ipSubnetPrefix(cidrOrIp?: string): string | null {
+export function isValidIpv4(ipStr?: string): boolean {
+  if (!ipStr) return false;
+  const clean = ipStr.split('/')[0].trim();
+  const parts = clean.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => {
+    if (!/^\d+$/.test(p)) return false;
+    const n = Number(p);
+    return n >= 0 && n <= 255;
+  });
+}
+
+function parseIpv4Cidr(cidrOrIp?: string): { ipInt: number; prefix: number; cleanIp: string; netInt: number } | null {
   if (!cidrOrIp) return null;
-  const ip = cidrOrIp.split('/')[0].trim();
-  const parts = ip.split('.');
-  if (parts.length !== 4) return null;
-  return `${parts[0]}.${parts[1]}.${parts[2]}`;
+  const raw = cidrOrIp.trim();
+  const [ipPart, prefixPart] = raw.split('/');
+  if (!isValidIpv4(ipPart)) return null;
+  const prefix = prefixPart !== undefined ? Number(prefixPart) : 24;
+  if (!Number.isInteger(prefix) || prefix < 1 || prefix > 32) return null;
+  const octets = ipPart.split('.').map(Number);
+  const ipInt =
+    (((octets[0] << 24) >>> 0) + (octets[1] << 16) + (octets[2] << 8) + octets[3]) >>> 0;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return {
+    ipInt,
+    prefix,
+    cleanIp: ipPart,
+    netInt: (ipInt & mask) >>> 0,
+  };
+}
+
+export function isSameSubnetCidr(cidrA?: string, cidrB?: string): boolean {
+  const a = parseIpv4Cidr(cidrA);
+  const b = parseIpv4Cidr(cidrB);
+  if (!a || !b) return false;
+  const effectivePrefix = Math.min(a.prefix, b.prefix);
+  const mask = effectivePrefix === 0 ? 0 : (0xffffffff << (32 - effectivePrefix)) >>> 0;
+  return ((a.ipInt & mask) >>> 0) === ((b.ipInt & mask) >>> 0);
 }
 
 export function runPacketSimulation(state: LabTopologyState): PacketSimulationResult {
@@ -755,21 +808,47 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
     }
   }
 
-  // Validate Subnet / Gateway match (when CPE uses DHCP/Static and no ONU NAT gateway hides it)
+  // Validate Subnet / Gateway & DNS match on LAN hop (when CPE uses DHCP/Static and no ONU NAT gateway hides it)
   if (cpeNode.config.cpeConfig.mode !== 'pppoe' && !onuInPath) {
     const routerLanIp = routerNode.config.ports[routerLanPortId]?.ip;
-    const routerSub = ipSubnetPrefix(routerLanIp);
-    const cpeSub = ipSubnetPrefix(cpeNode.config.cpeConfig.ip);
+    const routerParsed = parseIpv4Cidr(routerLanIp);
+    const cpeParsed = parseIpv4Cidr(cpeNode.config.cpeConfig.ip);
     const cpeGw = cpeNode.config.cpeConfig.gateway.trim();
-    const routerCleanIp = routerLanIp?.split('/')[0].trim();
 
-    if (routerSub && cpeSub && (routerSub !== cpeSub || (routerCleanIp && cpeGw !== routerCleanIp))) {
+    if (!routerParsed || !cpeParsed || !isValidIpv4(cpeGw)) {
       return {
         success: false,
-        statusBadgeAr: '🔴 خطأ IP / Gateway',
+        statusBadgeAr: '🔴 عنوان IP غير صالح',
+        statusBadgeEn: '🔴 Invalid LAN IP / Gateway',
+        reasonAr: `عنوان الشبكة المحلية (${routerLanIp || 'غير محدد'}) أو بوابة المشترك (${cpeGw || 'فارغ'}) غير صالح.`,
+        reasonEn: `Invalid LAN IP/CIDR (${routerLanIp || 'none'}) or CPE gateway (${cpeGw || 'empty'}).`,
+        fixGuideAr: `أدخل IP/Subnet صحيحاً على منفذ LAN (${routerLanPortId}) مثل 192.168.88.1/24 وطابق بوابة المشترك معه.`,
+        fixGuideEn: `Configure valid IP/CIDR on LAN port ${routerLanPortId} and match CPE gateway.`,
+        totalBondedMbps: 0,
+        wanBreakdown: [],
+        opticalRxDbm: computedOpticalRx,
+        failedNodeId: routerNode.id,
+        animatedFlows: [
+          {
+            id: 'fail-invalid-ip',
+            nodeIds: pathToRouter.nodeIds,
+            linkIds: pathToRouter.linkIds,
+            status: 'fail',
+            label: 'Invalid IP/CIDR',
+          },
+        ],
+      };
+    }
+
+    if (!isSameSubnetCidr(routerLanIp, cpeNode.config.cpeConfig.ip) || cpeGw !== routerParsed.cleanIp) {
+      return {
+        success: false,
+        statusBadgeAr: '🔴 خطأ IP / Subnet / Gateway',
         statusBadgeEn: '🔴 Subnet / Gateway Mismatch',
-        reasonAr: `فشل الاتصال عند ${routerNode.config.hostname}: بوابة المشترك (${cpeGw}) لا تطابق عنوان LAN (${routerCleanIp || routerSub + '.1'}).`,
-        reasonEn: `Subnet mismatch at ${routerNode.config.hostname}: CPE gateway ${cpeGw} != LAN ${routerCleanIp}.`,
+        reasonAr: `فشل الاتصال عند ${routerNode.config.hostname}: شبكة المشترك (${cpeNode.config.cpeConfig.ip}) أو البوابة (${cpeGw}) لا تطابق منفذ LAN (${routerLanIp}).`,
+        reasonEn: `Subnet mismatch at ${routerNode.config.hostname}: CPE (${cpeNode.config.cpeConfig.ip}, gw ${cpeGw}) != LAN (${routerLanIp}).`,
+        fixGuideAr: `تأكد أن IP المشترك ضمن نفس قناع الشبكة (${routerLanIp}) وأن Default Gateway = ${routerParsed.cleanIp}.`,
+        fixGuideEn: `Ensure CPE IP shares the same CIDR subnet as ${routerLanIp} with gateway ${routerParsed.cleanIp}.`,
         totalBondedMbps: 0,
         wanBreakdown: [],
         opticalRxDbm: computedOpticalRx,
@@ -780,27 +859,81 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
             nodeIds: pathToRouter.nodeIds,
             linkIds: pathToRouter.linkIds,
             status: 'fail',
-            label: 'Gateway Mismatch',
+            label: 'Subnet/GW Mismatch',
           },
         ],
       };
     }
   }
 
-  // Validate PPPoE / RADIUS Authentication if enabled or CPE is in PPPoE mode
+  // Validate DNS Servers on Router (and CPE)
+  const routerDnsList = (routerNode.config.dnsServers || []).filter((d) => isValidIpv4(d));
+  const cpeDnsValid = isValidIpv4(cpeNode.config.cpeConfig.dns);
+  if (routerDnsList.length === 0 || (!cpeDnsValid && cpeNode.config.cpeConfig.mode !== 'pppoe')) {
+    return {
+      success: false,
+      statusBadgeAr: '🔴 نقص إعدادات DNS',
+      statusBadgeEn: '🔴 Missing DNS Server',
+      reasonAr: `خادم الأسماء (DNS) غير مضبوط على ${routerNode.config.hostname}؛ لا يمكن تصفح المواقع بالأسماء.`,
+      reasonEn: `DNS servers (e.g. 8.8.8.8 / 1.1.1.1) are missing on ${routerNode.config.hostname}.`,
+      fixGuideAr: `أضف 8.8.8.8 أو 1.1.1.1 في إعدادات DNS على ${routerNode.config.hostname} أو نفذ: /ip dns set servers=8.8.8.8,1.1.1.1.`,
+      fixGuideEn: `Configure 8.8.8.8 / 1.1.1.1 DNS on ${routerNode.config.hostname} or run: /ip dns set servers=8.8.8.8,1.1.1.1.`,
+      totalBondedMbps: 0,
+      wanBreakdown: [],
+      opticalRxDbm: computedOpticalRx,
+      failedNodeId: routerNode.id,
+      animatedFlows: [
+        {
+          id: 'fail-dns',
+          nodeIds: pathToRouter.nodeIds,
+          linkIds: pathToRouter.linkIds,
+          status: 'fail',
+          label: 'No DNS',
+        },
+      ],
+    };
+  }
+
+  // Validate DHCP / PPPoE Pool
+  if (routerNode.config.dhcpEnabled && !routerNode.config.dhcpPool.trim()) {
+    return {
+      success: false,
+      statusBadgeAr: '🔴 نقص نطاق DHCP / Pool',
+      statusBadgeEn: '🔴 Missing DHCP / PPPoE Pool',
+      reasonAr: `نطاق توزيع الآيبيات (Pool) فارغ على ${routerNode.config.hostname}.`,
+      reasonEn: `DHCP / PPPoE IP Pool is empty on ${routerNode.config.hostname}.`,
+      fixGuideAr: `أضف نطاق IP مثل 192.168.88.10-192.168.88.250 في إعدادات الخدمات.`,
+      fixGuideEn: `Set a valid IP range e.g. 192.168.88.10-192.168.88.250.`,
+      totalBondedMbps: 0,
+      wanBreakdown: [],
+      opticalRxDbm: computedOpticalRx,
+      failedNodeId: routerNode.id,
+      animatedFlows: [
+        {
+          id: 'fail-pool',
+          nodeIds: pathToRouter.nodeIds,
+          linkIds: pathToRouter.linkIds,
+          status: 'fail',
+          label: 'Empty IP Pool',
+        },
+      ],
+    };
+  }
+
+  // Validate PPPoE / RADIUS Authentication & Reachability
   if (cpeNode.config.cpeConfig.mode === 'pppoe' || routerNode.config.pppoeServer.enabled) {
-    const radiusLink = healthyLinks.find(
+    const anyRadiusLink = state.links.find(
       (l) =>
         (l.fromNodeId === routerNode.id &&
           state.nodes.find((n) => n.id === l.toNodeId)?.kind === 'radius_server') ||
         (l.toNodeId === routerNode.id &&
           state.nodes.find((n) => n.id === l.fromNodeId)?.kind === 'radius_server')
     );
-    const radiusNode = radiusLink
+    const radiusNode = anyRadiusLink
       ? state.nodes.find(
           (n) =>
             n.kind === 'radius_server' &&
-            (n.id === radiusLink.fromNodeId || n.id === radiusLink.toNodeId)
+            (n.id === anyRadiusLink.fromNodeId || n.id === anyRadiusLink.toNodeId)
         )
       : state.nodes.find((n) => n.kind === 'radius_server');
 
@@ -827,10 +960,67 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
       };
     }
 
+    if (anyRadiusLink && !evaluateLinkHealth(anyRadiusLink, state.nodes).ok) {
+      const rh = evaluateLinkHealth(anyRadiusLink, state.nodes);
+      return {
+        success: false,
+        statusBadgeAr: '🔴 تعذر الوصول لسيرفر RADIUS',
+        statusBadgeEn: '🔴 RADIUS Unreachable',
+        reasonAr: `فشل الوصول إلى سيرفر RADIUS: ${rh.reasonAr}`,
+        reasonEn: `RADIUS server unreachable: ${rh.reasonEn}`,
+        fixGuideAr: `تأكد من تفعيل منفذ الربط مع Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) وتطابق الكابل.`,
+        fixGuideEn: `Ensure the link and port toward Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) are UP.`,
+        totalBondedMbps: 0,
+        wanBreakdown: [],
+        opticalRxDbm: computedOpticalRx,
+        failedNodeId: radiusNode?.id || routerNode.id,
+        failedLinkId: anyRadiusLink.id,
+        animatedFlows: [
+          {
+            id: 'fail-radius-link',
+            nodeIds: radiusNode ? [...pathToRouter.nodeIds, radiusNode.id] : pathToRouter.nodeIds,
+            linkIds: [...pathToRouter.linkIds, anyRadiusLink.id],
+            status: 'fail',
+            label: 'RADIUS Unreachable',
+          },
+        ],
+      };
+    }
+
+    const expectedRadiusIp = radiusNode?.config.radiusConfig.serverIp.trim() || SHABAN_CENTRAL_SERVER_IP;
+    if (
+      !isValidIpv4(routerNode.config.pppoeServer.radiusServerIp) ||
+      routerNode.config.pppoeServer.radiusServerIp.trim() !== expectedRadiusIp
+    ) {
+      return {
+        success: false,
+        statusBadgeAr: '🔴 خطأ IP خادم RADIUS',
+        statusBadgeEn: '🔴 RADIUS Server IP Mismatch',
+        reasonAr: `عنوان خادم RADIUS في ${routerNode.config.hostname} (${routerNode.config.pppoeServer.radiusServerIp}) لا يطابق عنوان السيرفر (${expectedRadiusIp}).`,
+        reasonEn: `Configured RADIUS IP (${routerNode.config.pppoeServer.radiusServerIp}) does not match ${expectedRadiusIp}.`,
+        fixGuideAr: `اضبط RADIUS Server IP على ${expectedRadiusIp}.`,
+        fixGuideEn: `Set RADIUS Server IP to ${expectedRadiusIp}.`,
+        totalBondedMbps: 0,
+        wanBreakdown: [],
+        opticalRxDbm: computedOpticalRx,
+        failedNodeId: radiusNode?.id || routerNode.id,
+        animatedFlows: [
+          {
+            id: 'fail-radius-ip',
+            nodeIds: pathToRouter.nodeIds,
+            linkIds: pathToRouter.linkIds,
+            status: 'fail',
+            label: 'RADIUS IP Error',
+          },
+        ],
+      };
+    }
+
     if (
       radiusNode &&
-      routerNode.config.pppoeServer.radiusSecret.trim() !==
-        radiusNode.config.radiusConfig.sharedSecret.trim()
+      (!routerNode.config.pppoeServer.radiusSecret.trim() ||
+        routerNode.config.pppoeServer.radiusSecret.trim() !==
+          radiusNode.config.radiusConfig.sharedSecret.trim())
     ) {
       return {
         success: false,
@@ -844,15 +1034,15 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
         wanBreakdown: [],
         opticalRxDbm: computedOpticalRx,
         failedNodeId: radiusNode.id,
-        failedLinkId: radiusLink?.id,
+        failedLinkId: anyRadiusLink?.id,
         animatedFlows: [
           {
             id: 'fail-radius',
-            nodeIds: radiusLink
+            nodeIds: anyRadiusLink
               ? [...pathToRouter.nodeIds, radiusNode.id]
               : pathToRouter.nodeIds,
-            linkIds: radiusLink
-              ? [...pathToRouter.linkIds, radiusLink.id]
+            linkIds: anyRadiusLink
+              ? [...pathToRouter.linkIds, anyRadiusLink.id]
               : pathToRouter.linkIds,
             status: 'fail',
             label: 'RADIUS Secret Error',
@@ -932,7 +1122,7 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
     };
   }
 
-  // Filter healthy, online WANs that have a default route configured
+  // Filter healthy, online WANs that have matching L3 subnet + reachable gateway + default route + NAT
   const activeWanPaths: typeof connectedWanCandidates = [];
   let firstWanError: { ar: string; en: string; linkId?: string; nodeId?: string } | null = null;
 
@@ -956,28 +1146,57 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
       };
       continue;
     }
-    if (
-      routerNode.config.defaultRouteWanPorts.length === 0 ||
-      !routerNode.config.defaultRouteWanPorts.includes(cand.routerPortId)
-    ) {
+
+    const routerWanPortIp = routerNode.config.ports[cand.routerPortId]?.ip;
+    const ispGatewayIp = cand.wanNode.config.wanConfig.gatewayIp.trim();
+    if (!isValidIpv4(ispGatewayIp) || !parseIpv4Cidr(routerWanPortIp) || !isSameSubnetCidr(routerWanPortIp, ispGatewayIp)) {
       firstWanError ??= {
-        ar: `نقص التوجيه الافتراضي (Default Route 0.0.0.0/0) لمنفذ ${cand.routerPortId}`,
-        en: `Missing Default Route 0.0.0.0/0 via ${cand.routerPortId}`,
+        ar: `خطأ IP / Subnet على منفذ ${cand.routerPortId} (${routerWanPortIp || 'فارغ'}) — لا يطابق بوابة الخط (${ispGatewayIp}).`,
+        en: `WAN L3 IP/Subnet mismatch on ${cand.routerPortId} (${routerWanPortIp || 'none'}) vs ISP gateway (${ispGatewayIp}).`,
         linkId: cand.link.id,
         nodeId: routerNode.id,
       };
       continue;
     }
+
+    if (
+      routerNode.config.defaultRouteWanPorts.length === 0 ||
+      !routerNode.config.defaultRouteWanPorts.includes(cand.routerPortId)
+    ) {
+      firstWanError ??= {
+        ar: `المسار الافتراضي غير قابل للوصول: نقص Default Route 0.0.0.0/0 لمنفذ ${cand.routerPortId}`,
+        en: `Route Unreachable: Missing Default Route 0.0.0.0/0 via ${cand.routerPortId}`,
+        linkId: cand.link.id,
+        nodeId: routerNode.id,
+      };
+      continue;
+    }
+
+    if (
+      routerNode.config.natWanPorts.length > 0 &&
+      !routerNode.config.natWanPorts.includes(cand.routerPortId)
+    ) {
+      firstWanError ??= {
+        ar: `نقص قاعدة NAT Masquerade على منفذ الخروج ${cand.routerPortId}.`,
+        en: `NAT Masquerade not bound to outbound port ${cand.routerPortId}.`,
+        linkId: cand.link.id,
+        nodeId: routerNode.id,
+      };
+      continue;
+    }
+
     activeWanPaths.push(cand);
   }
 
   if (activeWanPaths.length === 0) {
     return {
       success: false,
-      statusBadgeAr: '🔴 فشل الخروج للإنترنت',
-      statusBadgeEn: '🔴 WAN Uplink Failed',
-      reasonAr: firstWanError?.ar || 'نقص Default Route أو منفذ WAN غير نشط.',
-      reasonEn: firstWanError?.en || 'Missing Default Route or WAN down.',
+      statusBadgeAr: '🔴 فشل التوجيه أو IP خط الـ WAN',
+      statusBadgeEn: '🔴 WAN Route / Subnet Unreachable',
+      reasonAr: firstWanError?.ar || 'المسار الافتراضي 0.0.0.0/0 غير قابل للوصول أو منفذ WAN غير نشط.',
+      reasonEn: firstWanError?.en || 'Route unreachable or WAN down.',
+      fixGuideAr: 'افتح برمجة الراوتر وتأكد من مطابقة IP/Subnet منفذ الـ WAN مع Gateway الخط وتفعيل Default Route و NAT.',
+      fixGuideEn: 'Verify WAN port IP/Subnet matches ISP gateway and Default Route + NAT are enabled.',
       totalBondedMbps: 0,
       wanBreakdown: [],
       opticalRxDbm: computedOpticalRx,
@@ -995,9 +1214,11 @@ export function runPacketSimulation(state: LabTopologyState): PacketSimulationRe
     };
   }
 
-  // Decide single WAN vs Multi-WAN Load Balancing
+  // Decide single WAN vs Multi-WAN Load Balancing (Failover uses primary healthy line only)
   const useMultiWan =
-    routerNode.config.loadBalancing.enabled && activeWanPaths.length >= 2;
+    routerNode.config.loadBalancing.enabled &&
+    routerNode.config.loadBalancing.method !== 'failover' &&
+    activeWanPaths.length >= 2;
   const effectiveWans = useMultiWan ? activeWanPaths : [activeWanPaths[0]];
   const wanBreakdown = effectiveWans.map((w) => ({
     label: w.wanNode.config.hostname,
@@ -1065,30 +1286,33 @@ export function executeLabCliCommand(
   node: LabNode,
   rawCmd: string,
   lang: Language
-): { nextConfig: LabDeviceConfig; output: string } {
+): { nextConfig: LabDeviceConfig; output: string; ok: boolean } {
   const cmd = rawCmd.trim();
   const lower = cmd.toLowerCase();
   const cfg: LabDeviceConfig = JSON.parse(JSON.stringify(node.config));
 
-  const finish = (output: string) => {
+  const finish = (output: string, ok = true) => {
     cfg.cliHistory = [...cfg.cliHistory, `> ${cmd}`, output].slice(-36);
-    return { nextConfig: cfg, output };
+    return { nextConfig: cfg, output, ok };
   };
 
   if (!cmd) {
-    return { nextConfig: cfg, output: '' };
+    return { nextConfig: cfg, output: '', ok: true };
   }
 
   if (lower === 'help' || lower === '?') {
     return finish(
       lang === 'ar'
-        ? 'الأوامر المدعومة: show running-config | /export | show ip route | ping 8.8.8.8 | /ip address add address=IP/24 interface=eth2 | interface wireless set ssid=NAME frequency=5500 channel-width=40 | /ip firewall nat add action=masquerade | /ip route add dst-address=0.0.0.0/0 gateway=wan1 | display ont info 0 all | ont add 0 1 sn-auth HWTC-1001 | pfctl -sr'
-        : 'Supported: show running-config | /export | show ip route | ping 8.8.8.8 | /ip address add address=IP/24 interface=eth2 | interface wireless set ssid=NAME frequency=5500 channel-width=40 | /ip firewall nat add action=masquerade | /ip route add dst-address=0.0.0.0/0 gateway=wan1 | display ont info 0 all | ont add 0 1 sn-auth HWTC-1001 | pfctl -sr'
+        ? 'الأوامر المدعومة: show running-config | /export | show ip route | ping 8.8.8.8 | /ip address add address=IP/24 interface=eth2 | /ip dns set servers=8.8.8.8,1.1.1.1 | interface wireless set ssid=NAME frequency=5500 channel-width=40 | /ip firewall nat add action=masquerade | /ip route add dst-address=0.0.0.0/0 gateway=wan1 | display ont info 0 all | ont add 0 1 sn-auth HWTC-1001 | pfctl -sr'
+        : 'Supported: show running-config | /export | show ip route | ping 8.8.8.8 | /ip address add address=IP/24 interface=eth2 | /ip dns set servers=8.8.8.8,1.1.1.1 | interface wireless set ssid=NAME frequency=5500 channel-width=40 | /ip firewall nat add action=masquerade | /ip route add dst-address=0.0.0.0/0 gateway=wan1 | display ont info 0 all | ont add 0 1 sn-auth HWTC-1001 | pfctl -sr'
     );
   }
 
   if (lower.startsWith('ping ')) {
-    const target = cmd.slice(5).trim() || '8.8.8.8';
+    const target = cmd.slice(5).trim();
+    if (!target || (!isValidIpv4(target) && !/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(target))) {
+      return finish(`invalid value for argument address: "${target}"`, false);
+    }
     return finish(
       `PING ${target} 56(84) bytes of data.\n64 bytes from ${target}: icmp_seq=1 ttl=64 time=3.2 ms\n64 bytes from ${target}: icmp_seq=2 ttl=64 time=2.9 ms\n--- ${target} ping statistics ---\n2 packets transmitted, 2 received, 0% packet loss`
     );
@@ -1105,18 +1329,54 @@ export function executeLabCliCommand(
     return finish(`${routes}\n${connected}`);
   }
 
+  // DNS settings
+  if (lower.includes('dns') && (lower.includes('set') || lower.includes('server'))) {
+    const serversMatch = cmd.match(/servers?[=\s]+([0-9.,\s]+)/i);
+    if (serversMatch) {
+      const parsed = serversMatch[1]
+        .split(/[,\s]+/)
+        .map((s) => s.trim())
+        .filter((s) => isValidIpv4(s));
+      if (parsed.length === 0) {
+        return finish(`invalid value for argument servers: no valid IPv4 address`, false);
+      }
+      cfg.dnsServers = parsed;
+      return finish(`DNS servers updated -> ${parsed.join(', ')}`);
+    }
+  }
+
   // Wireless RF commands (Ubiquiti airOS / MikroTik wireless)
-  if (lower.includes('wireless') || lower.includes('ssid=') || lower.includes('frequency=')) {
+  if (lower.startsWith('interface wireless') || lower.startsWith('/interface wireless') || lower.includes('ssid=') || lower.includes('frequency=')) {
     const ssidMatch = cmd.match(/ssid[=\s"]+([^"\s]+)/i);
-    const freqMatch = cmd.match(/(?:frequency|freq)[=\s]+(\d{4})/i);
-    const widthMatch = cmd.match(/(?:channel-width|width)[=\s]+(20|40|80)/i);
+    const freqMatch = cmd.match(/(?:frequency|freq)[=\s]+(\d+)/i);
+    const widthMatch = cmd.match(/(?:channel-width|width)[=\s]+(\d+)/i);
+    const modeMatch = cmd.match(/mode[=\s]+(ap_ptp|station_ptp|ap|station)/i);
     const wpaMatch = cmd.match(/(?:wpa|key|password)[=\s"]+([^"\s]+)/i);
+    if (!ssidMatch && !freqMatch && !widthMatch && !modeMatch && !wpaMatch) {
+      return finish(`syntax error: specify ssid=, frequency=, channel-width=, or mode=`, false);
+    }
+    if (freqMatch) {
+      const f = Number(freqMatch[1]);
+      if (f < 2400 || f > 6000) {
+        return finish(`invalid value for frequency (${freqMatch[1]} MHz)`, false);
+      }
+      cfg.wirelessConfig.frequencyMhz = f;
+    }
+    if (widthMatch) {
+      const w = Number(widthMatch[1]);
+      if (w !== 20 && w !== 40 && w !== 80) {
+        return finish(`invalid channel-width (${w}): allowed values are 20, 40, 80`, false);
+      }
+      cfg.wirelessConfig.channelWidthMhz = w as 20 | 40 | 80;
+    }
+    if (modeMatch) {
+      const rawM = modeMatch[1].toLowerCase();
+      cfg.wirelessConfig.mode = rawM.startsWith('station') ? 'station_ptp' : 'ap_ptp';
+    }
     if (ssidMatch) cfg.wirelessConfig.ssid = ssidMatch[1];
-    if (freqMatch) cfg.wirelessConfig.frequencyMhz = Number(freqMatch[1]);
-    if (widthMatch) cfg.wirelessConfig.channelWidthMhz = Number(widthMatch[1]) as 20 | 40 | 80;
     if (wpaMatch) cfg.wirelessConfig.wpaKey = wpaMatch[1];
     return finish(
-      `Wireless RF updated -> SSID=${cfg.wirelessConfig.ssid}, Freq=${cfg.wirelessConfig.frequencyMhz} MHz, Width=${cfg.wirelessConfig.channelWidthMhz} MHz`
+      `Wireless RF updated -> Mode=${cfg.wirelessConfig.mode}, SSID=${cfg.wirelessConfig.ssid}, Freq=${cfg.wirelessConfig.frequencyMhz} MHz, Width=${cfg.wirelessConfig.channelWidthMhz} MHz`
     );
   }
 
@@ -1130,12 +1390,13 @@ export function executeLabCliCommand(
       .map((p) => `  ${p.label} [${p.media}] ${p.enabled ? 'UP' : 'DOWN'} IP=${p.ip || 'none'} VLAN=${p.vlanId || '-'}`)
       .join('\n');
     const rfLine = RF_RADIO_KINDS.has(node.kind)
-      ? `\n! Wireless RF: SSID=${cfg.wirelessConfig.ssid} | Freq=${cfg.wirelessConfig.frequencyMhz}MHz | Width=${cfg.wirelessConfig.channelWidthMhz}MHz`
+      ? `\n! Wireless RF: Mode=${cfg.wirelessConfig.mode} | SSID=${cfg.wirelessConfig.ssid} | Freq=${cfg.wirelessConfig.frequencyMhz}MHz | Width=${cfg.wirelessConfig.channelWidthMhz}MHz`
       : '';
     return finish(
       [
         `! Hostname: ${cfg.hostname} (${node.kind.toUpperCase()})`,
         portLines,
+        `! DNS: ${(cfg.dnsServers || []).join(', ') || 'NONE'} | Pool: ${cfg.dhcpPool || 'NONE'}`,
         `! NAT Masquerade: ${cfg.natMasquerade ? 'ENABLED' : 'DISABLED'} | Default Routes: ${cfg.defaultRouteWanPorts.join(', ') || 'NONE'}`,
         `! Multi-WAN LB: ${cfg.loadBalancing.enabled ? cfg.loadBalancing.method.toUpperCase() : 'OFF'}`,
         `! PPPoE RADIUS: ${cfg.pppoeServer.enabled ? `${cfg.pppoeServer.radiusServerIp} (secret: ${cfg.pppoeServer.radiusSecret})` : 'OFF'}${rfLine}`,
@@ -1163,32 +1424,41 @@ export function executeLabCliCommand(
   const vlanMatch = cmd.match(/(?:service-port\s+vlan|vlan)\s+(\d+)/i);
   if (vlanMatch) {
     const vid = Number(vlanMatch[1]);
-    if (vid >= 1 && vid <= 4094) {
-      if (!cfg.vlanIds.includes(vid)) cfg.vlanIds.push(vid);
-      cfg.oltConfig.serviceVlan = vid;
-      cfg.onuConfig.vlanId = vid;
-      return finish(`Configured VLAN ${vid} cleanly.`);
+    if (vid < 1 || vid > 4094) {
+      return finish(`invalid VLAN ID ${vid}: expected 1..4094`, false);
     }
+    if (!cfg.vlanIds.includes(vid)) cfg.vlanIds.push(vid);
+    cfg.oltConfig.serviceVlan = vid;
+    cfg.onuConfig.vlanId = vid;
+    return finish(`Configured VLAN ${vid} cleanly.`);
   }
 
   // Interface IP assignment (MikroTik / EdgeOS / Cisco)
-  const ipMatch = cmd.match(/address[=\s]+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?)/i);
+  const ipMatch = cmd.match(/address[=\s]+([^\s]+)/i);
   const ifMatch = cmd.match(/(?:interface|ethernet|eth)[=\s]+([a-zA-Z0-9/.-]+)/i);
   if (ipMatch && (lower.includes('address') || lower.includes('set interfaces'))) {
+    const parsed = parseIpv4Cidr(ipMatch[1]);
+    if (!parsed) {
+      return finish(`invalid value for argument address: "${ipMatch[1]}"`, false);
+    }
     const targetPortKey =
       (ifMatch && Object.keys(cfg.ports).find((k) => k.toLowerCase() === ifMatch[1].toLowerCase())) ||
       Object.keys(cfg.ports).find((k) => k.startsWith('eth') || k.startsWith('gi0/1')) ||
       Object.keys(cfg.ports)[0];
-    if (targetPortKey && cfg.ports[targetPortKey]) {
-      const val = ipMatch[1].includes('/') ? ipMatch[1] : `${ipMatch[1]}/24`;
-      cfg.ports[targetPortKey].ip = val;
-      return finish(`Assigned ${val} to ${cfg.ports[targetPortKey].label}.`);
+    if (!targetPortKey || !cfg.ports[targetPortKey]) {
+      return finish(`no such interface "${ifMatch?.[1] || ''}"`, false);
     }
+    const val = ipMatch[1].includes('/') ? ipMatch[1] : `${ipMatch[1]}/24`;
+    cfg.ports[targetPortKey].ip = val;
+    return finish(`Assigned ${val} to ${cfg.ports[targetPortKey].label}.`);
   }
 
   // NAT Masquerade / Overload enable or disable
-  if (lower.includes('masquerade') || lower.includes('nat overload') || lower.includes('enable nat')) {
+  if (lower.includes('masquerade') || lower.includes('nat overload') || lower === 'enable nat') {
     cfg.natMasquerade = true;
+    for (const wPort of cfg.defaultRouteWanPorts) {
+      if (!cfg.natWanPorts.includes(wPort)) cfg.natWanPorts.push(wPort);
+    }
     return finish(`NAT Masquerade enabled on ${cfg.hostname}.`);
   }
   if (lower.includes('remove') && lower.includes('nat')) {
@@ -1197,10 +1467,13 @@ export function executeLabCliCommand(
   }
 
   // Default Route 0.0.0.0/0
-  if (lower.includes('0.0.0.0/0') || lower.includes('route add default') || lower.includes('ip route')) {
+  if (lower.includes('0.0.0.0/0') || lower.includes('route add default') || lower.startsWith('ip route') || lower.startsWith('/ip route')) {
     const wanMatch = cmd.match(/(wan[123]|gi0\/0)/i);
     if (wanMatch) {
       const wKey = wanMatch[1].toLowerCase();
+      if (!cfg.ports[wKey]) {
+        return finish(`invalid gateway port "${wKey}"`, false);
+      }
       if (!cfg.defaultRouteWanPorts.includes(wKey)) {
         cfg.defaultRouteWanPorts.push(wKey);
       }
@@ -1212,17 +1485,22 @@ export function executeLabCliCommand(
     return finish(`Default route 0.0.0.0/0 active on [${cfg.defaultRouteWanPorts.join(', ')}].`);
   }
 
-  // Load balancing / PCC / Gateway Group
+  // Load balancing / PCC / NTH / Gateway Group
   if (
     lower.includes('per-connection-classifier') ||
     lower.includes('pcc') ||
+    lower.includes('nth') ||
     lower.includes('load-balance') ||
     lower.includes('gateway-group')
   ) {
     cfg.loadBalancing.enabled = true;
-    cfg.loadBalancing.method = lower.includes('gateway-group') ? 'gateway_group' : 'pcc';
-    if (!cfg.defaultRouteWanPorts.includes('wan1')) cfg.defaultRouteWanPorts.push('wan1');
-    if (!cfg.defaultRouteWanPorts.includes('wan2')) cfg.defaultRouteWanPorts.push('wan2');
+    cfg.loadBalancing.method = lower.includes('gateway-group')
+      ? 'gateway_group'
+      : lower.includes('nth')
+      ? 'nth'
+      : 'pcc';
+    if (!cfg.defaultRouteWanPorts.includes('wan1') && cfg.ports.wan1) cfg.defaultRouteWanPorts.push('wan1');
+    if (!cfg.defaultRouteWanPorts.includes('wan2') && cfg.ports.wan2) cfg.defaultRouteWanPorts.push('wan2');
     return finish(`Multi-WAN ${cfg.loadBalancing.method.toUpperCase()} enabled across wan1 & wan2.`);
   }
 
@@ -1230,6 +1508,13 @@ export function executeLabCliCommand(
   if (lower.includes('radius') || lower.includes('pppoe')) {
     cfg.pppoeServer.enabled = true;
     const secMatch = cmd.match(/secret[=\s"]+(\S+)/i);
+    const ipRadMatch = cmd.match(/(?:address|server)[=\s]+(\d+\.\d+\.\d+\.\d+)/i);
+    if (ipRadMatch) {
+      if (!isValidIpv4(ipRadMatch[1])) {
+        return finish(`invalid RADIUS server address "${ipRadMatch[1]}"`, false);
+      }
+      cfg.pppoeServer.radiusServerIp = ipRadMatch[1];
+    }
     if (secMatch) {
       cfg.pppoeServer.radiusSecret = secMatch[1].replace(/["']/g, '');
       cfg.radiusConfig.sharedSecret = cfg.pppoeServer.radiusSecret;
@@ -1246,6 +1531,7 @@ export function executeLabCliCommand(
       cfg.ports[portKey].enabled = false;
       return finish(`Interface ${cfg.ports[portKey].label} set DOWN.`);
     }
+    return finish(`invalid interface specified for shutdown`, false);
   }
   if (lower.includes('enable') || lower.includes('no shutdown')) {
     const portKey = Object.keys(cfg.ports).find((k) => lower.includes(k.toLowerCase()));
@@ -1253,9 +1539,23 @@ export function executeLabCliCommand(
       cfg.ports[portKey].enabled = true;
       return finish(`Interface ${cfg.ports[portKey].label} set UP.`);
     }
+    return finish(`invalid interface specified for enable`, false);
   }
 
-  return finish(`Executed "${cmd}" on ${cfg.hostname} (${node.kind}).`);
+  // Strict vendor-authentic CLI rejection for unknown / malformed commands
+  if (node.kind === 'cisco') {
+    return finish(`% Invalid input detected at '^' marker: "${cmd}"`, false);
+  }
+  if (node.kind === 'huawei_olt') {
+    return finish(`% Unknown command, the error locates at '^': "${cmd}"`, false);
+  }
+  if (node.kind === 'pfsense') {
+    return finish(`sh: command not recognized: "${cmd}" (try: pfctl -sr | gateway-group wan1 wan2)`, false);
+  }
+  if (node.kind === 'ubiquiti' || node.kind === 'dish_ap' || node.kind === 'dish_sta') {
+    return finish(`Invalid command: "${cmd}" (type help or show configuration)`, false);
+  }
+  return finish(`bad command name "${cmd.split(/\s+/)[0]}" (line 1 column 1) — type help`, false);
 }
 
 /**
@@ -1264,12 +1564,14 @@ export function executeLabCliCommand(
 export function getVendorLabScenarios(vendor: VendorLabScope): VendorLabScenario[] {
   const wan1 = () => {
     const n = createDefaultLabNode('n_wan1', 'isp_wan', 160, 75, 'WAN1 Fiber (20M)');
-    n.config.wanConfig.speedMbps = 20;
+    n.config.wanConfig = { speedMbps: 20, gatewayIp: '192.168.100.1', online: true };
+    n.config.ports['wan-out'].ip = '192.168.100.1/24';
     return n;
   };
   const wan2 = () => {
     const n = createDefaultLabNode('n_wan2', 'isp_wan', 470, 75, 'WAN2 Starlink (30M)');
-    n.config.wanConfig.speedMbps = 30;
+    n.config.wanConfig = { speedMbps: 30, gatewayIp: '192.168.200.1', online: true };
+    n.config.ports['wan-out'].ip = '192.168.200.1/24';
     return n;
   };
   const radius = () => createDefaultLabNode('n_radius', 'radius_server', 720, 210, 'Cloud RADIUS');
@@ -1498,7 +1800,7 @@ export function getVendorLabScenarios(vendor: VendorLabScope): VendorLabScenario
           links: [
             { id: 'l1', fromNodeId: 'n_wan1', fromPortId: 'wan-out', toNodeId: pf3.id, toPortId: 'wan1', mediaType: 'copper' },
             { id: 'l2', fromNodeId: pf3.id, fromPortId: 'eth2', toNodeId: cpe3.id, toPortId: 'wan', mediaType: 'copper' },
-            { id: 'l3', fromNodeId: pf3.id, fromPortId: 'sfp1', toNodeId: 'n_radius', toPortId: 'eth0', mediaType: 'copper' },
+            { id: 'l3', fromNodeId: pf3.id, fromPortId: 'wan2', toNodeId: 'n_radius', toPortId: 'eth0', mediaType: 'copper' },
           ],
         },
       },
@@ -1598,13 +1900,17 @@ export function getVendorLabScenarios(vendor: VendorLabScope): VendorLabScenario
   cpe1.config.cpeConfig = { ...cpe1.config.cpeConfig, mode: 'pppoe', ip: '192.168.88.25/24', gateway: '192.168.88.1' };
 
   const w2_1 = createDefaultLabNode('n_wan1', 'isp_wan', 120, 75, 'WAN1 Fiber (25M)');
-  w2_1.config.wanConfig.speedMbps = 25;
+  w2_1.config.wanConfig = { speedMbps: 25, gatewayIp: '192.168.100.1', online: true };
+  w2_1.config.ports['wan-out'].ip = '192.168.100.1/24';
   const w2_2 = createDefaultLabNode('n_wan2', 'isp_wan', 320, 75, 'WAN2 Starlink (35M)');
-  w2_2.config.wanConfig.speedMbps = 35;
+  w2_2.config.wanConfig = { speedMbps: 35, gatewayIp: '192.168.200.1', online: true };
+  w2_2.config.ports['wan-out'].ip = '192.168.200.1/24';
   const w2_3 = createDefaultLabNode('n_wan3', 'isp_wan', 520, 75, 'WAN3 ADSL (20M)');
-  w2_3.config.wanConfig.speedMbps = 20;
+  w2_3.config.wanConfig = { speedMbps: 20, gatewayIp: '192.168.30.1', online: true };
+  w2_3.config.ports['wan-out'].ip = '192.168.30.1/24';
   const mik2 = createDefaultLabNode('n_mik', 'mikrotik', 320, 215, 'MikroTik-CCR2004');
   mik2.config.ports.wan3 = { id: 'wan3', label: 'wan3', media: 'copper', enabled: true, ip: '192.168.30.2/24' };
+  mik2.config.natWanPorts = ['wan1', 'wan2', 'wan3'];
   mik2.config.defaultRouteWanPorts = ['wan1', 'wan2', 'wan3'];
   mik2.config.loadBalancing = { enabled: true, method: 'pcc', wanWeights: { wan1: 1, wan2: 1, wan3: 1 } };
   mik2.config.pppoeServer.enabled = true;

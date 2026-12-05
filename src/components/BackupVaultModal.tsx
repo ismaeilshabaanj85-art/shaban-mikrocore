@@ -100,14 +100,14 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="noc-glass flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-cyan-500/20 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div className="noc-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Archive className="h-5 w-5 text-cyan-400" />
+            <Archive className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
             <div>
-              <h3 className="text-base font-bold text-white">{t.backupVault}</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">{t.backupVault}</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 {activeRouter.name} · {activeRouter.host}
               </p>
             </div>
@@ -115,7 +115,7 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             aria-label={t.cancel}
           >
             <X className="h-5 w-5" />

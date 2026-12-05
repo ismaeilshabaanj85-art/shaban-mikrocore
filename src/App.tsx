@@ -82,40 +82,93 @@ import { TopBar } from './components/TopBar';
 import { SidebarNav, SidebarNavigationTarget } from './components/SidebarNav';
 import { BackupVaultModal } from './components/BackupVaultModal';
 import { OfflineIndicator } from './components/PWAStatus';
-import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { FloatingAssistant } from './components/FloatingAssistant';
-import { ServerConnectionModule } from './components/modules/ServerConnectionModule';
 import { LiveNocDashboard, NocTab } from './components/modules/LiveNocDashboard';
-import { ZeroTouchWizardModule } from './components/modules/ZeroTouchWizardModule';
 import { CloudRadiusModule } from './components/modules/CloudRadiusModule';
-import { PccStarlinkSecurityModule } from './components/modules/PccStarlinkSecurityModule';
 import { CiscoProModule, CiscoTabId } from './components/modules/CiscoProModule';
-import { TroubleshooterTerminalModule } from './components/modules/TroubleshooterTerminalModule';
-import { CaptivePortalModule } from './components/modules/CaptivePortalModule';
 import { FinancePosModule } from './components/modules/FinancePosModule';
-import { BackupVaultModule } from './components/modules/BackupVaultModule';
 import { TowersAutomationModule } from './components/modules/TowersAutomationModule';
-import { UserGuideModule } from './components/modules/UserGuideModule';
-import { SandboxSimulatorModule } from './components/modules/SandboxSimulatorModule';
-import {
-  EnterpriseMikroTikModuleId,
-  MikroTikEnterpriseModules,
-} from './components/modules/MikroTikEnterpriseModules';
-import { LiveTopologyModule } from './components/modules/LiveTopologyModule';
-import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
-import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
 import { FtthCoreModule, FtthTab } from './components/modules/FtthCoreModule';
-import { IspCalculatorModule } from './components/modules/IspCalculatorModule';
 import {
   MultiVendorTabIntent,
   MultiVendorWorkspaceModule,
 } from './components/modules/MultiVendorWorkspaceModule';
 import {
+  MikroTikEnterpriseToolId,
+  MikroTikSubTab,
+  MikroTikWorkspaceModule,
+} from './components/modules/MikroTikWorkspaceModule';
+import {
+  UnifiedConnectivityModule,
+  UnifiedConnectivitySubTab,
+} from './components/modules/UnifiedConnectivityModule';
+import { PermissionsLockModule } from './components/modules/PermissionsLockModule';
+import { AcademyAndAiModule } from './components/modules/AcademyAndAiModule';
+import {
+  canAccessPermissionsPanel,
   getFirstAuthorizedModule,
   getModuleRbacGroup,
   getRbacGroupLabel,
   isModuleAuthorized,
+  isModuleGroupAuthorized,
 } from './utils/rbac';
+
+const MIKROTIK_WORKSPACE_MODULES: ReadonlySet<ModuleId> = new Set([
+  'mikrotik_workspace',
+  'mikrotik_lab',
+  'wizard',
+  'pcc_security',
+  'ismaeil_lb',
+  'speedtest',
+  'troubleshooter',
+  'portal',
+  'vault',
+  'calculator',
+  'sandbox',
+  'public_ip',
+  'starlink_quota',
+  'quota_guard',
+  'loop_protect',
+  'maintenance_mode',
+  'daily_report',
+]);
+
+function resolveMikroTikSubTab(moduleId: ModuleId): {
+  subTab: MikroTikSubTab;
+  enterpriseTool?: MikroTikEnterpriseToolId;
+} {
+  switch (moduleId) {
+    case 'mikrotik_lab':
+      return { subTab: 'visual_lab' };
+    case 'ismaeil_lb':
+      return { subTab: 'load_balancing' };
+    case 'pcc_security':
+      return { subTab: 'pcc_security' };
+    case 'wizard':
+      return { subTab: 'wizard' };
+    case 'troubleshooter':
+      return { subTab: 'troubleshooter' };
+    case 'speedtest':
+      return { subTab: 'speedtest' };
+    case 'portal':
+      return { subTab: 'portal' };
+    case 'vault':
+      return { subTab: 'vault' };
+    case 'calculator':
+      return { subTab: 'calculator' };
+    case 'sandbox':
+      return { subTab: 'sandbox' };
+    case 'public_ip':
+    case 'starlink_quota':
+    case 'quota_guard':
+    case 'loop_protect':
+    case 'maintenance_mode':
+    case 'daily_report':
+      return { subTab: 'enterprise_tools', enterpriseTool: moduleId };
+    default:
+      return { subTab: 'subscribers' };
+  }
+}
 
 function createEmptyDailyTraffic(dateYmd: string = new Date().toISOString().slice(0, 10)): DailyTrafficSample {
   return {
@@ -161,9 +214,11 @@ export default function App() {
     return existing.role === 'superadmin' ? 'admin' : getFirstAuthorizedModule(existing);
   });
   const [ftthTab, setFtthTab] = useState<FtthTab>('olt_connect');
-  const [nocTab, setNocTab] = useState<NocTab>('sessions');
+  const [nocTab, setNocTab] = useState<NocTab>('overview');
   const [ciscoTab, setCiscoTab] = useState<CiscoTabId>('vlans');
   const [multiVendorTab, setMultiVendorTab] = useState<MultiVendorTabIntent>('primary');
+  const [mikrotikTab, setMikrotikTab] = useState<MikroTikSubTab>('subscribers');
+  const [connectivityTab, setConnectivityTab] = useState<UnifiedConnectivitySubTab>('cloud_agent');
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -256,9 +311,10 @@ export default function App() {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
 
-  // Sync Crystal Light / NOC Dark theme attribute & persist in localStorage
+  // Sync Crystal Light / Rich Dark Enterprise theme attributes & persist in localStorage
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
       localStorage.setItem('mikrocore_theme_v1', theme);
     } catch {
@@ -291,6 +347,14 @@ export default function App() {
     }
     reloadTenantData(user.tenantUuid);
   }, [user, reloadTenantData]);
+
+  // Strict route guard: never allow regular users/customers/sub-resellers onto permissions routes
+  useEffect(() => {
+    if (!user) return;
+    if (!canAccessPermissionsPanel(user) && (activeModule === 'rbac_center' || activeModule === 'admin')) {
+      setActiveModule(getFirstAuthorizedModule(user));
+    }
+  }, [user, activeModule]);
 
   // Automatically lock/expire Super Admin session after 30 minutes of inactivity
   useEffect(() => {
@@ -395,13 +459,23 @@ export default function App() {
 
   const handleSelectNavTarget = (target: SidebarNavigationTarget) => {
     if (target.openAiAssistant) {
-      setAssistantOpen(true);
+      setActiveModule('ai_assistant');
       return;
     }
     if (target.ftthTab) setFtthTab(target.ftthTab);
     if (target.nocTab) setNocTab(target.nocTab);
     if (target.ciscoTab) setCiscoTab(target.ciscoTab);
     if (target.multiVendorTab) setMultiVendorTab(target.multiVendorTab);
+    if (target.mikrotikTab) {
+      setMikrotikTab(target.mikrotikTab);
+    } else if (MIKROTIK_WORKSPACE_MODULES.has(target.moduleId) && target.moduleId !== 'mikrotik_workspace') {
+      setMikrotikTab(resolveMikroTikSubTab(target.moduleId).subTab);
+    }
+    if (target.connectivityTab) {
+      setConnectivityTab(target.connectivityTab);
+    } else if (target.moduleId === 'vpn_l2tp') {
+      setConnectivityTab('vpn_tunnel');
+    }
     setActiveModule(target.moduleId);
   };
 
@@ -448,6 +522,9 @@ export default function App() {
       activeModule !== 'noc' &&
       activeModule !== 'topology' &&
       activeModule !== 'connection' &&
+      activeModule !== 'vpn_l2tp' &&
+      activeModule !== 'mikrotik_workspace' &&
+      activeModule !== 'ai_assistant' &&
       mode !== 'live'
     )
       return;
@@ -620,7 +697,10 @@ export default function App() {
     if (
       !user ||
       !activeRouter ||
-      (activeModule !== 'noc' && activeModule !== 'radius_pppoe') ||
+      (activeModule !== 'noc' &&
+        activeModule !== 'radius_pppoe' &&
+        activeModule !== 'mikrotik_workspace' &&
+        activeModule !== 'connection') ||
       mode !== 'live'
     )
       return;
@@ -828,15 +908,20 @@ export default function App() {
     );
   }
 
-  const moduleAuthorized = isModuleAuthorized(user, activeModule);
+  const isRadiusEmbeddedTowersFinance =
+    (activeModule === 'finance' || activeModule === 'towers') &&
+    isModuleGroupAuthorized(user, 'radius');
+  const moduleAuthorized =
+    isModuleAuthorized(user, activeModule) || isRadiusEmbeddedTowersFinance;
   const lockedGroup = getModuleRbacGroup(activeModule);
+  const mikrotikRoute = resolveMikroTikSubTab(activeModule);
 
   return (
     <div
       className={`min-h-screen flex flex-col transition-colors duration-200 ${
         theme === 'light'
-          ? 'bg-[#F1F5F9] text-[#0F172A]'
-          : 'bg-[#060B19] text-slate-100'
+          ? 'bg-slate-100 text-slate-900'
+          : 'bg-slate-950 text-slate-100'
       }`}
     >
       <TopBar
@@ -852,13 +937,15 @@ export default function App() {
         onToggleMobileMenu={() => setMobileMenuOpen((o) => !o)}
         onOpenVault={() => setVaultOpen(true)}
         onOpenAdmin={() => {
-          setActiveModule('admin');
+          if (user.role === 'superadmin') {
+            setActiveModule('admin');
+          }
           setMobileMenuOpen(false);
         }}
         onLogout={handleLogout}
       />
 
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-w-0">
         <SidebarNav
           lang={lang}
           activeModule={activeModule}
@@ -866,6 +953,8 @@ export default function App() {
           activeNocTab={nocTab}
           activeCiscoTab={ciscoTab}
           activeMultiVendorTab={multiVendorTab}
+          activeMikrotikTab={activeModule === 'mikrotik_workspace' ? mikrotikTab : mikrotikRoute.subTab}
+          activeConnectivityTab={activeModule === 'vpn_l2tp' ? 'vpn_tunnel' : connectivityTab}
           onSelectModule={setActiveModule}
           onSelectTarget={handleSelectNavTarget}
           collapsed={sidebarCollapsed}
@@ -875,12 +964,12 @@ export default function App() {
           user={user}
         />
 
-        <main className="flex-1 min-w-0 p-6 pb-24 overflow-x-hidden">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 pb-24 overflow-x-hidden">
           <div className="mx-auto max-w-6xl space-y-6">
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
                 role="status"
-                className="noc-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-cyan-400/45 bg-gradient-to-r from-cyan-500/15 via-[#0B142B]/95 to-emerald-500/15 px-4 py-3 shadow-[0_0_24px_rgba(0,229,255,0.16)]"
+                className="noc-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-cyan-400/50 bg-slate-900/95 px-4 py-3 shadow-[0_0_24px_rgba(0,229,255,0.16)]"
               >
                 <div className="space-y-1 min-w-0">
                   <p className="text-xs font-extrabold text-cyan-300">
@@ -955,7 +1044,7 @@ export default function App() {
               </div>
             )}
 
-            {moduleAuthorized && (activeModule === 'noc' || activeModule === 'mikrotik_lab') && (
+            {moduleAuthorized && (activeModule === 'noc' || activeModule === 'topology') && (
               <LiveNocDashboard
                 lang={lang}
                 mode={mode}
@@ -965,167 +1054,69 @@ export default function App() {
                 liveInventory={liveInventory}
                 routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
                 nocAlerts={mode === 'live' ? nocAlerts : []}
-                initialTab={activeModule === 'mikrotik_lab' ? 'visual_lab' : nocTab}
+                initialTab={activeModule === 'topology' ? 'topology' : nocTab}
                 onTabChange={setNocTab}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
                 onQuickBackup={handleQuickBackup}
               />
             )}
 
-            {moduleAuthorized && activeModule === 'topology' && (
-              <LiveTopologyModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                liveTelemetry={liveTelemetry}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'connection' && (
-              <ServerConnectionModule
+            {moduleAuthorized && MIKROTIK_WORKSPACE_MODULES.has(activeModule) && (
+              <MikroTikWorkspaceModule
                 lang={lang}
                 mode={mode}
                 user={user}
-                routers={routers}
-                activeRouterId={activeRouter.id}
-                onSelectRouter={setActiveRouterId}
-                onSaveRouters={handleSaveRouters}
-                onSaveToVault={handleSaveToVault}
-                onSwitchToLiveMode={() => {
-                  userForcedSandboxRef.current = false;
-                  setMode('live');
-                }}
-                onTelemetryDetected={(tel) => setLiveTelemetry(tel)}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'wizard' && (
-              <ZeroTouchWizardModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
-
-            {moduleAuthorized &&
-              (activeModule === 'radius_setup' ||
-                activeModule === 'radius_profiles' ||
-                activeModule === 'radius_vouchers' ||
-                activeModule === 'radius_pppoe' ||
-                activeModule === 'radius_resellers' ||
-                activeModule === 'radius_reports' ||
-                activeModule === 'radius_branches') && (
-                <CloudRadiusModule
-                  activeTab={activeModule as RadiusModuleTabId}
-                  onSelectTab={setActiveModule}
-                  lang={lang}
-                  mode={mode}
-                  activeRouter={activeRouter}
-                  tenantUuid={user.tenantUuid}
-                  accountType={user.accountType}
-                  parentTenantUuid={user.parentTenantUuid}
-                  branchId={user.branchId}
-                  branchName={user.branchName}
-                  expiryDate={user.expiryDate}
-                  portalNetworkName={portal.networkTitle}
-                  portalSupportPhone={portal.supportPhone1}
-                  liveInventory={liveInventory}
-                  liveTelemetry={liveTelemetry}
-                  allowedModules={user.allowedModules}
-                  liveTelemetrySerial={liveTelemetry?.serialNumber || boundRouterSerial}
-                  onRouterSerialBound={(serial) => setBoundRouterSerial(serial)}
-                  onSaveToVault={handleSaveToVault}
-                />
-              )}
-
-            {moduleAuthorized && activeModule === 'pcc_security' && (
-              <PccStarlinkSecurityModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'ismaeil_lb' && (
-              <IsmaeilLoadBalancingModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'speedtest' && (
-              <SpeedTestProModule
-                lang={lang}
-                mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
                 liveTelemetry={liveTelemetry}
-              />
-            )}
-
-            {moduleAuthorized &&
-              (activeModule === 'public_ip' ||
-                activeModule === 'vpn_l2tp' ||
-                activeModule === 'starlink_quota' ||
-                activeModule === 'quota_guard' ||
-                activeModule === 'loop_protect' ||
-                activeModule === 'maintenance_mode' ||
-                activeModule === 'daily_report') && (
-                <MikroTikEnterpriseModules
-                  activeModule={activeModule as EnterpriseMikroTikModuleId}
-                  lang={lang}
-                  mode={mode}
-                  activeRouter={activeRouter}
-                  tenantUuid={user.tenantUuid}
-                  publicInfo={publicInfo}
-                  onPublicInfoUpdated={(info) => {
-                    setPublicInfo(info);
-                    try {
-                      if (info) {
-                        localStorage.setItem(
-                          `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
-                          JSON.stringify(info)
-                        );
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  liveTelemetry={liveTelemetry}
-                  dailyTraffic={dailyTraffic}
-                  onResetDailyTraffic={() => {
-                    const empty = createEmptyDailyTraffic();
-                    setDailyTraffic(empty);
-                    try {
+                liveInventory={liveInventory}
+                routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
+                nocAlerts={mode === 'live' ? nocAlerts : []}
+                publicInfo={publicInfo}
+                onPublicInfoUpdated={(info) => {
+                  setPublicInfo(info);
+                  try {
+                    if (info) {
                       localStorage.setItem(
-                        `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
-                        JSON.stringify(empty)
+                        `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+                        JSON.stringify(info)
                       );
-                    } catch {
-                      // ignore
                     }
-                  }}
-                  onSaveToVault={handleSaveToVault}
-                />
-              )}
-
-            {moduleAuthorized && activeModule === 'ftth_core' && (
-              <FtthCoreModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                initialTab={ftthTab}
-                onTabChange={setFtthTab}
+                  } catch {
+                    // ignore
+                  }
+                }}
+                dailyTraffic={dailyTraffic}
+                onResetDailyTraffic={() => {
+                  const empty = createEmptyDailyTraffic();
+                  setDailyTraffic(empty);
+                  try {
+                    localStorage.setItem(
+                      `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+                      JSON.stringify(empty)
+                    );
+                  } catch {
+                    // ignore
+                  }
+                }}
+                portal={portal}
+                onSavePortal={handleSavePortal}
+                vaultItems={vaultItems}
+                onAddVaultItem={handleAddVaultItem}
+                onDeleteVaultItem={handleDeleteVaultItem}
+                onReloadTenantData={() => reloadTenantData(user.tenantUuid)}
+                sandboxState={sandboxState}
+                onUpdateSandboxState={setSandboxState}
+                pendingSandboxScript={pendingSandboxScript}
+                onClearPendingSandboxScript={() => setPendingSandboxScript('')}
+                onPromoteToLive={handlePromoteToLive}
+                onTestInSandbox={handleTestInSandbox}
+                onInventoryUpdated={(inv) => setLiveInventory(inv)}
+                onQuickBackup={handleQuickBackup}
                 onSaveToVault={handleSaveToVault}
+                initialSubTab={activeModule === 'mikrotik_workspace' ? mikrotikTab : mikrotikRoute.subTab}
+                initialEnterpriseTool={mikrotikRoute.enterpriseTool}
+                onSubTabChange={setMikrotikTab}
               />
             )}
 
@@ -1154,6 +1145,7 @@ export default function App() {
                       ? ciscoTab
                       : 'vlans'
                   }
+                  onTabChange={setCiscoTab}
                   onSaveToVault={handleSaveToVault}
                 />
               )}
@@ -1175,118 +1167,204 @@ export default function App() {
                   activeRouter={activeRouter}
                   tenantUuid={user.tenantUuid}
                   initialTab={multiVendorTab}
+                  onTabChange={setMultiVendorTab}
                   onSaveToVault={handleSaveToVault}
                 />
               )}
 
-            {moduleAuthorized && activeModule === 'troubleshooter' && (
-              <TroubleshooterTerminalModule
+            {moduleAuthorized && activeModule === 'ftth_core' && (
+              <FtthCoreModule
                 lang={lang}
                 mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
-                onTestInSandbox={handleTestInSandbox}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'portal' && (
-              <CaptivePortalModule
-                lang={lang}
-                portal={portal}
-                onSavePortal={handleSavePortal}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'finance' && (
-              <FinancePosModule
-                lang={lang}
-                resellers={resellers}
-                onSaveResellers={handleSaveResellers}
-                transactions={transactions}
-                onSaveTransactions={handleSaveTransactions}
-                rates={rates}
-                onSaveRates={handleSaveRates}
-                subscribers={subscribers}
-                onSaveSubscribers={handleSaveSubscribers}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                mode={mode}
-                networkTitle={portal.networkTitle}
-              />
-            )}
-
-            {activeModule === 'vault' && (
-              <BackupVaultModule
-                lang={lang}
-                mode={mode}
-                user={user}
-                activeRouter={activeRouter}
-                items={vaultItems}
-                onAddItem={handleAddVaultItem}
-                onDeleteItem={handleDeleteVaultItem}
-                onRestoreToSandbox={handleTestInSandbox}
-                onReloadTenantData={() => reloadTenantData(user.tenantUuid)}
-              />
-            )}
-
-            {moduleAuthorized && activeModule === 'towers' && (
-              <TowersAutomationModule
-                lang={lang}
-                mode={mode}
-                user={user}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                liveTelemetry={liveTelemetry}
-                towers={towers}
-                onSaveTowers={handleSaveTowers}
-                cpes={cpes}
-                onSaveCpes={handleSaveCpes}
-                telegram={telegram}
-                onSaveTelegram={handleSaveTelegram}
-                vouchers={vouchers}
-                onSaveVouchers={handleSaveVouchers}
-                resellers={resellers}
-                onSaveResellers={handleSaveResellers}
+                initialTab={ftthTab}
+                onTabChange={setFtthTab}
                 onSaveToVault={handleSaveToVault}
               />
             )}
 
-            {activeModule === 'calculator' && (
-              <IspCalculatorModule
-                lang={lang}
-                mode={mode}
-                activeRouter={activeRouter}
-                tenantUuid={user.tenantUuid}
-                onSaveToVault={handleSaveToVault}
-              />
-            )}
+            {moduleAuthorized &&
+              (activeModule === 'radius_setup' ||
+                activeModule === 'radius_profiles' ||
+                activeModule === 'radius_vouchers' ||
+                activeModule === 'radius_pppoe' ||
+                activeModule === 'radius_resellers' ||
+                activeModule === 'radius_reports' ||
+                activeModule === 'radius_branches' ||
+                ((activeModule === 'finance' || activeModule === 'towers') &&
+                  isModuleGroupAuthorized(user, 'radius'))) && (
+                <CloudRadiusModule
+                  activeTab={activeModule as RadiusModuleTabId | 'finance' | 'towers'}
+                  onSelectTab={setActiveModule}
+                  lang={lang}
+                  mode={mode}
+                  user={user}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  accountType={user.accountType}
+                  parentTenantUuid={user.parentTenantUuid}
+                  branchId={user.branchId}
+                  branchName={user.branchName}
+                  expiryDate={user.expiryDate}
+                  portalNetworkName={portal.networkTitle}
+                  portalSupportPhone={portal.supportPhone1}
+                  liveInventory={liveInventory}
+                  liveTelemetry={liveTelemetry}
+                  allowedModules={user.allowedModules}
+                  financeBundle={{
+                    resellers,
+                    onSaveResellers: handleSaveResellers,
+                    transactions,
+                    onSaveTransactions: handleSaveTransactions,
+                    rates,
+                    onSaveRates: handleSaveRates,
+                    subscribers,
+                    onSaveSubscribers: handleSaveSubscribers,
+                  }}
+                  towersBundle={{
+                    towers,
+                    onSaveTowers: handleSaveTowers,
+                    cpes,
+                    onSaveCpes: handleSaveCpes,
+                    telegram,
+                    onSaveTelegram: handleSaveTelegram,
+                    vouchers,
+                    onSaveVouchers: handleSaveVouchers,
+                    resellers,
+                    onSaveResellers: handleSaveResellers,
+                  }}
+                  liveTelemetrySerial={liveTelemetry?.serialNumber || boundRouterSerial}
+                  onRouterSerialBound={(serial) => setBoundRouterSerial(serial)}
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
 
-            {activeModule === 'guide' && (
-              <UserGuideModule lang={lang} onNavigateModule={setActiveModule} />
-            )}
+            {moduleAuthorized &&
+              activeModule === 'finance' &&
+              !isModuleGroupAuthorized(user, 'radius') && (
+                <FinancePosModule
+                  lang={lang}
+                  resellers={resellers}
+                  onSaveResellers={handleSaveResellers}
+                  transactions={transactions}
+                  onSaveTransactions={handleSaveTransactions}
+                  rates={rates}
+                  onSaveRates={handleSaveRates}
+                  subscribers={subscribers}
+                  onSaveSubscribers={handleSaveSubscribers}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  mode={mode}
+                  networkTitle={portal.networkTitle}
+                />
+              )}
 
-            {activeModule === 'sandbox' && (
-              <SandboxSimulatorModule
-                lang={lang}
-                sandboxState={sandboxState}
-                onUpdateSandboxState={setSandboxState}
-                pendingScript={pendingSandboxScript}
-                onClearPendingScript={() => setPendingSandboxScript('')}
-                onPromoteToLive={handlePromoteToLive}
-              />
-            )}
+            {moduleAuthorized &&
+              activeModule === 'towers' &&
+              !isModuleGroupAuthorized(user, 'radius') && (
+                <TowersAutomationModule
+                  lang={lang}
+                  mode={mode}
+                  user={user}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  liveTelemetry={liveTelemetry}
+                  towers={towers}
+                  onSaveTowers={handleSaveTowers}
+                  cpes={cpes}
+                  onSaveCpes={handleSaveCpes}
+                  telegram={telegram}
+                  onSaveTelegram={handleSaveTelegram}
+                  vouchers={vouchers}
+                  onSaveVouchers={handleSaveVouchers}
+                  resellers={resellers}
+                  onSaveResellers={handleSaveResellers}
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
 
-            {activeModule === 'admin' && user.role === 'superadmin' && (
-              <SuperAdminPanel
-                lang={lang}
-                currentAdminUsername={user.username}
-                onAdminUsernameChanged={(nextUsername) => {
-                  const updated = { ...user, username: nextUsername };
-                  saveSession(updated);
-                  setUser(updated);
-                }}
-              />
-            )}
+            {moduleAuthorized &&
+              (activeModule === 'connection' || activeModule === 'vpn_l2tp') && (
+                <UnifiedConnectivityModule
+                  lang={lang}
+                  mode={mode}
+                  user={user}
+                  routers={routers}
+                  activeRouterId={activeRouter.id}
+                  onSelectRouter={setActiveRouterId}
+                  onSaveRouters={handleSaveRouters}
+                  onSaveToVault={handleSaveToVault}
+                  onSwitchToLiveMode={() => {
+                    userForcedSandboxRef.current = false;
+                    setMode('live');
+                  }}
+                  onTelemetryDetected={(tel) => setLiveTelemetry(tel)}
+                  liveTelemetry={liveTelemetry}
+                  liveInventory={liveInventory}
+                  dailyTraffic={dailyTraffic}
+                  onResetDailyTraffic={() => {
+                    const empty = createEmptyDailyTraffic();
+                    setDailyTraffic(empty);
+                    try {
+                      localStorage.setItem(
+                        `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+                        JSON.stringify(empty)
+                      );
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  publicInfo={publicInfo}
+                  onPublicInfoUpdated={(info) => {
+                    setPublicInfo(info);
+                    try {
+                      if (info) {
+                        localStorage.setItem(
+                          `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+                          JSON.stringify(info)
+                        );
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  initialSubTab={activeModule === 'vpn_l2tp' ? 'vpn_tunnel' : connectivityTab}
+                  onSubTabChange={setConnectivityTab}
+                />
+              )}
+
+            {moduleAuthorized &&
+              canAccessPermissionsPanel(user) &&
+              (activeModule === 'rbac_center' || activeModule === 'admin') && (
+                <PermissionsLockModule
+                  lang={lang}
+                  user={user}
+                  onAdminUsernameChanged={(nextUsername) => {
+                    const updated = { ...user, username: nextUsername };
+                    saveSession(updated);
+                    setUser(updated);
+                  }}
+                  onNavigateToRadiusVouchers={() => setActiveModule('radius_vouchers')}
+                />
+              )}
+
+            {moduleAuthorized &&
+              (activeModule === 'guide' || activeModule === 'ai_assistant') && (
+                <AcademyAndAiModule
+                  lang={lang}
+                  mode={mode}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
+                  liveTelemetry={liveTelemetry}
+                  onNavigateModule={setActiveModule}
+                  onTestInSandbox={handleTestInSandbox}
+                  initialSubTab={activeModule === 'ai_assistant' ? 'ai_architect' : 'guide'}
+                  onSubTabChange={(nextTab) =>
+                    setActiveModule(nextTab === 'ai_architect' ? 'ai_assistant' : 'guide')
+                  }
+                />
+              )}
           </div>
         </main>
       </div>

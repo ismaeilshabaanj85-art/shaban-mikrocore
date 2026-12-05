@@ -6,7 +6,9 @@ import {
   Cloud,
   GitBranch,
   Layers,
+  Lock,
   PlugZap,
+  RadioTower,
   Store,
   Ticket,
   Users,
@@ -15,8 +17,13 @@ import {
 import {
   AppMode,
   CurrencyCode,
+  CpeDevice,
+  ExchangeRates,
+  FinanceTransaction,
+  GeneratedVoucher,
   Language,
   ModuleId,
+  PppoeSubscriber,
   RadiusCardDesignConfig,
   RadiusCloudCardRecord,
   RadiusModuleTabId,
@@ -27,9 +34,13 @@ import {
   RadiusSubBranch,
   RadiusTenantData,
   RadiusVoucher,
+  ResellerAccount,
   RouterProfile,
   SessionAccountType,
+  SessionUser,
   SystemRadiusSettings,
+  TelegramBotConfig,
+  TowerNode,
 } from '../../types/mikrocore';
 import {
   computeRadiusKpis,
@@ -69,6 +80,7 @@ import {
   saveSystemRadiusSettings,
   saveTenantRadiusData,
 } from '../../utils/storage';
+import { isModuleGroupAuthorized } from '../../utils/rbac';
 import { RadiusSetupTab } from './radius/RadiusSetupTab';
 import { RadiusProfilesTab } from './radius/RadiusProfilesTab';
 import { RadiusVouchersTab } from './radius/RadiusVouchersTab';
@@ -77,12 +89,39 @@ import { RadiusResellersTab } from './radius/RadiusResellersTab';
 import { RadiusReportsTab } from './radius/RadiusReportsTab';
 import { RadiusBranchesTab } from './radius/RadiusBranchesTab';
 import { RadiusBackupImportPanel } from './radius/RadiusBackupImportPanel';
+import { FinancePosModule } from './FinancePosModule';
+import { TowersAutomationModule } from './TowersAutomationModule';
+
+export interface CloudRadiusFinanceBundle {
+  resellers: ResellerAccount[];
+  onSaveResellers: (list: ResellerAccount[]) => void;
+  transactions: FinanceTransaction[];
+  onSaveTransactions: (list: FinanceTransaction[]) => void;
+  rates: ExchangeRates;
+  onSaveRates: (rates: ExchangeRates) => void;
+  subscribers: PppoeSubscriber[];
+  onSaveSubscribers: (list: PppoeSubscriber[]) => void;
+}
+
+export interface CloudRadiusTowersBundle {
+  towers: TowerNode[];
+  onSaveTowers: (list: TowerNode[]) => void;
+  cpes: CpeDevice[];
+  onSaveCpes: (list: CpeDevice[]) => void;
+  telegram: TelegramBotConfig;
+  onSaveTelegram: (cfg: TelegramBotConfig) => void;
+  vouchers: GeneratedVoucher[];
+  onSaveVouchers: (list: GeneratedVoucher[]) => void;
+  resellers: ResellerAccount[];
+  onSaveResellers: (list: ResellerAccount[]) => void;
+}
 
 interface CloudRadiusModuleProps {
-  activeTab: RadiusModuleTabId;
+  activeTab: RadiusModuleTabId | 'finance' | 'towers';
   onSelectTab: (tab: ModuleId) => void;
   lang: Language;
   mode: AppMode;
+  user?: SessionUser;
   activeRouter: RouterProfile;
   tenantUuid: string;
   accountType?: SessionAccountType;
@@ -96,6 +135,8 @@ interface CloudRadiusModuleProps {
   liveTelemetry?: RouterCloudTelemetry | null;
   liveTelemetrySerial?: string | null;
   allowedModules?: string[];
+  financeBundle?: CloudRadiusFinanceBundle;
+  towersBundle?: CloudRadiusTowersBundle;
   onRouterSerialBound?: (serial: string) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
@@ -140,6 +181,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   onSelectTab,
   lang,
   mode,
+  user,
   activeRouter,
   tenantUuid,
   accountType = 'standard',
@@ -153,6 +195,8 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
   liveTelemetry,
   liveTelemetrySerial,
   allowedModules,
+  financeBundle,
+  towersBundle,
   onRouterSerialBound,
   onSaveToVault,
 }) => {
@@ -899,12 +943,18 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
     };
   }, [liveTelemetry, visibleVouchers, visibleSubscribers, kpis.onlineTotal]);
 
+  const towersFinanceAuthorized = isModuleGroupAuthorized(
+    user ? { role: user.role, allowedModules } : { role: 'customer', allowedModules },
+    'towers_finance'
+  );
+
   const subTabs = useMemo(() => {
     const base: Array<{
-      id: RadiusModuleTabId;
+      id: RadiusModuleTabId | 'finance' | 'towers';
       labelAr: string;
       labelEn: string;
       icon: React.ComponentType<{ className?: string }>;
+      locked?: boolean;
     }> = [
       { id: 'radius_setup', labelAr: 'ربط السيرفر بالراديوس', labelEn: 'RADIUS Setup', icon: PlugZap },
       { id: 'radius_profiles', labelAr: 'البروفايلات والباقات', labelEn: 'Profiles & Plans', icon: Layers },
@@ -913,6 +963,24 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       { id: 'radius_resellers', labelAr: 'الموزعون ونقاط البيع', labelEn: 'Resellers & POS', icon: Store },
       { id: 'radius_reports', labelAr: 'الجلسات والتقارير', labelEn: 'Sessions & Reports', icon: Activity },
     ];
+    if (financeBundle) {
+      base.push({
+        id: 'finance',
+        labelAr: 'المحاسبة والفواتير (POS)',
+        labelEn: 'Billing & Finance POS',
+        icon: Banknote,
+        locked: !towersFinanceAuthorized,
+      });
+    }
+    if (towersBundle) {
+      base.push({
+        id: 'towers',
+        labelAr: 'الأبراج وأتمتة الطاقة',
+        labelEn: 'Towers & Automation',
+        icon: RadioTower,
+        locked: !towersFinanceAuthorized,
+      });
+    }
     if (isMasterReseller) {
       base.push({
         id: 'radius_branches',
@@ -922,7 +990,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       });
     }
     return base;
-  }, [isMasterReseller]);
+  }, [isMasterReseller, financeBundle, towersBundle, towersFinanceAuthorized]);
 
   // Clean Branch Filter Bar (ONLY rendered when accountType === 'reseller')
   const branchFilterBar = isMasterReseller ? (
@@ -1069,114 +1137,6 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
       </div>
 
-      {/* Top Live RADIUS KPI Summary Bar */}
-      <div
-        data-testid="radius-kpi-bar"
-        className="no-print grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
-      >
-        {/* 1. Total Cards */}
-        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar'
-                ? 'إجمالي البطاقات والمشتركين'
-                : 'Total Cards & Subscribers'}
-            </p>
-            <p className="font-mono text-2xl font-black text-cyan-300 tabular-nums" dir="ltr">
-              {liveSessionMetrics.totalCards.toLocaleString()}{' '}
-              <span className="text-sm font-bold text-slate-500">+</span>{' '}
-              <span className="text-indigo-300">{visibleSubscribers.length}</span>
-            </p>
-            <p className="text-[11px] text-slate-400">
-              {lang === 'ar'
-                ? `جديدة غير مستخدمة: ${kpis.unusedVouchers}`
-                : `Unused cards: ${kpis.unusedVouchers}`}
-            </p>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-cyan-300">
-            <Ticket className="h-5 w-5" />
-          </div>
-        </div>
-
-        {/* 2. Online Now */}
-        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'متصل الآن 🟢 (Active Sessions)' : 'Online Now 🟢'}
-            </p>
-            <p className="font-mono text-2xl font-black text-emerald-300 tabular-nums" dir="ltr">
-              {liveSessionMetrics.onlineNow}
-            </p>
-            <p className="text-[11px] text-slate-400 font-mono" dir="ltr">
-              PPPoE: {liveSessionMetrics.liveSubscriberCount || kpis.onlineSubscribers} · Hotspot:{' '}
-              {liveSessionMetrics.liveVoucherCount || kpis.onlineVouchers}
-            </p>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300">
-            <Wifi className="h-5 w-5" />
-          </div>
-        </div>
-
-        {/* 3. Active / Offline */}
-        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'مفعل / غير متصل ⚪' : 'Active / Offline ⚪'}
-            </p>
-            <p className="font-mono text-2xl font-black text-slate-200 tabular-nums" dir="ltr">
-              {liveSessionMetrics.offlineTotal}
-            </p>
-            <p className="text-[11px] text-slate-400">
-              {lang === 'ar'
-                ? `بطاقات فعالة: ${kpis.activeVouchers} · غير مستخدمة: ${kpis.unusedVouchers}`
-                : `Active: ${kpis.activeVouchers} · Unused: ${kpis.unusedVouchers}`}
-            </p>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-600/40 bg-slate-800/40 text-slate-300">
-            <Users className="h-5 w-5" />
-          </div>
-        </div>
-
-        {/* 4. Expired & Revenue */}
-        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <p className="text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'منتهي 🔴 والإيرادات' : 'Expired 🔴 & Revenue'}
-            </p>
-            <p className="font-mono text-xl font-black text-rose-300 tabular-nums" dir="ltr">
-              {kpis.expiredCount}{' '}
-              <span className="text-xs font-bold text-amber-300">
-                / {kpis.expiringSoon24hCount} &lt;24h
-              </span>
-            </p>
-            <div className="space-y-0.5">
-              {displayCurrencies.map((cur) => {
-                const cash = kpis.cashRevenueByCurrency[cur] || 0;
-                const debt = kpis.debtRevenueByCurrency[cur] || 0;
-                return (
-                  <p
-                    key={cur}
-                    className="font-mono text-[11px] font-extrabold text-white tabular-nums"
-                    dir="ltr"
-                  >
-                    <span className="text-emerald-300">{cash.toLocaleString()}</span>{' '}
-                    <span className="text-slate-500">+</span>{' '}
-                    <span className="text-amber-300">{debt.toLocaleString()}</span>{' '}
-                    <span className="text-indigo-300">{cur}</span>
-                  </p>
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-300">
-            <div className="flex flex-col items-center">
-              <AlertTriangle className="h-4 w-4" />
-              <Banknote className="h-3.5 w-3.5 text-emerald-300 mt-0.5" />
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Specialized Sub-Tabs Navigation */}
       <div
         role="tablist"
@@ -1192,8 +1152,8 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => onSelectTab(tab.id)}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              onClick={() => onSelectTab(tab.id as ModuleId)}
+              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 min-h-[38px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                 active
                   ? 'bg-gradient-to-r from-indigo-400 to-cyan-400 text-slate-950 shadow-[0_0_16px_rgba(99,102,241,0.3)]'
                   : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
@@ -1201,13 +1161,14 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{lang === 'ar' ? tab.labelAr : tab.labelEn}</span>
+              {tab.locked && <Lock className="h-3 w-3 text-rose-400 shrink-0" />}
             </button>
           );
         })}
       </div>
 
-      {/* Backup & Bulk Import Panel (Excel & DMA) — hidden on Sub-Branches management view to keep it uncluttered */}
-      {activeTab !== 'radius_branches' && (
+      {/* Backup & Bulk Import Panel (Strictly Isolated inside Hotspot Vouchers Tab) */}
+      {activeTab === 'radius_vouchers' && (
         <RadiusBackupImportPanel
           lang={lang}
           tenantUuid={tenantUuid}
@@ -1316,12 +1277,190 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       )}
 
       {activeTab === 'radius_reports' && (
-        <RadiusReportsTab
-          lang={lang}
-          sessions={visibleSessions}
-          vouchers={visibleVouchers}
-          subscribers={visibleSubscribers}
-        />
+        <div className="space-y-5">
+          {/* Live RADIUS KPI Summary Bar (Strictly Isolated inside Reports Overview) */}
+          <div
+            data-testid="radius-kpi-bar"
+            className="no-print grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
+          >
+            {/* 1. Total Cards */}
+            <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {lang === 'ar'
+                    ? 'إجمالي البطاقات والمشتركين'
+                    : 'Total Cards & Subscribers'}
+                </p>
+                <p className="font-mono text-2xl font-black text-cyan-300 tabular-nums" dir="ltr">
+                  {liveSessionMetrics.totalCards.toLocaleString()}{' '}
+                  <span className="text-sm font-bold text-slate-500">+</span>{' '}
+                  <span className="text-indigo-300">{visibleSubscribers.length}</span>
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'ar'
+                    ? `جديدة غير مستخدمة: ${kpis.unusedVouchers}`
+                    : `Unused cards: ${kpis.unusedVouchers}`}
+                </p>
+              </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-cyan-300">
+                <Ticket className="h-5 w-5" />
+              </div>
+            </div>
+
+            {/* 2. Online Now */}
+            <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {lang === 'ar' ? 'متصل الآن 🟢 (Active Sessions)' : 'Online Now 🟢'}
+                </p>
+                <p className="font-mono text-2xl font-black text-emerald-300 tabular-nums" dir="ltr">
+                  {liveSessionMetrics.onlineNow}
+                </p>
+                <p className="text-[11px] text-slate-400 font-mono" dir="ltr">
+                  PPPoE: {liveSessionMetrics.liveSubscriberCount || kpis.onlineSubscribers} · Hotspot:{' '}
+                  {liveSessionMetrics.liveVoucherCount || kpis.onlineVouchers}
+                </p>
+              </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300">
+                <Wifi className="h-5 w-5" />
+              </div>
+            </div>
+
+            {/* 3. Active / Offline */}
+            <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {lang === 'ar' ? 'مفعل / غير متصل ⚪' : 'Active / Offline ⚪'}
+                </p>
+                <p className="font-mono text-2xl font-black text-slate-200 tabular-nums" dir="ltr">
+                  {liveSessionMetrics.offlineTotal}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'ar'
+                    ? `بطاقات فعالة: ${kpis.activeVouchers} · غير مستخدمة: ${kpis.unusedVouchers}`
+                    : `Active: ${kpis.activeVouchers} · Unused: ${kpis.unusedVouchers}`}
+                </p>
+              </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-600/40 bg-slate-800/40 text-slate-300">
+                <Users className="h-5 w-5" />
+              </div>
+            </div>
+
+            {/* 4. Expired & Revenue */}
+            <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {lang === 'ar' ? 'منتهي 🔴 والإيرادات' : 'Expired 🔴 & Revenue'}
+                </p>
+                <p className="font-mono text-xl font-black text-rose-300 tabular-nums" dir="ltr">
+                  {kpis.expiredCount}{' '}
+                  <span className="text-xs font-bold text-amber-300">
+                    / {kpis.expiringSoon24hCount} &lt;24h
+                  </span>
+                </p>
+                <div className="space-y-0.5">
+                  {displayCurrencies.map((cur) => {
+                    const cash = kpis.cashRevenueByCurrency[cur] || 0;
+                    const debt = kpis.debtRevenueByCurrency[cur] || 0;
+                    return (
+                      <p
+                        key={cur}
+                        className="font-mono text-[11px] font-extrabold text-white tabular-nums"
+                        dir="ltr"
+                      >
+                        <span className="text-emerald-300">{cash.toLocaleString()}</span>{' '}
+                        <span className="text-slate-500">+</span>{' '}
+                        <span className="text-amber-300">{debt.toLocaleString()}</span>{' '}
+                        <span className="text-indigo-300">{cur}</span>
+                      </p>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-300">
+                <div className="flex flex-col items-center">
+                  <AlertTriangle className="h-4 w-4" />
+                  <Banknote className="h-3.5 w-3.5 text-emerald-300 mt-0.5" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <RadiusReportsTab
+            lang={lang}
+            sessions={visibleSessions}
+            vouchers={visibleVouchers}
+            subscribers={visibleSubscribers}
+          />
+        </div>
+      )}
+
+      {activeTab === 'finance' && financeBundle && (
+        towersFinanceAuthorized ? (
+          <FinancePosModule
+            lang={lang}
+            resellers={financeBundle.resellers}
+            onSaveResellers={financeBundle.onSaveResellers}
+            transactions={financeBundle.transactions}
+            onSaveTransactions={financeBundle.onSaveTransactions}
+            rates={financeBundle.rates}
+            onSaveRates={financeBundle.onSaveRates}
+            subscribers={financeBundle.subscribers}
+            onSaveSubscribers={financeBundle.onSaveSubscribers}
+            activeRouter={activeRouter}
+            tenantUuid={tenantUuid}
+            mode={mode}
+            networkTitle={portalNetworkName}
+          />
+        ) : (
+          <div className="noc-glass rounded-2xl p-8 text-center space-y-3 border border-rose-500/30">
+            <Lock className="h-8 w-8 text-rose-400 mx-auto" />
+            <h3 className="text-base font-extrabold text-white">
+              {lang === 'ar' ? 'قسم المحاسبة والفواتير مقفل 🔒' : 'Finance POS Module Locked 🔒'}
+            </h3>
+            <p className="text-xs text-slate-400">
+              {lang === 'ar'
+                ? 'صلاحية الأبراج والمحاسبة غير مفعّلة لهذا الحساب.'
+                : 'Towers & POS entitlement is locked for this account.'}
+            </p>
+          </div>
+        )
+      )}
+
+      {activeTab === 'towers' && towersBundle && user && (
+        towersFinanceAuthorized ? (
+          <TowersAutomationModule
+            lang={lang}
+            mode={mode}
+            user={user}
+            activeRouter={activeRouter}
+            tenantUuid={tenantUuid}
+            liveTelemetry={liveTelemetry}
+            towers={towersBundle.towers}
+            onSaveTowers={towersBundle.onSaveTowers}
+            cpes={towersBundle.cpes}
+            onSaveCpes={towersBundle.onSaveCpes}
+            telegram={towersBundle.telegram}
+            onSaveTelegram={towersBundle.onSaveTelegram}
+            vouchers={towersBundle.vouchers}
+            onSaveVouchers={towersBundle.onSaveVouchers}
+            resellers={towersBundle.resellers}
+            onSaveResellers={towersBundle.onSaveResellers}
+            onSaveToVault={(name, content, type) => onSaveToVault(name, content, type || 'rsc')}
+          />
+        ) : (
+          <div className="noc-glass rounded-2xl p-8 text-center space-y-3 border border-rose-500/30">
+            <Lock className="h-8 w-8 text-rose-400 mx-auto" />
+            <h3 className="text-base font-extrabold text-white">
+              {lang === 'ar' ? 'قسم الأبراج مقفل 🔒' : 'Towers Module Locked 🔒'}
+            </h3>
+            <p className="text-xs text-slate-400">
+              {lang === 'ar'
+                ? 'صلاحية الأبراج والمحاسبة غير مفعّلة لهذا الحساب.'
+                : 'Towers & POS entitlement is locked for this account.'}
+            </p>
+          </div>
+        )
       )}
 
       {activeTab === 'radius_branches' && isMasterReseller && (

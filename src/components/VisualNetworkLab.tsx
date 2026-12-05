@@ -26,6 +26,8 @@ import {
   Wrench,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { Language } from '../types/mikrocore';
 import {
@@ -145,6 +147,49 @@ function getModalThemeBadge(kind: LabDeviceKind) {
   }
 }
 
+function buildCurvedCableGeometry(x1: number, y1: number, x2: number, y2: number) {
+  const dxAbs = Math.abs(x2 - x1);
+  const dyAbs = Math.abs(y2 - y1);
+  let cx1: number;
+  let cy1: number;
+  let cx2: number;
+  let cy2: number;
+
+  if (dxAbs >= dyAbs) {
+    const offset = Math.max(40, dxAbs * 0.45);
+    const dir = x2 >= x1 ? 1 : -1;
+    cx1 = x1 + dir * offset;
+    cy1 = y1;
+    cx2 = x2 - dir * offset;
+    cy2 = y2;
+  } else {
+    const offset = Math.max(40, dyAbs * 0.45);
+    const dir = y2 >= y1 ? 1 : -1;
+    cx1 = x1;
+    cy1 = y1 + dir * offset;
+    cx2 = x2;
+    cy2 = y2 - dir * offset;
+  }
+
+  const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
+  const midX = (x1 + 3 * cx1 + 3 * cx2 + x2) / 8;
+  const midY = (y1 + 3 * cy1 + 3 * cy2 + y2) / 8;
+  return { d, seg: `C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`, midX, midY };
+}
+
+function isCliErrorLine(line: string) {
+  return (
+    line.includes('bad command name') ||
+    line.includes('% Invalid input') ||
+    line.includes('% Unknown command') ||
+    line.includes('Invalid command') ||
+    line.includes('sh: command not found') ||
+    line.includes('invalid value') ||
+    line.includes('invalid VLAN') ||
+    line.includes('no such interface')
+  );
+}
+
 export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
   lang,
   vendor,
@@ -164,6 +209,9 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
     const list = getVendorLabScenarios(vendor);
     setActiveScenarioId(list[0].id);
     setTopology(JSON.parse(JSON.stringify(list[0].state)) as LabTopologyState);
+    setSelectedMedia(
+      vendor === 'huawei_zte' ? 'fiber' : vendor === 'ubiquiti' ? 'wireless' : 'copper'
+    );
     setSelectedNodeId(null);
     setFullModalOpen(false);
     setSimResult(null);
@@ -189,6 +237,8 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
   const [newOnuSerial, setNewOnuSerial] = useState('');
   const [simResult, setSimResult] = useState<PacketSimulationResult | null>(null);
   const [animating, setAnimating] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<{
@@ -284,8 +334,8 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
     e.currentTarget.setPointerCapture(e.pointerId);
     draggingRef.current = {
       nodeId: node.id,
-      offsetX: e.clientX - rect.left - node.x,
-      offsetY: e.clientY - rect.top - node.y,
+      offsetX: (e.clientX - rect.left) / zoom - node.x,
+      offsetY: (e.clientY - rect.top) / zoom - node.y,
       moved: false,
     };
   };
@@ -295,8 +345,8 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
     if (!drag) return;
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const nextX = Math.max(85, Math.min(rect.width - 85, e.clientX - rect.left - drag.offsetX));
-    const nextY = Math.max(48, Math.min(rect.height - 48, e.clientY - rect.top - drag.offsetY));
+    const nextX = Math.max(85, Math.min(920 - 85, (e.clientX - rect.left) / zoom - drag.offsetX));
+    const nextY = Math.max(52, Math.min(600 - 52, (e.clientY - rect.top) / zoom - drag.offsetY));
     drag.moved = true;
     setTopology((prev) => ({
       ...prev,
@@ -312,6 +362,42 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
     if (drag && !drag.moved) {
       setSelectedNodeId(drag.nodeId);
     }
+  };
+
+  const handlePortWireClick = (
+    e: React.MouseEvent,
+    node: LabNode,
+    portId: string
+  ) => {
+    e.stopPropagation();
+    const portMedia = node.config.ports[portId]?.media || selectedMedia;
+    if (!wireMode) {
+      setSelectedMedia(portMedia);
+      setWireMode(true);
+      setWireSource({ nodeId: node.id, portId });
+      return;
+    }
+    if (!wireSource) {
+      setSelectedMedia(portMedia);
+      setWireSource({ nodeId: node.id, portId });
+      return;
+    }
+    if (wireSource.nodeId === node.id) {
+      setWireSource({ nodeId: node.id, portId });
+      return;
+    }
+    const newLink: LabLink = {
+      id: `l_${Date.now().toString(36).slice(-5)}`,
+      fromNodeId: wireSource.nodeId,
+      fromPortId: wireSource.portId,
+      toNodeId: node.id,
+      toPortId: portId,
+      mediaType: selectedMedia,
+    };
+    setTopology((prev) => ({ ...prev, links: [...prev.links, newLink] }));
+    setWireSource(null);
+    setWireMode(false);
+    setSimResult(null);
   };
 
   const handleNodeWireClick = (node: LabNode) => {
@@ -493,8 +579,8 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
               <Play className="h-3.5 w-3.5" />
               <span>
                 {isAr
-                  ? 'اختبار الاتصال والسرعة والدمج'
-                  : 'Run Live Packet & Speed Test'}
+                  ? 'تشغيل الاختبار وحركة الحزم ✉️'
+                  : 'Run Packet Flow & Speed Test ✉️'}
               </span>
             </button>
           </div>
@@ -714,223 +800,339 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-4 py-2.5 text-[11px] text-slate-300">
             <span className="font-bold">
               {isAr
-                ? 'لوحة التوصيل الحية (انقر جهازاً للبرمجة أو نقراً مزدوجاً لفتح نافذة الإعداد الكاملة)'
-                : 'Live Topology Canvas (Click to inspect, double-click for Full Lab Modal)'}
+                ? 'لوحة التوصيل الحية (اسحب الأجهزة بحرية أو انقر على المنفذ للتوصيل المباشر)'
+                : 'Interactive Canvas (Drag devices, tap any port LED to wire, double-click for Full Studio)'}
             </span>
-            <span className="font-mono text-slate-400 tabular-nums">
-              {topology.nodes.length} {isAr ? 'أجهزة' : 'Nodes'} · {topology.links.length}{' '}
-              {isAr ? 'كابلات' : 'Links'}
-            </span>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#050A18] px-1.5 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+                  aria-label={isAr ? 'تصغير' : 'Zoom Out'}
+                  className="p-1 text-slate-300 hover:text-cyan-300 cursor-pointer"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  className="px-1.5 font-mono text-[10px] font-bold text-cyan-200 tabular-nums cursor-pointer"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                  aria-label={isAr ? 'تكبير' : 'Zoom In'}
+                  className="p-1 text-slate-300 hover:text-cyan-300 cursor-pointer"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <span className="font-mono text-slate-400 tabular-nums">
+                {topology.nodes.length} {isAr ? 'أجهزة' : 'Nodes'} · {topology.links.length}{' '}
+                {isAr ? 'كابلات' : 'Links'}
+              </span>
+            </div>
           </div>
 
           <div
-            ref={canvasRef}
-            onPointerMove={handlePointerMoveCanvas}
-            onPointerUp={handlePointerUpCanvas}
-            onPointerCancel={handlePointerUpCanvas}
-            className="relative h-[560px] w-full overflow-hidden bg-[#040814] select-none touch-none"
-            style={{
-              backgroundImage:
-                'radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px)',
-              backgroundSize: '24px 24px',
-            }}
+            dir="ltr"
+            data-visual-canvas="true"
+            onClick={() => setSelectedLinkId(null)}
+            className="relative h-[580px] w-full overflow-auto bg-[#040814] select-none"
           >
-            {/* SVG Links, Wireless Beams & Animated Packets Layer */}
-            <svg className="absolute inset-0 h-full w-full pointer-events-none">
-              {topology.links.map((link) => {
-                const n1 = topology.nodes.find((n) => n.id === link.fromNodeId);
-                const n2 = topology.nodes.find((n) => n.id === link.toNodeId);
-                if (!n1 || !n2) return null;
-                const health = linkHealthMap.get(link.id);
-                const isFailed = !health?.ok || simResult?.failedLinkId === link.id;
-                const stroke = isFailed
-                  ? '#F43F5E'
-                  : link.mediaType === 'fiber'
-                  ? '#F59E0B'
-                  : link.mediaType === 'wireless'
-                  ? '#22D3EE'
-                  : '#38BDF8';
-                const dash = link.mediaType === 'wireless' ? '7 5' : undefined;
-                const midX = (n1.x + n2.x) / 2;
-                const midY = (n1.y + n2.y) / 2;
+            <div
+              style={{ width: `${Math.round(920 * zoom)}px`, height: `${Math.round(600 * zoom)}px` }}
+              className="relative"
+            >
+              <div
+                ref={canvasRef}
+                onPointerMove={handlePointerMoveCanvas}
+                onPointerUp={handlePointerUpCanvas}
+                onPointerCancel={handlePointerUpCanvas}
+                className="relative h-[600px] w-[920px] origin-top-left"
+                style={{
+                  transform: `scale(${zoom})`,
+                  backgroundImage:
+                    'radial-gradient(rgba(56, 189, 248, 0.15) 1px, transparent 1px)',
+                  backgroundSize: '24px 24px',
+                }}
+              >
+                {/* SVG Curved Cables, Wireless RF Beams & Animated Packets Layer */}
+                <svg
+                  width={920}
+                  height={600}
+                  className="absolute inset-0 h-full w-full pointer-events-none"
+                >
+                  {topology.links.map((link) => {
+                    const n1 = topology.nodes.find((n) => n.id === link.fromNodeId);
+                    const n2 = topology.nodes.find((n) => n.id === link.toNodeId);
+                    if (!n1 || !n2) return null;
+                    const health = linkHealthMap.get(link.id);
+                    const isFailed = !health?.ok || simResult?.failedLinkId === link.id;
+                    const isLinkSelected = selectedLinkId === link.id;
+                    const stroke = isFailed
+                      ? '#F43F5E'
+                      : link.mediaType === 'fiber'
+                      ? '#F59E0B'
+                      : link.mediaType === 'wireless'
+                      ? '#22D3EE'
+                      : '#38BDF8';
+                    const dash = link.mediaType === 'wireless' ? '7 5' : undefined;
+                    const geom = buildCurvedCableGeometry(n1.x, n1.y, n2.x, n2.y);
 
-                const isRfLink =
-                  link.mediaType === 'wireless' && isRadioKind(n1.kind) && isRadioKind(n2.kind);
-                const rfEval = isRfLink ? evaluateWirelessBridge(n1, n2) : null;
+                    const isRfLink =
+                      link.mediaType === 'wireless' && isRadioKind(n1.kind) && isRadioKind(n2.kind);
+                    const rfEval = isRfLink ? evaluateWirelessBridge(n1, n2) : null;
 
-                return (
-                  <g key={link.id}>
-                    <line
-                      x1={n1.x}
-                      y1={n1.y}
-                      x2={n2.x}
-                      y2={n2.y}
-                      stroke={stroke}
-                      strokeWidth={isFailed ? 3 : 2.5}
-                      strokeDasharray={dash}
-                      strokeOpacity={0.88}
-                    />
-                    <circle
-                      cx={midX}
-                      cy={midY}
-                      r={5}
-                      fill={isFailed ? '#F43F5E' : '#10B981'}
-                      stroke="#040814"
-                      strokeWidth={1.5}
-                    />
-                    {isRfLink && rfEval && (
-                      <g transform={`translate(${midX}, ${midY - 14})`}>
-                        <rect
-                          x={-52}
-                          y={-10}
-                          width={104}
-                          height={18}
-                          rx={6}
-                          fill="#050A18"
-                          stroke={rfEval.ok ? '#22D3EE' : '#F43F5E'}
-                          strokeWidth={1}
+                    return (
+                      <g key={link.id}>
+                        {link.mediaType === 'wireless' && (
+                          <path
+                            d={geom.d}
+                            fill="none"
+                            stroke={isFailed ? '#F43F5E' : '#22D3EE'}
+                            strokeWidth={18}
+                            strokeOpacity={0.1}
+                            strokeLinecap="round"
+                          />
+                        )}
+                        {isLinkSelected && (
+                          <path
+                            d={geom.d}
+                            fill="none"
+                            stroke="#FACC15"
+                            strokeWidth={6}
+                            strokeOpacity={0.45}
+                          />
+                        )}
+                        <path
+                          d={geom.d}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={isFailed ? 3 : 2.6}
+                          strokeDasharray={dash}
+                          strokeOpacity={0.92}
+                          strokeLinecap="round"
                         />
-                        <text
-                          textAnchor="middle"
-                          y={2}
-                          fill={rfEval.ok ? '#67E8F9' : '#FDA4AF'}
-                          fontSize="9"
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                        >
-                          {rfEval.ok
-                            ? `${rfEval.signalDbm}dBm · ${rfEval.ccqPercent}%`
-                            : 'RF MISMATCH'}
-                        </text>
+                        <path
+                          d={geom.d}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={16}
+                          className="pointer-events-auto cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedLinkId(link.id);
+                          }}
+                        />
+                        <circle
+                          cx={geom.midX}
+                          cy={geom.midY}
+                          r={5}
+                          fill={isFailed ? '#F43F5E' : '#10B981'}
+                          stroke="#040814"
+                          strokeWidth={1.5}
+                        />
+                        {isRfLink && rfEval && (
+                          <g transform={`translate(${geom.midX}, ${geom.midY - 15})`}>
+                            <rect
+                              x={-54}
+                              y={-10}
+                              width={108}
+                              height={18}
+                              rx={6}
+                              fill="#050A18"
+                              stroke={rfEval.ok ? '#22D3EE' : '#F43F5E'}
+                              strokeWidth={1}
+                            />
+                            <text
+                              textAnchor="middle"
+                              y={2}
+                              fill={rfEval.ok ? '#67E8F9' : '#FDA4AF'}
+                              fontSize="9"
+                              fontFamily="monospace"
+                              fontWeight="bold"
+                            >
+                              {rfEval.ok
+                                ? `${rfEval.signalDbm}dBm · ${rfEval.ccqPercent}%`
+                                : 'RF MISMATCH'}
+                            </text>
+                          </g>
+                        )}
                       </g>
-                    )}
-                  </g>
-                );
-              })}
+                    );
+                  })}
 
-              {/* Animated Live Packet Dots */}
-              {animating &&
-                simResult?.animatedFlows.map((flow, flowIdx) => {
-                  const pts = flow.nodeIds
-                    .map((nid) => topology.nodes.find((n) => n.id === nid))
-                    .filter(Boolean) as LabNode[];
-                  if (pts.length < 2) return null;
-                  const pathD = pts
-                    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-                    .join(' ');
-                  const color = flow.status === 'ok' ? '#10B981' : '#F43F5E';
+                  {/* Animated Live Packet Dots Following Curved Cables */}
+                  {animating &&
+                    simResult?.animatedFlows.map((flow, flowIdx) => {
+                      const pts = flow.nodeIds
+                        .map((nid) => topology.nodes.find((n) => n.id === nid))
+                        .filter(Boolean) as LabNode[];
+                      if (pts.length < 2) return null;
+                      const pathD = pts
+                        .map((p, idx) => {
+                          if (idx === 0) return `M ${p.x} ${p.y}`;
+                          const prevPt = pts[idx - 1];
+                          return buildCurvedCableGeometry(prevPt.x, prevPt.y, p.x, p.y).seg;
+                        })
+                        .join(' ');
+                      const color = flow.status === 'ok' ? '#10B981' : '#F43F5E';
+
+                      return (
+                        <g key={flow.id}>
+                          <path
+                            d={pathD}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={4}
+                            strokeOpacity={0.22}
+                          />
+                          <circle r={5.5} fill={color} stroke="#FFFFFF" strokeWidth={1.5}>
+                            <animateMotion
+                              dur={`${1.8 + flowIdx * 0.25}s`}
+                              repeatCount="indefinite"
+                              path={pathD}
+                            />
+                          </circle>
+                        </g>
+                      );
+                    })}
+                </svg>
+
+                {/* Draggable Device Nodes with Live Per-Port LEDs */}
+                {topology.nodes.map((node) => {
+                  const isSelected = selectedNodeId === node.id;
+                  const isWireStart = wireSource?.nodeId === node.id;
+                  const isFaultNode = simResult?.failedNodeId === node.id;
+                  const attachedLinks = topology.links.filter(
+                    (l) => l.fromNodeId === node.id || l.toNodeId === node.id
+                  );
+                  const hasBrokenLink = attachedLinks.some((l) => !linkHealthMap.get(l.id)?.ok);
+                  const portList = Object.values(node.config.ports);
 
                   return (
-                    <g key={flow.id}>
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke={color}
-                        strokeWidth={4}
-                        strokeOpacity={0.22}
-                      />
-                      <circle r={5.5} fill={color} stroke="#FFFFFF" strokeWidth={1.5}>
-                        <animateMotion
-                          dur={`${1.8 + flowIdx * 0.25}s`}
-                          repeatCount="indefinite"
-                          path={pathD}
-                        />
-                      </circle>
-                    </g>
+                    <div
+                      key={node.id}
+                      data-testid={`lab-node-${node.id}`}
+                      onPointerDown={(e) => handlePointerDownNode(e, node)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNodeWireClick(node);
+                      }}
+                      onDoubleClick={() => openProgrammerModalFor(node.id)}
+                      style={{
+                        left: `${node.x}px`,
+                        top: `${node.y}px`,
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className={`absolute w-44 rounded-xl border p-2.5 shadow-lg transition touch-none cursor-grab active:cursor-grabbing ${
+                        isFaultNode || hasBrokenLink
+                          ? 'border-rose-500 bg-rose-950/85'
+                          : isWireStart
+                          ? 'border-emerald-400 bg-emerald-950/80 ring-2 ring-emerald-400/50'
+                          : isSelected
+                          ? 'border-cyan-400 bg-[#0D1A36] ring-2 ring-cyan-400/40'
+                          : 'border-slate-700/90 bg-[#0B142B]/95 hover:border-cyan-400/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {getDeviceIcon(node.kind)}
+                          <span className="truncate text-[11px] font-extrabold text-white">
+                            {node.config.hostname}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProgrammerModalFor(node.id);
+                            }}
+                            title={isAr ? 'برمجة الجهاز كاملة' : 'Open Full Programmer'}
+                            className="rounded p-0.5 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                          >
+                            <Maximize2 className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeNode(node.id);
+                            }}
+                            title={isAr ? 'حذف الجهاز' : 'Delete Device'}
+                            className="rounded p-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-slate-300 tabular-nums">
+                        <span className="truncate">
+                          {node.kind === 'isp_wan'
+                            ? `${node.config.wanConfig.speedMbps} Mbps`
+                            : node.kind === 'dish_ap' || node.kind === 'dish_sta'
+                            ? `${node.config.wirelessConfig.mode === 'ap_ptp' ? 'AP' : 'STA'} · ${node.config.wirelessConfig.frequencyMhz}MHz`
+                            : node.kind === 'huawei_olt'
+                            ? `+${node.config.oltConfig.txDbm}dBm V${node.config.oltConfig.serviceVlan}`
+                            : node.kind === 'fat_box'
+                            ? `${node.config.fatConfig.splitRatio} (-${node.config.fatConfig.insertionLossDb}dB)`
+                            : node.kind === 'onu'
+                            ? `V${node.config.onuConfig.vlanId}`
+                            : node.kind === 'cpe'
+                            ? node.config.cpeConfig.mode.toUpperCase()
+                            : node.config.natMasquerade
+                            ? 'NAT ON'
+                            : 'NO NAT'}
+                        </span>
+                        <span className={hasBrokenLink || isFaultNode ? 'text-rose-300' : 'text-emerald-300'}>
+                          {hasBrokenLink || isFaultNode ? '🔴' : '🟢'}
+                        </span>
+                      </div>
+
+                      {/* Interactive Per-Port LED Badges for 1-Tap Port-to-Port Cabling */}
+                      {portList.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1 border-t border-slate-800/80 pt-1.5">
+                          {portList.slice(0, 4).map((p) => {
+                            const portLink = attachedLinks.find(
+                              (l) =>
+                                (l.fromNodeId === node.id && l.fromPortId === p.id) ||
+                                (l.toNodeId === node.id && l.toPortId === p.id)
+                            );
+                            const portUp =
+                              p.enabled && (!portLink || Boolean(linkHealthMap.get(portLink.id)?.ok));
+                            const isWireSourcePort =
+                              wireSource?.nodeId === node.id && wireSource?.portId === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={(e) => handlePortWireClick(e, node, p.id)}
+                                title={`${p.label} (${p.ip || p.media})`}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold transition cursor-pointer ${
+                                  isWireSourcePort
+                                    ? 'bg-emerald-400 text-slate-950 ring-1 ring-white'
+                                    : portUp
+                                    ? 'bg-slate-900/90 text-slate-200 border border-slate-700 hover:border-cyan-400'
+                                    : 'bg-rose-950/80 text-rose-200 border border-rose-500/50'
+                                }`}
+                              >
+                                <span>{portUp ? '🟢' : '🔴'}</span>
+                                <span>{p.id}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
-            </svg>
-
-            {/* Draggable Device Nodes */}
-            {topology.nodes.map((node) => {
-              const isSelected = selectedNodeId === node.id;
-              const isWireStart = wireSource?.nodeId === node.id;
-              const isFaultNode = simResult?.failedNodeId === node.id;
-              const attachedLinks = topology.links.filter(
-                (l) => l.fromNodeId === node.id || l.toNodeId === node.id
-              );
-              const hasBrokenLink = attachedLinks.some((l) => !linkHealthMap.get(l.id)?.ok);
-
-              return (
-                <div
-                  key={node.id}
-                  data-testid={`lab-node-${node.id}`}
-                  onPointerDown={(e) => handlePointerDownNode(e, node)}
-                  onClick={() => handleNodeWireClick(node)}
-                  onDoubleClick={() => openProgrammerModalFor(node.id)}
-                  style={{
-                    left: `${node.x}px`,
-                    top: `${node.y}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className={`absolute w-38 rounded-xl border p-2.5 shadow-lg transition cursor-grab active:cursor-grabbing ${
-                    isFaultNode || hasBrokenLink
-                      ? 'border-rose-500 bg-rose-950/85'
-                      : isWireStart
-                      ? 'border-emerald-400 bg-emerald-950/80 ring-2 ring-emerald-400/50'
-                      : isSelected
-                      ? 'border-cyan-400 bg-[#0D1A36] ring-2 ring-cyan-400/40'
-                      : 'border-slate-700/90 bg-[#0B142B]/95 hover:border-cyan-400/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {getDeviceIcon(node.kind)}
-                      <span className="truncate text-[11px] font-extrabold text-white">
-                        {node.config.hostname}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openProgrammerModalFor(node.id);
-                        }}
-                        title={isAr ? 'برمجة الجهاز كاملة' : 'Open Full Programmer'}
-                        className="rounded p-0.5 text-slate-400 hover:text-cyan-300 cursor-pointer"
-                      >
-                        <Maximize2 className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeNode(node.id);
-                        }}
-                        title={isAr ? 'حذف الجهاز' : 'Delete Device'}
-                        className="rounded p-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-300 tabular-nums">
-                    <span className="truncate" dir="ltr">
-                      {node.kind === 'isp_wan'
-                        ? `${node.config.wanConfig.speedMbps} Mbps`
-                        : node.kind === 'dish_ap' || node.kind === 'dish_sta'
-                        ? `${node.config.wirelessConfig.frequencyMhz}MHz`
-                        : node.kind === 'huawei_olt'
-                        ? `+${node.config.oltConfig.txDbm}dBm V${node.config.oltConfig.serviceVlan}`
-                        : node.kind === 'fat_box'
-                        ? `${node.config.fatConfig.splitRatio} (-${node.config.fatConfig.insertionLossDb}dB)`
-                        : node.kind === 'onu'
-                        ? `V${node.config.onuConfig.vlanId}`
-                        : node.kind === 'cpe'
-                        ? node.config.cpeConfig.mode.toUpperCase()
-                        : node.config.natMasquerade
-                        ? 'NAT ON'
-                        : 'NO NAT'}
-                    </span>
-                    <span className={hasBrokenLink || isFaultNode ? 'text-rose-300' : 'text-emerald-300'}>
-                      {hasBrokenLink || isFaultNode ? '🔴' : '🟢'}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+              </div>
+            </div>
           </div>
 
           {/* Connected Links Status Footer */}
@@ -1069,6 +1271,27 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                         <span>{isAr ? 'إعدادات البث اللاسلكي RF' : 'Wireless RF Settings'}</span>
                       </p>
                       <div className="grid grid-cols-2 gap-2">
+                        <div className="col-span-2">
+                          <label className="mb-1 block text-[10px] text-slate-400">
+                            {isAr ? 'وضع التشغيل (Mode)' : 'Radio Mode'}
+                          </label>
+                          <select
+                            value={selectedNode.config.wirelessConfig.mode}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                wirelessConfig: {
+                                  ...c.wirelessConfig,
+                                  mode: e.target.value as 'ap_ptp' | 'station_ptp',
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1 font-mono text-xs text-cyan-200"
+                          >
+                            <option value="ap_ptp">AP Bridge PtP (Sender)</option>
+                            <option value="station_ptp">Station PtP (Receiver)</option>
+                          </select>
+                        </div>
                         <div>
                           <label className="mb-1 block text-[10px] text-slate-400">SSID</label>
                           <input
@@ -1153,26 +1376,48 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                   {/* ISP WAN Specific */}
                   {selectedNode.kind === 'isp_wan' && (
                     <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-2.5">
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">
-                          {isAr ? 'سرعة الخط (Mbps)' : 'Line Bandwidth (Mbps)'}
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={10000}
-                          value={selectedNode.config.wanConfig.speedMbps}
-                          onChange={(e) =>
-                            updateNodeConfig(selectedNode.id, (c) => ({
-                              ...c,
-                              wanConfig: {
-                                ...c.wanConfig,
-                                speedMbps: Math.max(1, Number(e.target.value) || 20),
-                              },
-                            }))
-                          }
-                          className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-3 py-1.5 font-mono text-xs text-cyan-300 tabular-nums"
-                        />
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">
+                            {isAr ? 'سرعة الخط (Mbps)' : 'Bandwidth (Mbps)'}
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000}
+                            value={selectedNode.config.wanConfig.speedMbps}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                wanConfig: {
+                                  ...c.wanConfig,
+                                  speedMbps: Math.max(1, Number(e.target.value) || 20),
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-3 py-1.5 font-mono text-xs text-cyan-300 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">
+                            {isAr ? 'بوابة ISP' : 'WAN Gateway'}
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={selectedNode.config.wanConfig.gatewayIp}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                wanConfig: {
+                                  ...c.wanConfig,
+                                  gatewayIp: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
                       </div>
                       <label className="flex items-center gap-2 font-bold text-slate-200 cursor-pointer">
                         <input
@@ -1275,6 +1520,44 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                             <option value="failover">Failover Backup Only</option>
                           </select>
                         )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 border-t border-slate-800/80 pt-2">
+                        <div>
+                          <label className="mb-1 block text-[10px] text-slate-400">DNS Servers</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={(selectedNode.config.dnsServers || []).join(', ')}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                dnsServers: e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean),
+                              }))
+                            }
+                            placeholder="8.8.8.8, 1.1.1.1"
+                            className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-2 py-1 font-mono text-[11px] text-cyan-200"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[10px] text-slate-400">DHCP Pool</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={selectedNode.config.dhcpPool}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                dhcpPool: e.target.value,
+                              }))
+                            }
+                            placeholder="192.168.88.10-254"
+                            className="w-full rounded-lg border border-slate-700 bg-[#050A18] px-2 py-1 font-mono text-[11px] text-white"
+                          />
+                        </div>
                       </div>
 
                       <div className="border-t border-slate-800/80 pt-2 space-y-2">
@@ -1648,7 +1931,14 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                           : 'Type a command e.g. /export or show running-config'}
                       </span>
                     ) : (
-                      selectedNode.config.cliHistory.map((line, i) => <div key={i}>{line}</div>)
+                      selectedNode.config.cliHistory.map((line, i) => (
+                        <div
+                          key={i}
+                          className={isCliErrorLine(line) ? 'text-rose-400 font-bold' : ''}
+                        >
+                          {line}
+                        </div>
+                      ))
                     )}
                   </div>
 
@@ -1745,21 +2035,66 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                 <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
                   {modalTab === 'ports' && (
                     <div className="space-y-4">
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-300">
-                          {isAr ? 'اسم الجهاز (System Identity / Hostname)' : 'System Identity / Hostname'}
-                        </label>
-                        <input
-                          type="text"
-                          value={selectedNode.config.hostname}
-                          onChange={(e) =>
-                            updateNodeConfig(selectedNode.id, (c) => ({
-                              ...c,
-                              hostname: e.target.value,
-                            }))
-                          }
-                          className="w-full max-w-md rounded-xl border border-slate-700 bg-[#050A18] px-3.5 py-2 text-xs text-white"
-                        />
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-slate-300">
+                            {isAr ? 'اسم الجهاز (Hostname)' : 'System Hostname'}
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedNode.config.hostname}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, (c) => ({
+                                ...c,
+                                hostname: e.target.value,
+                              }))
+                            }
+                            className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3.5 py-2 text-xs text-white"
+                          />
+                        </div>
+                        {isRouterKind(selectedNode.kind) && (
+                          <>
+                            <div>
+                              <label className="mb-1 block text-xs font-bold text-slate-300">
+                                DNS Servers
+                              </label>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={(selectedNode.config.dnsServers || []).join(', ')}
+                                onChange={(e) =>
+                                  updateNodeConfig(selectedNode.id, (c) => ({
+                                    ...c,
+                                    dnsServers: e.target.value
+                                      .split(',')
+                                      .map((s) => s.trim())
+                                      .filter(Boolean),
+                                  }))
+                                }
+                                placeholder="8.8.8.8, 1.1.1.1"
+                                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3.5 py-2 font-mono text-xs text-cyan-200"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-xs font-bold text-slate-300">
+                                DHCP Pool Range
+                              </label>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={selectedNode.config.dhcpPool}
+                                onChange={(e) =>
+                                  updateNodeConfig(selectedNode.id, (c) => ({
+                                    ...c,
+                                    dhcpPool: e.target.value,
+                                  }))
+                                }
+                                placeholder="192.168.88.10-192.168.88.254"
+                                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3.5 py-2 font-mono text-xs text-white"
+                              />
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1960,6 +2295,27 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                             <span>{isAr ? 'برمجة البث اللاسلكي (Ubiquiti airOS / PtP RF)' : 'Wireless RF Radio Studio'}</span>
                           </h5>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="mb-1 block text-[11px] text-slate-400">
+                                {isAr ? 'وضع البث (Radio Mode)' : 'Radio Mode'}
+                              </label>
+                              <select
+                                value={selectedNode.config.wirelessConfig.mode}
+                                onChange={(e) =>
+                                  updateNodeConfig(selectedNode.id, (c) => ({
+                                    ...c,
+                                    wirelessConfig: {
+                                      ...c.wirelessConfig,
+                                      mode: e.target.value as 'ap_ptp' | 'station_ptp',
+                                    },
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-cyan-200"
+                              >
+                                <option value="ap_ptp">AP Bridge PtP (Sender)</option>
+                                <option value="station_ptp">Station PtP (Receiver)</option>
+                              </select>
+                            </div>
                             <div>
                               <label className="mb-1 block text-[11px] text-slate-400">SSID</label>
                               <input
@@ -2219,7 +2575,14 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
                               : 'Type any command e.g. help, /export, show ip route, or ping 8.8.8.8'}
                           </span>
                         ) : (
-                          selectedNode.config.cliHistory.map((line, i) => <div key={i}>{line}</div>)
+                          selectedNode.config.cliHistory.map((line, i) => (
+                            <div
+                              key={i}
+                              className={isCliErrorLine(line) ? 'text-rose-400 font-bold' : ''}
+                            >
+                              {line}
+                            </div>
+                          ))
                         )}
                       </div>
                       <form onSubmit={handleRunCli} className="flex gap-2">

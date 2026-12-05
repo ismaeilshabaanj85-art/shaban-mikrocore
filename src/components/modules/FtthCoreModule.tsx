@@ -72,6 +72,8 @@ interface FtthCoreModuleProps {
   activeRouter: RouterProfile;
   tenantUuid: string;
   initialTab?: FtthTab;
+  forcedTab?: FtthTab;
+  hideHeader?: boolean;
   onTabChange?: (tab: FtthTab) => void;
   onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
@@ -173,11 +175,15 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   activeRouter,
   tenantUuid,
   initialTab,
+  forcedTab,
+  hideHeader = false,
   onTabChange,
   onSaveToVault,
 }) => {
   const isAr = lang === 'ar';
-  const [activeTab, setActiveTabState] = useState<FtthTab>(initialTab || 'olt_connect');
+  const [activeTab, setActiveTabState] = useState<FtthTab>(
+    forcedTab || initialTab || 'olt_connect'
+  );
   const setActiveTab = useCallback(
     (next: FtthTab) => {
       setActiveTabState(next);
@@ -187,10 +193,13 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   );
 
   useEffect(() => {
-    if (initialTab) {
+    if (forcedTab) {
+      setActiveTabState(forcedTab);
+    } else if (initialTab) {
       setActiveTabState(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, forcedTab]);
+  const resolvedTab = forcedTab ?? activeTab;
   const [ftthData, setFtthData] = useState<FtthTenantData>({
     olts: {},
     pon_ports: {},
@@ -1195,74 +1204,76 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="noc-glass rounded-2xl p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/12 text-sky-300">
-              <Cable className="h-6 w-6" />
+      {!hideHeader && (
+        <div className="noc-glass rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/12 text-sky-300">
+                <Cable className="h-6 w-6" />
+              </div>
+              <div>
+                <h2 className="text-xl font-extrabold text-white">
+                  {isAr ? 'وحدة الألياف الضوئية (FTTH & OLT Pro)' : 'Enterprise FTTH & OLT Pro'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {isAr
+                    ? 'ربط أجهزة OLT (Huawei / ZTE / V-SOL / C-Data / FiberHome)، التفعيل الفوري، ورادار الأعطال الضوئية عبر Firebase RTDB.'
+                    : 'Unified OLT management (Huawei / ZTE / V-SOL / C-Data / FiberHome), 1-click ONT provisioning, and smart optical outage radar.'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-xl font-extrabold text-white">
-                {isAr ? 'وحدة الألياف الضوئية (FTTH & OLT Pro)' : 'Enterprise FTTH & OLT Pro'}
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {isAr
-                  ? 'ربط أجهزة OLT (Huawei / ZTE / V-SOL / C-Data / FiberHome)، التفعيل الفوري، ورادار الأعطال الضوئية عبر Firebase RTDB.'
-                  : 'Unified OLT management (Huawei / ZTE / V-SOL / C-Data / FiberHome), 1-click ONT provisioning, and smart optical outage radar.'}
-              </p>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              dir="ltr"
-              className="rounded-lg border border-slate-700/80 bg-[#060B19]/80 px-2.5 py-1.5 font-mono text-[11px] text-sky-300"
-            >
-              /ftth_data/{tenantUuid.slice(0, 10)}...
-            </span>
-            <button
-              type="button"
-              onClick={() => void loadFromFirebase()}
-              disabled={loadingCloud}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs font-bold text-slate-200 hover:border-sky-400/50 hover:text-sky-300 transition cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingCloud ? 'animate-spin' : ''}`} />
-              {isAr ? 'تحديث البيانات' : 'Refresh Cloud'}
-            </button>
-          </div>
-        </div>
-
-        {/* 5 Enterprise Tabs */}
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800/80 pt-4">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
-                  active
-                    ? 'bg-sky-400 text-slate-950 shadow-sm'
-                    : 'border border-slate-800 bg-[#060B19]/75 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                }`}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                dir="ltr"
+                className="rounded-lg border border-slate-700/80 bg-[#060B19]/80 px-2.5 py-1.5 font-mono text-[11px] text-sky-300"
               >
-                {tab.icon}
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                      active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
+                /ftth_data/{tenantUuid.slice(0, 10)}...
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadFromFirebase()}
+                disabled={loadingCloud}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs font-bold text-slate-200 hover:border-sky-400/50 hover:text-sky-300 transition cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingCloud ? 'animate-spin' : ''}`} />
+                {isAr ? 'تحديث البيانات' : 'Refresh Cloud'}
               </button>
-            );
-          })}
+            </div>
+          </div>
+
+          {/* 5 Enterprise Tabs */}
+          <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800/80 pt-4">
+            {tabs.map((tab) => {
+              const active = resolvedTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? 'bg-sky-400 text-slate-950 shadow-sm'
+                      : 'border border-slate-800 bg-[#060B19]/75 text-slate-300 hover:border-sky-500/40 hover:text-white'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                        active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {notice && (
         <div
@@ -1286,7 +1297,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           TAB 1: OLT MANAGEMENT & AUTO-DISCOVERY
          ========================================================= */}
-      {activeTab === 'olt_connect' && (
+      {resolvedTab === 'olt_connect' && (
         <div className="space-y-6">
           <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1651,7 +1662,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           TAB 2: FTTH SUBSCRIBERS & LIVE OPTICAL SIGNALS
          ========================================================= */}
-      {activeTab === 'subscribers' && (
+      {resolvedTab === 'subscribers' && (
         <div className="space-y-6">
           {/* Smart Outage Radar Banner */}
           <div className="noc-glass rounded-2xl p-5 space-y-4">
@@ -2487,7 +2498,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           TAB 3: FAT DISTRIBUTION BOXES (علب التوزيع)
          ========================================================= */}
-      {activeTab === 'fat_boxes' && (
+      {resolvedTab === 'fat_boxes' && (
         <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -2821,7 +2832,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           TAB 4: FIELD MAINTENANCE TICKETS (تذاكر الصيانة الميدانية)
          ========================================================= */}
-      {activeTab === 'field_tickets' && (
+      {resolvedTab === 'field_tickets' && (
         <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-5">
           <div>
             <h3 className="text-base font-extrabold text-white flex items-center gap-2">
@@ -3109,7 +3120,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           TAB 5: FTTH OPTICAL LOSS & SPLITTER BUDGET
          ========================================================= */}
-      {activeTab === 'optical_budget' && (
+      {resolvedTab === 'optical_budget' && (
         <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-5">
           <div>
             <h3 className="text-base font-extrabold text-white flex items-center gap-2">
@@ -3302,7 +3313,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
         </div>
       )}
 
-      {activeTab === 'visual_lab' && (
+      {resolvedTab === 'visual_lab' && (
         <VisualNetworkLab
           lang={lang}
           vendor="huawei_zte"

@@ -20,6 +20,7 @@ import {
   verifySaltedSha256,
 } from './security';
 import {
+  canAccessPermissionsPanel,
   filterDelegatablePermissions,
   getFirstAuthorizedModule,
   intersectHierarchicalPermissions,
@@ -160,5 +161,33 @@ test('Multi-Vendor RBAC and 2-tier hierarchical delegation strip unlicensed pare
   const delegated = filterDelegatablePermissions(['radius', 'pfsense'], ['radius', 'pfsense', 'ubiquiti', 'cisco']);
   assert.deepEqual(delegated, ['radius', 'pfsense']);
 });
+
+test('Permissions panel visibility is restricted exclusively to Super Admin and Master Distributors', () => {
+  const admin = { role: 'superadmin' as const, accountType: 'standard' as const };
+  const masterDistributor = { role: 'customer' as const, accountType: 'reseller' as const };
+  const regularCustomer = { role: 'customer' as const, accountType: 'standard' as const };
+  const subDistributor = {
+    role: 'customer' as const,
+    accountType: 'sub_reseller' as const,
+    branchId: 'branch_01',
+  };
+
+  assert.equal(canAccessPermissionsPanel(admin), true);
+  assert.equal(isModuleAuthorized(admin, 'rbac_center'), true);
+  assert.equal(isModuleAuthorized(admin, 'admin'), true);
+
+  assert.equal(canAccessPermissionsPanel(masterDistributor), true);
+  assert.equal(isModuleAuthorized(masterDistributor, 'rbac_center'), true);
+  assert.equal(isModuleAuthorized(masterDistributor, 'admin'), false);
+
+  assert.equal(canAccessPermissionsPanel(regularCustomer), false);
+  assert.equal(isModuleAuthorized(regularCustomer, 'rbac_center'), false);
+  assert.equal(isModuleAuthorized(regularCustomer, 'admin'), false);
+
+  assert.equal(canAccessPermissionsPanel(subDistributor), false);
+  assert.equal(isModuleAuthorized(subDistributor, 'rbac_center'), false);
+  assert.equal(isModuleAuthorized(subDistributor, 'admin'), false);
+});
+
 
 
