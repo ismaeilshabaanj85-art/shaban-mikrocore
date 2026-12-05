@@ -556,12 +556,14 @@ export interface RadiusPlan {
 export type RadiusSpeedPlan = RadiusPlan;
 
 export type RadiusVoucherStatus = 'new' | 'active' | 'expired' | 'blocked';
+export type RadiusVoucherMode = 'qr_only' | 'pin_only' | 'user_pass';
 
 export interface RadiusVoucher {
   id: string;
   code: string;
   password: string;
   usernameOnly: boolean;
+  voucherMode?: RadiusVoucherMode;
   planId: string;
   planName: string;
   serviceMode: RadiusServiceMode;
@@ -784,7 +786,7 @@ export interface IsmaeilLbConfig {
 
 export type FtthOltVendor = 'Huawei' | 'ZTE' | 'V-SOL' | 'C-Data' | 'FiberHome';
 export type FtthOpticalStatus = 'online' | 'warning' | 'dying_gasp' | 'los' | 'offline';
-export type FtthSplitterRatio = '1:8' | '1:16' | '1:32';
+export type FtthSplitterRatio = '1:4' | '1:8' | '1:16' | '1:32' | '1:64';
 
 export interface FtthOltDevice {
   id: string;

@@ -79,13 +79,13 @@ import { createInitialSandboxState } from './engine/sandboxEngine';
 import { normalizeRouterPublicInfo } from './engine/enterpriseToolsEngine';
 import { LoginGate } from './components/LoginGate';
 import { TopBar } from './components/TopBar';
-import { SidebarNav } from './components/SidebarNav';
+import { SidebarNav, SidebarNavigationTarget } from './components/SidebarNav';
 import { BackupVaultModal } from './components/BackupVaultModal';
 import { OfflineIndicator } from './components/PWAStatus';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { FloatingAssistant } from './components/FloatingAssistant';
 import { ServerConnectionModule } from './components/modules/ServerConnectionModule';
-import { LiveNocDashboard } from './components/modules/LiveNocDashboard';
+import { LiveNocDashboard, NocTab } from './components/modules/LiveNocDashboard';
 import { ZeroTouchWizardModule } from './components/modules/ZeroTouchWizardModule';
 import { CloudRadiusModule } from './components/modules/CloudRadiusModule';
 import { PccStarlinkSecurityModule } from './components/modules/PccStarlinkSecurityModule';
@@ -104,7 +104,7 @@ import {
 import { LiveTopologyModule } from './components/modules/LiveTopologyModule';
 import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
 import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
-import { FtthCoreModule } from './components/modules/FtthCoreModule';
+import { FtthCoreModule, FtthTab } from './components/modules/FtthCoreModule';
 import { IspCalculatorModule } from './components/modules/IspCalculatorModule';
 import {
   getFirstAuthorizedModule,
@@ -156,6 +156,8 @@ export default function App() {
     if (!existing) return 'noc';
     return existing.role === 'superadmin' ? 'admin' : getFirstAuthorizedModule(existing);
   });
+  const [ftthTab, setFtthTab] = useState<FtthTab>('olt_connect');
+  const [nocTab, setNocTab] = useState<NocTab>('sessions');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -382,6 +384,12 @@ export default function App() {
   const handleChangeMode = (nextMode: AppMode) => {
     userForcedSandboxRef.current = nextMode === 'sandbox';
     setMode(nextMode);
+  };
+
+  const handleSelectNavTarget = (target: SidebarNavigationTarget) => {
+    if (target.ftthTab) setFtthTab(target.ftthTab);
+    if (target.nocTab) setNocTab(target.nocTab);
+    setActiveModule(target.moduleId);
   };
 
   const activeRouter = routers.find((r) => r.id === activeRouterId) || routers[0];
@@ -841,7 +849,10 @@ export default function App() {
         <SidebarNav
           lang={lang}
           activeModule={activeModule}
+          activeFtthTab={ftthTab}
+          activeNocTab={nocTab}
           onSelectModule={setActiveModule}
+          onSelectTarget={handleSelectNavTarget}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
           mobileOpen={mobileMenuOpen}
@@ -849,8 +860,8 @@ export default function App() {
           user={user}
         />
 
-        <main className="flex-1 min-w-0 p-5 sm:p-6 pb-24 overflow-x-hidden">
-          <div className="mx-auto max-w-6xl space-y-5">
+        <main className="flex-1 min-w-0 p-6 pb-24 overflow-x-hidden">
+          <div className="mx-auto max-w-6xl space-y-6">
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
                 role="status"
@@ -939,6 +950,8 @@ export default function App() {
                 liveInventory={liveInventory}
                 routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
                 nocAlerts={mode === 'live' ? nocAlerts : []}
+                initialTab={nocTab}
+                onTabChange={setNocTab}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
                 onQuickBackup={handleQuickBackup}
               />
@@ -1095,6 +1108,8 @@ export default function App() {
                 mode={mode}
                 activeRouter={activeRouter}
                 tenantUuid={user.tenantUuid}
+                initialTab={ftthTab}
+                onTabChange={setFtthTab}
                 onSaveToVault={handleSaveToVault}
               />
             )}

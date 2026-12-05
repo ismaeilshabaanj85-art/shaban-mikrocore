@@ -11,6 +11,7 @@ import {
   RadiusSetupState,
   RadiusTenantData,
   RadiusVoucher,
+  RadiusVoucherMode,
   RadiusVoucherStatus,
   RouterOSVersion,
   SystemRadiusSettings,
@@ -154,12 +155,104 @@ export function buildRadiusCoaKickScript(
   return `:do { /ip hotspot active remove [find user="${safeUser}"] } on-error={}`;
 }
 
+function isPrivateLanIpv4(ip: string): boolean {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+  if (nums[0] === 10) return true;
+  if (nums[0] === 192 && nums[1] === 168) return true;
+  if (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) return true;
+  return false;
+}
+
+function inferGatewayFromLanIp(ip: string): string | null {
+  const clean = ip.trim().split('/')[0];
+  if (!isPrivateLanIpv4(clean)) return null;
+  const parts = clean.split('.');
+  return `${parts[0]}.${parts[1]}.${parts[2]}.1`;
+}
+
+export interface DetectedHotspotHost {
+  host: string;
+  source: 'custom' | 'sessions' | 'gateway' | 'router' | 'fallback';
+}
+
+export function detectHotspotLoginHost(params: {
+  configuredDns?: string;
+  activeSessions?: Array<{ address?: string; type?: string }>;
+  ipTable?: Array<{ address?: string; source?: string }>;
+  routerHost?: string;
+}): DetectedHotspotHost {
+  const rawConfigured = (params.configuredDns || '').trim();
+  const isGenericDefault =
+    !rawConfigured ||
+    rawConfigured === 'login.mikrocore.net' ||
+    rawConfigured === 'hotspot.local';
+
+  if (!isGenericDefault) {
+    return {
+      host: rawConfigured.replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
+      source: 'custom',
+    };
+  }
+
+  // 1. Derive Hotspot gateway directly from live hotspot sessions if present
+  const hotspotSessions = (params.activeSessions || []).filter(
+    (s) => (s.type || '').toLowerCase() === 'hotspot' && Boolean(s.address)
+  );
+  for (const ses of hotspotSessions) {
+    const gw = inferGatewayFromLanIp(ses.address || '');
+    if (gw) return { host: gw, source: 'sessions' };
+  }
+
+  // 2. Check router IP table (prefer static/bridge/hotspot LAN subnet gateway)
+  for (const entry of params.ipTable || []) {
+    const cleanIp = (entry.address || '').trim().split('/')[0];
+    if (!cleanIp || cleanIp === '204.152.220.44') continue;
+    const gw = inferGatewayFromLanIp(cleanIp);
+    if (gw) return { host: gw, source: 'gateway' };
+  }
+
+  // 3. Check activeRouter.host if it's a private LAN IP or valid domain (excluding central VPS/sandbox placeholder)
+  const cleanRouterHost = (params.routerHost || '').trim().replace(/^https?:\/\//i, '');
+  if (
+    cleanRouterHost &&
+    cleanRouterHost !== '204.152.220.44' &&
+    cleanRouterHost !== '192.168.88.1'
+  ) {
+    return { host: cleanRouterHost, source: 'router' };
+  }
+  if (cleanRouterHost === '192.168.88.1') {
+    return { host: '192.168.88.1', source: 'router' };
+  }
+
+  // 4. Clean MikroTik standard fallback
+  return { host: 'hotspot.local', source: 'fallback' };
+}
+
+export function buildHotspotQrLoginUrl(
+  host: string,
+  username: string,
+  password: string
+): string {
+  const cleanHost =
+    (host || 'hotspot.local')
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/+$/, '') || 'hotspot.local';
+  return `http://${cleanHost}/login?username=${encodeURIComponent(
+    username
+  )}&password=${encodeURIComponent(password)}`;
+}
+
 export function generateRadiusVoucherBatch(params: {
   count: number;
   prefix: string;
   codeLength: number;
   charsetMode: 'numeric' | 'alphanumeric';
   usernameOnly: boolean;
+  voucherMode?: RadiusVoucherMode;
   plan: RadiusPlan;
   paymentType: 'cash' | 'debt';
   reseller?: RadiusReseller;
@@ -171,6 +264,10 @@ export function generateRadiusVoucherBatch(params: {
   const digits = '0123456789';
   const alpha = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   const pool = params.charsetMode === 'numeric' ? digits : alpha;
+
+  const effectiveMode: RadiusVoucherMode =
+    params.voucherMode ?? (params.usernameOnly ? 'pin_only' : 'user_pass');
+  const isPinOnly = effectiveMode === 'pin_only';
 
   const seen = new Set<string>(params.existingCodes || []);
   const out: RadiusVoucher[] = [];
@@ -190,12 +287,13 @@ export function generateRadiusVoucherBatch(params: {
     const code = `${cleanPrefix}${randomToken(safeLen)}`;
     if (seen.has(code)) continue;
     seen.add(code);
-    const password = params.usernameOnly ? code : randomToken(Math.max(4, safeLen - 1));
+    const password = isPinOnly ? code : randomToken(Math.max(4, safeLen - 1));
     out.push({
       id: generateUUID(),
       code,
       password,
-      usernameOnly: params.usernameOnly,
+      usernameOnly: isPinOnly,
+      voucherMode: effectiveMode,
       planId: params.plan.id,
       planName: params.plan.name,
       serviceMode: params.plan.serviceMode,

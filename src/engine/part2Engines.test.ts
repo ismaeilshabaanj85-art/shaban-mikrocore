@@ -20,6 +20,7 @@ import {
   calculateIspContentionCapacity,
   calculateWirelessLinkAndFresnel,
   classifyOpticalStatus,
+  diagnoseOnuSignalHealth,
   summarizeFtthOutageRadar,
 } from './ispEngineeringEngine';
 
@@ -336,4 +337,49 @@ test('Hybrid Cloud AI extracts CLI blocks, calls Gemini/Groq when configured, an
     globalThis.fetch = originalFetch;
   }
 });
+
+test('FTTH 1:64 optical power budget and Smart ONU Signal Health Monitor flag weak ONUs (< -26 dBm)', () => {
+  const split64 = calculateFtthOpticalLoss({
+    oltTxDbm: 5,
+    distanceKm: 5,
+    splitterRatio: '1:64',
+    secondarySplitterRatio: 'none',
+    spliceCount: 2,
+    connectorCount: 2,
+  });
+  // 5*0.35 (1.75) + 20.5 + 2*0.1 (0.2) + 2*0.35 (0.7) = 23.15 dB loss -> Rx = -18.15 dBm
+  assert.equal(split64.totalLossDb, 23.15);
+  assert.equal(split64.expectedRxDbm, -18.15);
+  assert.equal(split64.health, 'optimal');
+
+  const dualStage = calculateFtthOpticalLoss({
+    oltTxDbm: 4,
+    distanceKm: 10,
+    splitterRatio: '1:8',
+    secondarySplitterRatio: '1:16',
+    spliceCount: 4,
+    connectorCount: 4,
+  });
+  assert.equal(dualStage.expectedRxDbm < -24, true);
+
+  const healthy = diagnoseOnuSignalHealth(-19.5, 'online');
+  assert.equal(healthy.isWeakBelow26, false);
+  assert.equal(healthy.badgeAr, '🟢 متصل');
+
+  const weak = diagnoseOnuSignalHealth(-26.8);
+  assert.equal(weak.effectiveStatus, 'warning');
+  assert.equal(weak.isWeakBelow26, true);
+  assert.equal(weak.severity, 'weak_alert');
+  assert.equal(weak.badgeAr.includes('🟡'), true);
+  assert.equal(weak.hintAr.includes('الكونكتر'), true);
+
+  const los = diagnoseOnuSignalHealth(-38, 'los');
+  assert.equal(los.effectiveStatus, 'los');
+  assert.equal(los.badgeAr.includes('🔴'), true);
+
+  const dying = diagnoseOnuSignalHealth(-35, 'dying_gasp');
+  assert.equal(dying.effectiveStatus, 'dying_gasp');
+  assert.equal(dying.badgeAr.includes('🔴'), true);
+});
+
 

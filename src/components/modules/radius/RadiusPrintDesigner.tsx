@@ -8,7 +8,11 @@ import {
   RadiusPrintTemplate,
   RadiusVoucher,
 } from '../../../types/mikrocore';
-import { createDefaultRadiusCardDesign } from '../../../engine/radiusEngine';
+import {
+  buildHotspotQrLoginUrl,
+  createDefaultRadiusCardDesign,
+  DetectedHotspotHost,
+} from '../../../engine/radiusEngine';
 
 const VoucherQrSvg: React.FC<{ value: string; darkColor?: string; size?: number }> = ({
   value,
@@ -61,6 +65,8 @@ interface RadiusPrintDesignerProps {
   vouchers: RadiusVoucher[];
   design: RadiusCardDesignConfig;
   onUpdateDesign: (next: RadiusCardDesignConfig) => void;
+  autoHotspotHost?: string;
+  autoHotspotSource?: DetectedHotspotHost['source'];
 }
 
 export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
@@ -68,8 +74,11 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
   vouchers,
   design,
   onUpdateDesign,
+  autoHotspotHost,
+  autoHotspotSource = 'fallback',
 }) => {
   const [maxCards, setMaxCards] = useState<number>(24);
+  const [showAdvancedDns, setShowAdvancedDns] = useState(false);
   const [selectedOverlayKey, setSelectedOverlayKey] = useState<
     'creds' | 'speed' | 'validity' | 'price' | 'qr'
   >('creds');
@@ -113,12 +122,20 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
   };
 
   const isThermal = design.paperMode === 'thermal_58' || design.paperMode === 'thermal_80';
+  const isCustomDnsOverride =
+    Boolean(design.hotspotDns?.trim()) &&
+    design.hotspotDns.trim() !== 'login.mikrocore.net' &&
+    design.hotspotDns.trim() !== 'hotspot.local';
+  const effectiveHotspotHost = isCustomDnsOverride
+    ? design.hotspotDns.trim()
+    : autoHotspotHost || 'hotspot.local';
   const previewList = vouchers.slice(0, maxCards);
 
   const renderCard = (v: RadiusVoucher) => {
-    const qrPayload = `http://${design.hotspotDns || 'login.mikrocore.net'}/login?username=${encodeURIComponent(
-      v.code
-    )}&password=${encodeURIComponent(v.password)}`;
+    const voucherMode = v.voucherMode ?? (v.usernameOnly ? 'pin_only' : 'user_pass');
+    const isQrOnly = voucherMode === 'qr_only';
+    const isPinOnly = voucherMode === 'pin_only' || v.usernameOnly;
+    const qrPayload = buildHotspotQrLoginUrl(effectiveHotspotHost, v.code, v.password);
     const durationText = lang === 'ar' ? v.durationLabelAr : v.durationLabelEn;
     const compact = design.paperMode === 'a4_32';
 
@@ -136,22 +153,24 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
             color: design.textColor || '#FFFFFF',
           }}
         >
-          <div
-            className="absolute font-mono text-xs font-black tracking-wide drop-shadow"
-            style={{
-              left: `${design.positions.creds.x}%`,
-              top: `${design.positions.creds.y}%`,
-            }}
-            dir="ltr"
-          >
-            <div>{v.code}</div>
-            {!v.usernameOnly && (
-              <div className="text-[10px] opacity-90">PASS: {v.password}</div>
-            )}
-          </div>
+          {!isQrOnly && (
+            <div
+              className="absolute font-mono text-xs font-black tracking-wide drop-shadow tabular-nums"
+              style={{
+                left: `${design.positions.creds.x}%`,
+                top: `${design.positions.creds.y}%`,
+              }}
+              dir="ltr"
+            >
+              <div>{v.code}</div>
+              {!isPinOnly && (
+                <div className="text-[10px] opacity-90">PASS: {v.password}</div>
+              )}
+            </div>
+          )}
 
           <div
-            className="absolute font-mono text-[10px] font-bold drop-shadow"
+            className="absolute font-mono text-[10px] font-bold drop-shadow tabular-nums"
             style={{
               left: `${design.positions.speed.x}%`,
               top: `${design.positions.speed.y}%`,
@@ -173,7 +192,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
           </div>
 
           <div
-            className="absolute font-mono text-xs font-black drop-shadow"
+            className="absolute font-mono text-xs font-black drop-shadow tabular-nums"
             style={{
               left: `${design.positions.price.x}%`,
               top: `${design.positions.price.y}%`,
@@ -187,11 +206,11 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
           <div
             className="absolute"
             style={{
-              left: `${design.positions.qr.x}%`,
-              top: `${design.positions.qr.y}%`,
+              left: isQrOnly ? '36%' : `${design.positions.qr.x}%`,
+              top: isQrOnly ? '30%' : `${design.positions.qr.y}%`,
             }}
           >
-            <VoucherQrSvg value={qrPayload} size={46} darkColor="#050A18" />
+            <VoucherQrSvg value={qrPayload} size={isQrOnly ? 68 : 46} darkColor="#050A18" />
           </div>
         </div>
       );
@@ -201,29 +220,44 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
       return (
         <div
           key={v.id}
-          className="voucher-card-print rounded-lg border-2 border-dashed border-slate-800 bg-white p-3 text-slate-950 text-center font-mono"
+          className="voucher-card-print rounded-lg border-2 border-dashed border-slate-800 bg-white p-3.5 text-slate-950 text-center font-mono"
         >
           <p className="text-xs font-extrabold uppercase">{design.networkName}</p>
           <p className="text-[10px] text-slate-600">
             {v.planName} · {v.speedLabel}
           </p>
-          <div className="my-2 border-y border-dashed border-slate-400 py-1.5">
-            <p className="text-[10px] uppercase text-slate-500">
-              {v.usernameOnly ? 'VOUCHER CODE' : 'USER / PASS'}
-            </p>
-            <p className="text-base font-black tracking-widest" dir="ltr">
-              {v.code}
-            </p>
-            {!v.usernameOnly && (
-              <p className="text-[11px] font-bold" dir="ltr">
-                PASS: {v.password}
+          {isQrOnly ? (
+            <div className="my-2.5 border-y border-dashed border-slate-400 py-2.5 flex flex-col items-center gap-1.5">
+              <VoucherQrSvg
+                value={qrPayload}
+                size={design.paperMode === 'thermal_80' ? 104 : 88}
+                darkColor="#000000"
+              />
+              <p className="text-[11px] font-extrabold text-slate-900 font-sans">
+                {lang === 'ar' ? 'امسح الكيو آر للاتصال الفوري' : 'Scan QR for Instant Wi-Fi'}
               </p>
-            )}
-          </div>
-          <div className="flex items-center justify-center my-1.5">
-            <VoucherQrSvg value={qrPayload} size={60} darkColor="#000000" />
-          </div>
-          <p className="text-[10px] font-bold">
+            </div>
+          ) : (
+            <>
+              <div className="my-2 border-y border-dashed border-slate-400 py-1.5">
+                <p className="text-[10px] uppercase text-slate-500">
+                  {isPinOnly ? 'PIN / VOUCHER CODE' : 'USER / PASS'}
+                </p>
+                <p className="text-base font-black tracking-widest tabular-nums" dir="ltr">
+                  {v.code}
+                </p>
+                {!isPinOnly && (
+                  <p className="text-[11px] font-bold tabular-nums" dir="ltr">
+                    PASS: {v.password}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center justify-center my-1.5">
+                <VoucherQrSvg value={qrPayload} size={60} darkColor="#000000" />
+              </div>
+            </>
+          )}
+          <p className="text-[10px] font-bold tabular-nums">
             {durationText} · {v.price} {v.currency}
           </p>
           <p className="text-[9px] text-slate-600" dir="ltr">
@@ -252,22 +286,36 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
               {v.price} {v.currency}
             </span>
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="font-mono text-sm font-black tracking-wider text-white truncate" dir="ltr">
-                {v.code}
-              </p>
-              {!v.usernameOnly && (
-                <p className="font-mono text-[10px] text-amber-300 truncate" dir="ltr">
-                  PASS: {v.password}
+          {isQrOnly ? (
+            <div className="mt-2 flex items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-extrabold text-amber-200">
+                  {lang === 'ar' ? 'امسح QR للدخول' : 'Scan QR to Connect'}
                 </p>
-              )}
-              <p className="mt-1 text-[10px] text-amber-200/85 truncate">
-                {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
-              </p>
+                <p className="text-[10px] text-amber-200/85 truncate">
+                  {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
+                </p>
+              </div>
+              <VoucherQrSvg value={qrPayload} size={compact ? 58 : 70} darkColor="#141109" />
             </div>
-            <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#141109" />
-          </div>
+          ) : (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-mono text-sm font-black tracking-wider text-white truncate tabular-nums" dir="ltr">
+                  {v.code}
+                </p>
+                {!isPinOnly && (
+                  <p className="font-mono text-[10px] text-amber-300 truncate tabular-nums" dir="ltr">
+                    PASS: {v.password}
+                  </p>
+                )}
+                <p className="mt-1 text-[10px] text-amber-200/85 truncate">
+                  {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
+                </p>
+              </div>
+              <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#141109" />
+            </div>
+          )}
           <div className="mt-1.5 border-t border-amber-400/20 pt-1 flex items-center justify-between text-[9px] text-amber-200/70">
             <span>{lang === 'ar' ? 'الدعم' : 'Support'}</span>
             <span className="font-mono" dir="ltr">{design.supportPhone}</span>
@@ -286,25 +334,38 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
         >
           <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
             <span className="truncate text-xs font-extrabold text-slate-900">{design.networkName}</span>
-            <span className="font-mono text-xs font-black text-slate-900 shrink-0">
+            <span className="font-mono text-xs font-black text-slate-900 shrink-0 tabular-nums">
               {v.price} {v.currency}
             </span>
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold text-slate-500 truncate">{v.speedLabel}</p>
-              <p className="font-mono text-sm font-black text-slate-950 truncate" dir="ltr">
-                {v.code}
-              </p>
-              {!v.usernameOnly && (
-                <p className="font-mono text-[10px] text-slate-700 truncate" dir="ltr">
-                  PASS: {v.password}
+          {isQrOnly ? (
+            <div className="mt-2 flex items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[10px] font-semibold text-slate-500 truncate">{v.speedLabel}</p>
+                <p className="text-[11px] font-extrabold text-slate-900">
+                  {lang === 'ar' ? 'امسح QR للدخول' : 'Scan QR to Login'}
                 </p>
-              )}
-              <p className="mt-0.5 text-[10px] text-slate-600 truncate">{durationText}</p>
+                <p className="text-[10px] text-slate-600 truncate">{durationText}</p>
+              </div>
+              <VoucherQrSvg value={qrPayload} size={compact ? 58 : 70} darkColor="#0f172a" />
             </div>
-            <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#0f172a" />
-          </div>
+          ) : (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-slate-500 truncate">{v.speedLabel}</p>
+                <p className="font-mono text-sm font-black text-slate-950 truncate tabular-nums" dir="ltr">
+                  {v.code}
+                </p>
+                {!isPinOnly && (
+                  <p className="font-mono text-[10px] text-slate-700 truncate tabular-nums" dir="ltr">
+                    PASS: {v.password}
+                  </p>
+                )}
+                <p className="mt-0.5 text-[10px] text-slate-600 truncate">{durationText}</p>
+              </div>
+              <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#0f172a" />
+            </div>
+          )}
           <div className="mt-1.5 border-t border-slate-200 pt-1 flex items-center justify-between text-[9px] text-slate-500">
             <span>{lang === 'ar' ? 'الدعم' : 'Support'}</span>
             <span className="font-mono" dir="ltr">{design.supportPhone}</span>
@@ -332,22 +393,36 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
             {v.price} {v.currency}
           </span>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="font-mono text-sm font-black tracking-wider text-white truncate" dir="ltr">
-              {v.code}
-            </p>
-            {!v.usernameOnly && (
-              <p className="font-mono text-[10px] text-cyan-300 truncate" dir="ltr">
-                PASS: {v.password}
+        {isQrOnly ? (
+          <div className="mt-2 flex items-center justify-between gap-2.5">
+            <div className="min-w-0 space-y-1">
+              <p className="text-[11px] font-extrabold text-cyan-200">
+                {lang === 'ar' ? 'امسح QR للدخول الفوري' : 'Scan QR to Login'}
               </p>
-            )}
-            <p className="mt-0.5 text-[10px] text-slate-300 truncate">
-              {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
-            </p>
+              <p className="text-[10px] text-slate-300 truncate">
+                {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
+              </p>
+            </div>
+            <VoucherQrSvg value={qrPayload} size={compact ? 58 : 70} darkColor="#050A18" />
           </div>
-          <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#050A18" />
-        </div>
+        ) : (
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-mono text-sm font-black tracking-wider text-white truncate tabular-nums" dir="ltr">
+                {v.code}
+              </p>
+              {!isPinOnly && (
+                <p className="font-mono text-[10px] text-cyan-300 truncate tabular-nums" dir="ltr">
+                  PASS: {v.password}
+                </p>
+              )}
+              <p className="mt-0.5 text-[10px] text-slate-300 truncate">
+                {durationText} · {v.dataQuotaGb > 0 ? `${v.dataQuotaGb}GB` : '∞'}
+              </p>
+            </div>
+            <VoucherQrSvg value={qrPayload} size={compact ? 44 : 52} darkColor="#050A18" />
+          </div>
+        )}
         <div className="mt-1.5 border-t border-cyan-500/20 pt-1 flex items-center justify-between text-[9px] text-slate-400">
           <span>{lang === 'ar' ? 'الدعم الفني' : 'Support'}</span>
           <span className="font-mono text-cyan-200/90" dir="ltr">{design.supportPhone}</span>
@@ -358,7 +433,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="no-print noc-glass rounded-2xl p-5 space-y-4">
+      <div className="no-print noc-glass rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-white">
@@ -366,10 +441,10 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
                 ? 'مصمم البطاقات المخصص واستوديو الطباعة المزدوج (A4 + 58mm/80mm)'
                 : 'Custom Card Designer & Dual Print Studio (A4 + 58mm/80mm Thermal)'}
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-400 mt-0.5">
               {lang === 'ar'
-                ? 'اختر من 4 قوالب جاهزة أو ارفع صورة خلفية خاصة من جهازك واضبط إحداثيات النصوص والـ QR مباشرة.'
-                : 'Pick from 4 built-in templates or upload a custom card background image with live overlay positioning.'}
+                ? 'اختر من القوالب الجاهزة أو ارفع خلفية خاصة، مع توليد تلقائي لرابط بوابة الهوتسبوت داخل الـ QR.'
+                : 'Pick built-in templates or upload a custom card background with automatic Hotspot QR gateway detection.'}
             </p>
           </div>
 
@@ -377,7 +452,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
             type="button"
             disabled={vouchers.length === 0}
             onClick={() => window.print()}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-40 cursor-pointer"
+            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Printer className="h-4 w-4" />
             <span>
@@ -396,7 +471,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-slate-400">
               {lang === 'ar' ? 'اسم الشبكة' : 'Network Title'}
@@ -441,26 +516,60 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
               <option value="a4_32">
                 {lang === 'ar' ? 'صفحة A4 — 32 بطاقة (4×8)' : 'A4 Sheet — 32 Cards (4×8)'}
               </option>
+              <option value="thermal_80">
+                {lang === 'ar' ? 'حراري كاشير 80mm' : 'Thermal Receipt 80mm'}
+              </option>
               <option value="thermal_58">
                 {lang === 'ar' ? 'حراري بلوتوث 58mm' : 'Bluetooth Thermal 58mm'}
-              </option>
-              <option value="thermal_80">
-                {lang === 'ar' ? 'حراري بلوتوث 80mm' : 'Bluetooth Thermal 80mm'}
               </option>
             </select>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-semibold text-slate-400">
-              {lang === 'ar' ? 'DNS بوابة الدخول (QR)' : 'Hotspot Login DNS (QR)'}
-            </label>
-            <input
-              type="text"
-              value={design.hotspotDns}
-              onChange={(e) => onUpdateDesign({ ...design, hotspotDns: e.target.value })}
-              dir="ltr"
-              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
-            />
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-400">
+                {lang === 'ar' ? 'بوابة QR التلقائية' : 'Auto QR Login Host'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedDns((v) => !v)}
+                className="text-[10px] font-bold text-cyan-300 hover:underline cursor-pointer"
+              >
+                {showAdvancedDns
+                  ? lang === 'ar'
+                    ? 'إخفاء التخصيص'
+                    : 'Hide Override'
+                  : lang === 'ar'
+                  ? 'تخصيص يدوي'
+                  : 'Override'}
+              </button>
+            </div>
+            {showAdvancedDns ? (
+              <input
+                type="text"
+                value={isCustomDnsOverride ? design.hotspotDns : effectiveHotspotHost}
+                onChange={(e) => onUpdateDesign({ ...design, hotspotDns: e.target.value })}
+                placeholder="hotspot.local"
+                dir="ltr"
+                className="w-full rounded-xl border border-cyan-500/40 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
+              />
+            ) : (
+              <div
+                dir="ltr"
+                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200"
+              >
+                <span className="truncate">{effectiveHotspotHost}</span>
+                <span className="text-[10px] text-emerald-300 shrink-0 font-sans">
+                  {isCustomDnsOverride || autoHotspotSource === 'custom'
+                    ? lang === 'ar'
+                      ? 'مخصص'
+                      : 'Custom'
+                    : lang === 'ar'
+                    ? 'تلقائي'
+                    : 'Auto'}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

@@ -5,7 +5,7 @@ import {
 } from '../types/mikrocore';
 import { sanitizeCliToken } from '../utils/security';
 
-export type CalculatorSplitterRatio = '1:2' | '1:4' | '1:8' | '1:16' | '1:32';
+export type CalculatorSplitterRatio = '1:2' | '1:4' | '1:8' | '1:16' | '1:32' | '1:64';
 
 export const SPLITTER_INSERTION_LOSS_DB: Record<CalculatorSplitterRatio, number> = {
   '1:2': 3.6,
@@ -13,6 +13,7 @@ export const SPLITTER_INSERTION_LOSS_DB: Record<CalculatorSplitterRatio, number>
   '1:8': 10.5,
   '1:16': 13.8,
   '1:32': 17.2,
+  '1:64': 20.5,
 };
 
 export interface FtthOpticalLossInput {
@@ -227,6 +228,89 @@ export function classifyOpticalStatus(
   if (rxPowerDbm >= -24) return 'online';
   if (rxPowerDbm >= -27.99) return 'warning';
   return 'los';
+}
+
+export interface OnuSignalDiagnostics {
+  severity: 'healthy' | 'weak_alert' | 'critical';
+  isWeakBelow26: boolean;
+  effectiveStatus: FtthOpticalStatus;
+  badgeAr: string;
+  badgeEn: string;
+  hintAr: string;
+  hintEn: string;
+}
+
+export function diagnoseOnuSignalHealth(
+  rxPowerDbm: number | null,
+  explicitStatus?: FtthOpticalStatus
+): OnuSignalDiagnostics {
+  const effectiveStatus = classifyOpticalStatus(rxPowerDbm, explicitStatus);
+
+  if (effectiveStatus === 'dying_gasp') {
+    return {
+      severity: 'critical',
+      isWeakBelow26: false,
+      effectiveStatus,
+      badgeAr: '🔴 مقطوع (كهرباء)',
+      badgeEn: '🔴 Power Outage (Dying Gasp)',
+      hintAr:
+        'انقطاع كهرباء لدى المشترك (Dying Gasp) — تحقق من تغذية الراوتر/الـ ONT بالكهرباء أو البطارية قبل تحريك فريق صيانة.',
+      hintEn:
+        'Customer grid power loss (Dying Gasp) — verify ONT power adapter or UPS battery before dispatching fiber crew.',
+    };
+  }
+
+  if (effectiveStatus === 'los' || rxPowerDbm === null || !Number.isFinite(rxPowerDbm)) {
+    return {
+      severity: 'critical',
+      isWeakBelow26: true,
+      effectiveStatus: 'los',
+      badgeAr: '🔴 مقطوع (LOS)',
+      badgeEn: '🔴 Fiber Cut (LOS)',
+      hintAr:
+        'فقدان إشارة كامل أو قطع فايبر (LOS) — افحص سلك الدروب بجهاز الليزر/OTDR وتأكد من وصلة علبة التوزيع FAT واللحام.',
+      hintEn:
+        'Total signal loss (LOS) — inspect drop cable with VFL/OTDR, check FAT box port seating, and inspect splice.',
+    };
+  }
+
+  if (rxPowerDbm < -26) {
+    return {
+      severity: 'weak_alert',
+      isWeakBelow26: true,
+      effectiveStatus,
+      badgeAr: '🟡 تحذير (إشارة ضعيفة)',
+      badgeEn: '🟡 Warning (Weak Signal)',
+      hintAr:
+        'إشارة ضعيفة (< -26 dBm) — نظّف رأس الكونكتر (APC/UPC)، وتفقد عدم وجود انحناء حاد بالكابل (Bend Loss)، وراجع فقدان السبلتر أو أعد اللحام.',
+      hintEn:
+        'Weak signal (< -26 dBm) — clean APC/UPC connector ferrule, check for sharp fiber macro-bends, verify splitter attenuation, or re-splice.',
+    };
+  }
+
+  if (rxPowerDbm < -24) {
+    return {
+      severity: 'weak_alert',
+      isWeakBelow26: false,
+      effectiveStatus,
+      badgeAr: '🟡 تحذير (هامش منخفض)',
+      badgeEn: '🟡 Tight Optical Margin',
+      hintAr:
+        'الإشارة تقترب من الحد الأدنى (-24..-26 dBm) — افحص نظافة الوصلة وتجنب إضافة تفرعات سبلتر إضافية على هذا المسار.',
+      hintEn:
+        'Margin nearing threshold (-24..-26 dBm) — inspect connector cleanliness and avoid cascading extra splitters.',
+    };
+  }
+
+  return {
+    severity: 'healthy',
+    isWeakBelow26: false,
+    effectiveStatus: 'online',
+    badgeAr: '🟢 متصل',
+    badgeEn: '🟢 Connected',
+    hintAr: 'الإشارة الضوئية مثالية ومستقرة ضمن النطاق القياسي.',
+    hintEn: 'Optical signal is optimal and within nominal operating range.',
+  };
 }
 
 export function summarizeFtthOutageRadar(subscribers: FtthSubscriber[]): {

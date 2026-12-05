@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
+  buildHotspotQrLoginUrl,
   buildRadiusCoaKickScript,
   buildRadiusExportRows,
   buildRadiusLinkScript,
@@ -11,6 +12,7 @@ import {
   computePlanRateLimitString,
   computeRadiusKpis,
   createSeedRadiusTenantData,
+  detectHotspotLoginHost,
   generateRadiusVoucherBatch,
   getSubscriberLifecycleStatus,
   normalizeImportedCardRows,
@@ -281,4 +283,62 @@ test('normalizeImportedCardRows detects Arabic headers, falls back to first non-
   assert.equal(res.autoCreatedPlans[0].name, 'Ultra-20M');
   assert.equal(res.vouchers[0].planId, res.autoCreatedPlans[0].id);
   assert.equal(res.vouchers[1].planId, res.autoCreatedPlans[0].id);
+});
+
+test('Three-mode voucher generator (qr_only / pin_only / user_pass) and Hotspot host auto-detection work cleanly', () => {
+  const seed = createSeedRadiusTenantData('tenant-qr');
+  const plan = seed.plans[0];
+
+  const qrBatch = generateRadiusVoucherBatch({
+    count: 5,
+    prefix: 'QR-',
+    codeLength: 6,
+    charsetMode: 'alphanumeric',
+    usernameOnly: false,
+    voucherMode: 'qr_only',
+    plan,
+    paymentType: 'cash',
+  });
+  assert.equal(qrBatch.length, 5);
+  assert.equal(qrBatch[0].voucherMode, 'qr_only');
+  assert.equal(qrBatch[0].usernameOnly, false);
+  assert.notEqual(qrBatch[0].password, qrBatch[0].code);
+
+  const pinBatch = generateRadiusVoucherBatch({
+    count: 3,
+    prefix: 'PIN-',
+    codeLength: 6,
+    charsetMode: 'numeric',
+    usernameOnly: true,
+    voucherMode: 'pin_only',
+    plan,
+    paymentType: 'cash',
+  });
+  assert.equal(pinBatch[0].voucherMode, 'pin_only');
+  assert.equal(pinBatch[0].usernameOnly, true);
+  assert.equal(pinBatch[0].password, pinBatch[0].code);
+
+  // Hotspot host auto-detection priority
+  const detectedFromSessions = detectHotspotLoginHost({
+    activeSessions: [{ type: 'hotspot', address: '10.50.0.24' }],
+    routerHost: '192.168.88.1',
+  });
+  assert.equal(detectedFromSessions.host, '10.50.0.1');
+  assert.equal(detectedFromSessions.source, 'sessions');
+
+  const detectedFromIpTable = detectHotspotLoginHost({
+    ipTable: [{ address: '10.90.0.15', source: 'dhcp' }],
+  });
+  assert.equal(detectedFromIpTable.host, '10.90.0.1');
+  assert.equal(detectedFromIpTable.source, 'gateway');
+
+  const detectedFallback = detectHotspotLoginHost({});
+  assert.equal(detectedFallback.host, 'hotspot.local');
+  assert.equal(detectedFallback.source, 'fallback');
+
+  const qrUrl = buildHotspotQrLoginUrl(detectedFromSessions.host, qrBatch[0].code, qrBatch[0].password);
+  assert.equal(
+    qrUrl,
+    `http://10.50.0.1/login?username=${encodeURIComponent(qrBatch[0].code)}&password=${encodeURIComponent(qrBatch[0].password)}`
+  );
 });

@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  KeyRound,
   Ban,
   CheckCircle2,
   Printer,
+  QrCode,
   RotateCcw,
   Search,
   Ticket,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import {
   Language,
@@ -14,9 +17,11 @@ import {
   RadiusPlan,
   RadiusReseller,
   RadiusVoucher,
+  RadiusVoucherMode,
   RadiusVoucherStatus,
 } from '../../../types/mikrocore';
 import {
+  DetectedHotspotHost,
   formatRadiusDurationLabel,
   generateRadiusVoucherBatch,
 } from '../../../engine/radiusEngine';
@@ -40,6 +45,8 @@ interface RadiusVouchersTabProps {
   onUpdateTaggedVoucher?: (voucher: BranchTaggedVoucher) => void;
   onClearVisibleVouchers?: () => void;
   activeSessions?: RouterActiveSession[];
+  autoHotspotHost?: string;
+  autoHotspotSource?: DetectedHotspotHost['source'];
 }
 
 export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
@@ -56,6 +63,8 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   onUpdateTaggedVoucher,
   onClearVisibleVouchers,
   activeSessions = [],
+  autoHotspotHost,
+  autoHotspotSource,
 }) => {
   const availablePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'hotspot' || p.serviceMode === 'both'),
@@ -66,7 +75,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   const [subView, setSubView] = useState<'batch' | 'designer'>('batch');
   const [selectedPlanId, setSelectedPlanId] = useState<string>(selectablePlans[0]?.id || '');
   const [batchCount, setBatchCount] = useState(24);
-  const [usernameOnly, setUsernameOnly] = useState(true);
+  const [voucherMode, setVoucherMode] = useState<RadiusVoucherMode>('pin_only');
   const [charsetMode, setCharsetMode] = useState<'numeric' | 'alphanumeric'>('alphanumeric');
   const [codeLength, setCodeLength] = useState(6);
   const [prefix, setPrefix] = useState('MC-');
@@ -101,7 +110,8 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
       prefix,
       codeLength,
       charsetMode,
-      usernameOnly,
+      usernameOnly: voucherMode === 'pin_only',
+      voucherMode,
       plan: selectedPlan,
       paymentType,
       reseller: assignedReseller,
@@ -280,11 +290,13 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
           vouchers={vouchers}
           design={cardDesign}
           onUpdateDesign={onUpdateCardDesign}
+          autoHotspotHost={autoHotspotHost}
+          autoHotspotSource={autoHotspotSource}
         />
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {/* Batch Generator Form */}
-          <form onSubmit={handleGenerate} className="noc-glass rounded-2xl p-5 space-y-4">
+          <form onSubmit={handleGenerate} className="noc-glass rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
                 <Ticket className="h-4 w-4" />
@@ -347,22 +359,56 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
               </div>
 
               <div>
-                <label htmlFor="rv-mode" className="mb-1 block text-[11px] font-semibold text-slate-400">
-                  {lang === 'ar' ? 'نمط الدخول' : 'Credential Mode'}
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                  {lang === 'ar' ? 'نمط البطاقة والدخول' : 'Voucher Mode'}
                 </label>
-                <select
-                  id="rv-mode"
-                  value={usernameOnly ? 'user_only' : 'user_pass'}
-                  onChange={(e) => setUsernameOnly(e.target.value === 'user_only')}
-                  className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white"
+                <div
+                  role="radiogroup"
+                  aria-label={lang === 'ar' ? 'نمط البطاقة' : 'Voucher Mode'}
+                  className="grid grid-cols-3 gap-1 rounded-xl border border-slate-700 bg-[#050A18]/85 p-1"
                 >
-                  <option value="user_only">
-                    {lang === 'ar' ? 'اسم مستخدم فقط (Username Only)' : 'Username Only'}
-                  </option>
-                  <option value="user_pass">
-                    {lang === 'ar' ? 'اسم مستخدم + كلمة سر (User + Pass)' : 'Username + Password'}
-                  </option>
-                </select>
+                  {(
+                    [
+                      {
+                        id: 'qr_only' as RadiusVoucherMode,
+                        icon: <QrCode className="h-3.5 w-3.5 shrink-0" />,
+                        ar: 'QR فقط',
+                        en: 'QR Only',
+                      },
+                      {
+                        id: 'pin_only' as RadiusVoucherMode,
+                        icon: <UserCheck className="h-3.5 w-3.5 shrink-0" />,
+                        ar: 'يوزر فقط',
+                        en: 'PIN Only',
+                      },
+                      {
+                        id: 'user_pass' as RadiusVoucherMode,
+                        icon: <KeyRound className="h-3.5 w-3.5 shrink-0" />,
+                        ar: 'يوزر + باس',
+                        en: 'User+Pass',
+                      },
+                    ] as const
+                  ).map((m) => {
+                    const active = voucherMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setVoucherMode(m.id)}
+                        className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-cyan-400 text-slate-950 shadow-sm'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {m.icon}
+                        <span>{lang === 'ar' ? m.ar : m.en}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>
@@ -600,7 +646,16 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                           </div>
                         </td>
                         <td className="px-4 py-2.5 font-mono text-slate-300" dir="ltr">
-                          {v.usernameOnly ? '—' : v.password}
+                          {v.voucherMode === 'qr_only' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 font-sans text-[10px] font-bold text-cyan-200">
+                              <QrCode className="h-3 w-3" />
+                              {lang === 'ar' ? 'QR فقط' : 'QR Only'}
+                            </span>
+                          ) : v.usernameOnly ? (
+                            '—'
+                          ) : (
+                            v.password
+                          )}
                         </td>
                         <td className="px-4 py-2.5 text-slate-200">
                           {v.planName} <span className="text-[10px] text-slate-400">({v.speedLabel})</span>

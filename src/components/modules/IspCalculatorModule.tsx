@@ -32,7 +32,7 @@ interface IspCalculatorModuleProps {
 
 type CalculatorTab = 'ftth_loss' | 'wireless_fresnel' | 'bandwidth' | 'ipv4_cidr';
 
-const SPLITTER_OPTIONS: CalculatorSplitterRatio[] = ['1:2', '1:4', '1:8', '1:16', '1:32'];
+const SPLITTER_OPTIONS: CalculatorSplitterRatio[] = ['1:2', '1:4', '1:8', '1:16', '1:32', '1:64'];
 const WIRELESS_BANDS: WirelessBandGhz[] = [2.4, 5, 60];
 const CONTENTION_PRESETS = [4, 6, 8, 10, 12];
 

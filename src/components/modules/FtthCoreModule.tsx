@@ -48,6 +48,7 @@ import {
   calculateFtthOpticalLoss,
   CalculatorSplitterRatio,
   classifyOpticalStatus,
+  diagnoseOnuSignalHealth,
   summarizeFtthOutageRadar,
 } from '../../engine/ispEngineeringEngine';
 import {
@@ -68,10 +69,12 @@ interface FtthCoreModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
+  initialTab?: FtthTab;
+  onTabChange?: (tab: FtthTab) => void;
   onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
 
-type FtthTab =
+export type FtthTab =
   | 'olt_connect'
   | 'subscribers'
   | 'fat_boxes'
@@ -102,15 +105,17 @@ function getOpticalBadgeClasses(status: FtthOpticalStatus): string {
 }
 
 function getOpticalStatusLabel(status: FtthOpticalStatus, isAr: boolean): string {
-  if (status === 'online') return isAr ? 'ممتاز (-15 إلى -24)' : 'Healthy';
-  if (status === 'warning') return isAr ? 'تحذير (-25 إلى -27)' : 'Weak Signal';
-  if (status === 'dying_gasp') return isAr ? 'انقطاع كهرباء ⚡' : 'Dying Gasp ⚡';
-  return isAr ? 'قطع فايبر LOS 🔴' : 'Fiber Cut LOS 🔴';
+  if (status === 'online') return isAr ? '🟢 متصل (-15..-24)' : '🟢 Connected';
+  if (status === 'warning') return isAr ? '🟡 تحذير (-25..-27)' : '🟡 Weak Signal';
+  if (status === 'dying_gasp') return isAr ? '🔴 مقطوع (كهرباء ⚡)' : '🔴 Dying Gasp ⚡';
+  return isAr ? '🔴 مقطوع (LOS)' : '🔴 Fiber Cut LOS';
 }
 
 function getSplitterPortCount(ratio: FtthSplitterRatio): number {
+  if (ratio === '1:4') return 4;
   if (ratio === '1:8') return 8;
   if (ratio === '1:16') return 16;
+  if (ratio === '1:64') return 64;
   return 32;
 }
 
@@ -164,10 +169,25 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   mode,
   activeRouter,
   tenantUuid,
+  initialTab,
+  onTabChange,
   onSaveToVault,
 }) => {
   const isAr = lang === 'ar';
-  const [activeTab, setActiveTab] = useState<FtthTab>('olt_connect');
+  const [activeTab, setActiveTabState] = useState<FtthTab>(initialTab || 'olt_connect');
+  const setActiveTab = useCallback(
+    (next: FtthTab) => {
+      setActiveTabState(next);
+      onTabChange?.(next);
+    },
+    [onTabChange]
+  );
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTabState(initialTab);
+    }
+  }, [initialTab]);
   const [ftthData, setFtthData] = useState<FtthTenantData>({
     olts: {},
     pon_ports: {},
@@ -247,6 +267,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   const [fatPonPort, setFatPonPort] = useState('0/1/0');
   const [fatGps, setFatGps] = useState('36.2025, 37.1350');
   const [fatPortClickMode, setFatPortClickMode] = useState<'inspect' | 'toggle_fault'>('inspect');
+  const [fatSearch, setFatSearch] = useState('');
+  const [onlyWeakBelow26, setOnlyWeakBelow26] = useState(false);
 
   // Tab 4: Field Maintenance Tickets
   const [ticketIssueType, setTicketIssueType] =
@@ -330,6 +352,29 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const radar = useMemo(() => summarizeFtthOutageRadar(subscribers), [subscribers]);
 
+  const flaggedWeakOnus = useMemo(
+    () =>
+      subscribers
+        .map((sub) => ({
+          sub,
+          diag: diagnoseOnuSignalHealth(sub.rxPowerDbm, sub.opticalStatus),
+        }))
+        .filter((item) => item.diag.isWeakBelow26 || item.diag.severity !== 'healthy'),
+    [subscribers]
+  );
+
+  const filteredFatBoxes = useMemo(() => {
+    const q = fatSearch.trim().toLowerCase();
+    if (!q) return fatBoxes;
+    return fatBoxes.filter(
+      (b) =>
+        b.code.toLowerCase().includes(q) ||
+        b.name.toLowerCase().includes(q) ||
+        (b.address || '').toLowerCase().includes(q) ||
+        b.ponPort.toLowerCase().includes(q)
+    );
+  }, [fatBoxes, fatSearch]);
+
   const opticalBudgetResult = useMemo(
     () =>
       calculateFtthOpticalLoss({
@@ -347,6 +392,10 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     const q = subSearch.trim().toLowerCase();
     return subscribers.filter((sub) => {
       const effectiveStatus = classifyOpticalStatus(sub.rxPowerDbm, sub.opticalStatus);
+      if (onlyWeakBelow26) {
+        const diag = diagnoseOnuSignalHealth(sub.rxPowerDbm, sub.opticalStatus);
+        if (!diag.isWeakBelow26) return false;
+      }
       if (subFilter !== 'all' && effectiveStatus !== subFilter) return false;
       if (!q) return true;
       return (
@@ -358,7 +407,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
         (sub.ponPort || '').toLowerCase().includes(q)
       );
     });
-  }, [subscribers, subSearch, subFilter]);
+  }, [subscribers, subSearch, subFilter, onlyWeakBelow26]);
 
   const openTicketCount = useMemo(
     () => fieldTickets.filter((t) => t.status !== 'resolved').length,
@@ -1680,11 +1729,91 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               {radar.fiberCutLosCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSubFilter('los')}
+                  onClick={() => {
+                    setOnlyWeakBelow26(false);
+                    setSubFilter('los');
+                  }}
                   className="rounded-lg bg-rose-500 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-rose-400 transition cursor-pointer"
                 >
                   {isAr ? 'تصفية خطوط LOS' : 'Filter LOS Lines'}
                 </button>
+              )}
+            </div>
+
+            {/* Smart ONU Signal Health Monitor (< -26 dBm) */}
+            <div className="rounded-xl border border-amber-500/25 bg-[#060B19]/80 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                  <h4 className="text-xs font-extrabold text-amber-200">
+                    {isAr
+                      ? `مراقب صحة إشارة ONT الذكي (تنبيه الإشارات الأضعف من -26 dBm)`
+                      : `Smart ONU Signal Health Monitor (< -26 dBm Alert)`}
+                  </h4>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                    {flaggedWeakOnus.length} {isAr ? 'أجهزة مرصودة' : 'Flagged'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubFilter('all');
+                      setOnlyWeakBelow26((v) => !v);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      onlyWeakBelow26
+                        ? 'border-amber-400 bg-amber-400 text-slate-950'
+                        : 'border-amber-500/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
+                    }`}
+                  >
+                    {onlyWeakBelow26
+                      ? isAr
+                        ? 'إلغاء فلتر < -26 dBm'
+                        : 'Clear < -26 dBm Filter'
+                      : isAr
+                      ? 'عرض الضعيفة (< -26 dBm)'
+                      : 'Show Weak (< -26 dBm)'}
+                  </button>
+                </div>
+              </div>
+
+              {flaggedWeakOnus.length === 0 ? (
+                <p className="text-[11px] text-emerald-300">
+                  {isAr
+                    ? '🟢 ممتاز — لا توجد أجهزة ONT بإشارة أضعف من -26 dBm حالياً.'
+                    : '🟢 Healthy — no ONUs currently below -26 dBm.'}
+                </p>
+              ) : (
+                <div className="grid gap-2.5 md:grid-cols-2">
+                  {flaggedWeakOnus.slice(0, 6).map(({ sub, diag }) => (
+                    <div
+                      key={sub.id}
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                        diag.severity === 'critical'
+                          ? 'border-rose-500/35 bg-rose-500/10'
+                          : 'border-amber-500/35 bg-amber-500/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white truncate">
+                          {sub.fullName} · <span className="font-mono text-sky-300">{sub.fatBoxId}</span>
+                        </span>
+                        <span
+                          dir="ltr"
+                          className={`font-mono text-[11px] font-extrabold tabular-nums shrink-0 ${
+                            diag.severity === 'critical' ? 'text-rose-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {sub.rxPowerDbm !== null ? `${sub.rxPowerDbm} dBm` : 'LOS'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-200 leading-relaxed">
+                        {isAr ? diag.hintAr : diag.hintEn}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -2058,28 +2187,40 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                               </p>
                             </td>
 
-                            <td className="px-3.5 py-3 align-top">
-                              <span
-                                className={`inline-flex items-center rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold ${getOpticalBadgeClasses(
-                                  effStatus
-                                )}`}
-                                dir="ltr"
-                              >
-                                {effStatus === 'dying_gasp'
-                                  ? 'Dying Gasp ⚡'
-                                  : effStatus === 'los'
-                                  ? 'LOS 🔴'
-                                  : `Rx ${sub.rxPowerDbm} dBm`}
-                              </span>
-                              <p className="mt-1 font-mono text-[10px] text-slate-400" dir="ltr">
-                                Tx:{' '}
-                                {sub.txPowerDbm !== null && sub.txPowerDbm !== undefined
-                                  ? `${sub.txPowerDbm} dBm`
-                                  : '—'}
-                              </p>
-                              <p className="text-[10px] text-slate-400 mt-0.5">
-                                {getOpticalStatusLabel(effStatus, isAr)}
-                              </p>
+                            <td className="px-3.5 py-3 align-top max-w-[230px]">
+                              {(() => {
+                                const diag = diagnoseOnuSignalHealth(sub.rxPowerDbm, sub.opticalStatus);
+                                return (
+                                  <>
+                                    <span
+                                      className={`inline-flex items-center rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold tabular-nums ${getOpticalBadgeClasses(
+                                        effStatus
+                                      )}`}
+                                      dir="ltr"
+                                    >
+                                      {effStatus === 'dying_gasp'
+                                        ? '🔴 Dying Gasp ⚡'
+                                        : effStatus === 'los'
+                                        ? '🔴 LOS'
+                                        : `${sub.rxPowerDbm} dBm`}
+                                    </span>
+                                    <p className="mt-1 font-mono text-[10px] text-slate-400 tabular-nums" dir="ltr">
+                                      Tx:{' '}
+                                      {sub.txPowerDbm !== null && sub.txPowerDbm !== undefined
+                                        ? `${sub.txPowerDbm} dBm`
+                                        : '—'}
+                                    </p>
+                                    <p className="text-[10px] font-bold text-slate-300 mt-0.5">
+                                      {isAr ? diag.badgeAr : diag.badgeEn}
+                                    </p>
+                                    {diag.severity !== 'healthy' && (
+                                      <p className="text-[10px] text-amber-200/90 mt-1 leading-snug">
+                                        {isAr ? diag.hintAr : diag.hintEn}
+                                      </p>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </td>
 
                             <td className="px-3.5 py-3 align-top">
@@ -2410,9 +2551,11 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               onChange={(e) => setFatRatio(e.target.value as FtthSplitterRatio)}
               className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
             >
+              <option value="1:4">1:4 Splitter (4 Ports)</option>
               <option value="1:8">1:8 Splitter (8 Ports)</option>
               <option value="1:16">1:16 Splitter (16 Ports)</option>
               <option value="1:32">1:32 Splitter (32 Ports)</option>
+              <option value="1:64">1:64 Splitter (64 Ports)</option>
             </select>
             <input
               type="text"
@@ -2449,24 +2592,71 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
             </div>
           </form>
 
-          {fatBoxes.length === 0 ? (
+          {/* Search & Summary Bar for FAT Boxes */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <Search className="pointer-events-none absolute start-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={fatSearch}
+                onChange={(e) => setFatSearch(e.target.value)}
+                placeholder={isAr ? 'ابحث برقم العلبة (FAT) أو الحي...' : 'Search FAT ID or neighborhood...'}
+                className="w-full rounded-xl border border-slate-700/80 bg-[#060B19]/75 ps-8 pe-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300 tabular-nums">
+              <span>
+                {isAr ? 'إجمالي العلب:' : 'Total Boxes:'}{' '}
+                <strong className="font-mono text-sky-300">{fatBoxes.length}</strong>
+              </span>
+              <span>·</span>
+              <span>
+                {isAr ? 'المنافذ الكلية:' : 'Total Ports:'}{' '}
+                <strong className="font-mono text-white">
+                  {fatBoxes.reduce((sum, b) => sum + getSplitterPortCount(b.splitterRatio), 0)}
+                </strong>
+              </span>
+              <span>·</span>
+              <span>
+                {isAr ? 'المستخدمة:' : 'Used:'}{' '}
+                <strong className="font-mono text-emerald-300">
+                  {fatBoxes.reduce(
+                    (sum, b) =>
+                      sum +
+                      subscribers.filter((s) => s.fatBoxId === b.code || s.fatBoxId === b.id).length,
+                    0
+                  )}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {filteredFatBoxes.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">
-              {isAr ? 'لم يتم إضافة أي علبة FAT بعد.' : 'No FAT boxes added yet.'}
+              {fatBoxes.length === 0
+                ? isAr
+                  ? 'لم يتم إضافة أي علبة FAT بعد.'
+                  : 'No FAT boxes added yet.'
+                : isAr
+                ? 'لا توجد علب توزيع مطابقة للبحث.'
+                : 'No FAT boxes match your search.'}
             </p>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {fatBoxes.map((box) => {
+            <div className="grid gap-5 md:grid-cols-2">
+              {filteredFatBoxes.map((box) => {
                 const portTotal = getSplitterPortCount(box.splitterRatio);
                 const faultySet = new Set(box.faultyPorts || []);
                 const boxMaps = buildGoogleMapsLink(box.gpsCoords);
-                const assignedCount = subscribers.filter(
+                const linkedSubs = subscribers.filter(
                   (s) => s.fatBoxId === box.code || s.fatBoxId === box.id
-                ).length;
+                );
+                const assignedCount = linkedSubs.length;
+                const freeCount = Math.max(0, portTotal - assignedCount - faultySet.size);
 
                 return (
                   <div
                     key={box.id}
-                    className="rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 space-y-3"
+                    className="rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-5 space-y-3.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -2475,11 +2665,12 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                             {box.code}
                           </span>
                           <span className="text-xs font-bold text-white">{box.name}</span>
-                          <span className="rounded-md border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                          <span className="font-mono text-[11px] text-slate-400">
                             {box.splitterRatio}
                           </span>
-                          <span className="rounded-md border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                            {assignedCount}/{portTotal} {isAr ? 'مشغول' : 'Used'}
+                          <span className="rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tabular-nums">
+                            {assignedCount}/{portTotal} {isAr ? 'مستخدم' : 'Used'} · {freeCount}{' '}
+                            {isAr ? 'فارغ' : 'Free'}
                           </span>
                         </div>
                         <p className="mt-1 font-mono text-[11px] text-slate-400" dir="ltr">
@@ -2518,11 +2709,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                       {Array.from({ length: portTotal }, (_, idx) => {
                         const portNum = idx + 1;
                         const isFaulty = faultySet.has(portNum);
-                        const occupant = subscribers.find(
-                          (s) =>
-                            (s.fatBoxId === box.code || s.fatBoxId === box.id) &&
-                            s.portNumber === portNum
-                        );
+                        const occupant = linkedSubs.find((s) => s.portNumber === portNum);
 
                         const cellStyle = isFaulty
                           ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
@@ -2578,6 +2765,43 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                         );
                       })}
                     </div>
+
+                    {/* Linked Subscribers Summary on this FAT Box */}
+                    {linkedSubs.length > 0 && (
+                      <div className="border-t border-slate-800/80 pt-2.5 space-y-1.5">
+                        <p className="text-[11px] font-bold text-slate-400">
+                          {isAr ? 'المشتركون المرتبطون بهذه العلبة:' : 'Linked Subscribers:'}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {linkedSubs.map((ls) => {
+                            const diag = diagnoseOnuSignalHealth(ls.rxPowerDbm, ls.opticalStatus);
+                            return (
+                              <button
+                                key={ls.id}
+                                type="button"
+                                onClick={() => {
+                                  handleEditSubscriber(ls);
+                                  setActiveTab('subscribers');
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0D1528] px-2 py-1 text-[11px] text-slate-200 hover:border-sky-400/50 cursor-pointer"
+                              >
+                                <span>
+                                  {diag.severity === 'healthy'
+                                    ? '🟢'
+                                    : diag.severity === 'weak_alert'
+                                    ? '🟡'
+                                    : '🔴'}
+                                </span>
+                                <span className="font-bold">{ls.fullName}</span>
+                                <span className="font-mono text-[10px] text-slate-400" dir="ltr">
+                                  P{ls.portNumber} ({ls.rxPowerDbm ?? 'LOS'} dBm)
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -2931,7 +3155,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                   onChange={(e) => setCalcPrimaryRatio(e.target.value as CalculatorSplitterRatio)}
                   className="w-full rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
                 >
-                  {(['1:2', '1:4', '1:8', '1:16', '1:32'] as CalculatorSplitterRatio[]).map((r) => (
+                  {(['1:2', '1:4', '1:8', '1:16', '1:32', '1:64'] as CalculatorSplitterRatio[]).map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -2950,7 +3174,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                   className="w-full rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
                 >
                   <option value="none">{isAr ? 'بدون سبلتر ثانوي' : 'None (Single Stage)'}</option>
-                  {(['1:2', '1:4', '1:8', '1:16', '1:32'] as CalculatorSplitterRatio[]).map((r) => (
+                  {(['1:2', '1:4', '1:8', '1:16', '1:32', '1:64'] as CalculatorSplitterRatio[]).map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -2985,18 +3209,18 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-5 flex flex-col justify-between space-y-4">
+            <div className="rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-6 flex flex-col justify-between space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-slate-400">
-                    {isAr ? 'القدرة المتوقعة عند ONT المشترك' : 'Expected ONT Rx Power'}
+                    {isAr ? 'القدرة المتوقعة عند ONU المشترك' : 'Expected ONU Rx Power'}
                   </p>
                   <p className="mt-1 font-mono text-3xl font-black text-white tabular-nums" dir="ltr">
                     {opticalBudgetResult.expectedRxDbm} dBm
                   </p>
                 </div>
                 <span
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold ${
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-extrabold ${
                     opticalBudgetResult.health === 'optimal'
                       ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
                       : opticalBudgetResult.health === 'warning'
@@ -3006,16 +3230,30 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                 >
                   {opticalBudgetResult.health === 'optimal'
                     ? isAr
-                      ? 'مثالي (-15 إلى -24 dBm)'
-                      : 'Optimal Link'
+                      ? 'مثالية 🟢 (-15 إلى -24 dBm)'
+                      : 'Optimal 🟢'
                     : opticalBudgetResult.health === 'warning'
                     ? isAr
-                      ? 'تحذير (-25 إلى -27 dBm)'
-                      : 'Tight Margin'
+                      ? 'ضعيفة 🟡 (-24 إلى -27 dBm)'
+                      : 'Weak 🟡'
                     : isAr
-                    ? 'حرج (خارج الحد المسموح)'
-                    : 'Critical Loss'}
+                    ? 'خطر انقطاع 🔴 (< -27 dBm)'
+                    : 'Drop Risk 🔴'}
                 </span>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#0D1528]/80 px-3 py-2 text-[11px] text-slate-300">
+                {opticalBudgetResult.health === 'optimal'
+                  ? isAr
+                    ? '✅ هامش الإشارة ممتاز ومناسب للاستقرار الطويل حتى مع التمديدات الإضافية.'
+                    : '✅ Strong optical budget with ample headroom.'
+                  : opticalBudgetResult.health === 'warning'
+                  ? isAr
+                    ? '⚠️ الإشارة ضعيفة نسبياً — يُنصح بتقليل نسبة السبلتر الثانوي أو تقليل الوصلات لتحسين الهامش فوق -24 dBm.'
+                    : '⚠️ Tight margin — consider smaller splitter ratio or cleaner APC splices.'
+                  : isAr
+                  ? '🚨 خطر انقطاع مؤكد — المسار يتجاوز حد حساسية الـ ONU؛ استخدم OLT SFP+ أقوى أو خفّض نسبة السبلتر.'
+                  : '🚨 High drop risk — exceeds typical GPON ONU sensitivity; reduce split ratio or use Class C+/C++ SFP.'}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">

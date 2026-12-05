@@ -35,6 +35,7 @@ import {
   computeRadiusKpis,
   createSeedRadiusTenantData,
   DEFAULT_SYSTEM_RADIUS_SETTINGS,
+  detectHotspotLoginHost,
   getSubscriberLifecycleStatus,
   sanitizeFirebaseCardKey,
 } from '../../engine/radiusEngine';
@@ -1071,10 +1072,10 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       {/* Top Live RADIUS KPI Summary Bar */}
       <div
         data-testid="radius-kpi-bar"
-        className="no-print grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
+        className="no-print grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
       >
         {/* 1. Total Cards */}
-        <div className="noc-glass rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3">
+        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
               {lang === 'ar'
@@ -1098,7 +1099,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
 
         {/* 2. Online Now */}
-        <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
               {lang === 'ar' ? 'متصل الآن 🟢 (Active Sessions)' : 'Online Now 🟢'}
@@ -1117,7 +1118,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
 
         {/* 3. Active / Offline */}
-        <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
               {lang === 'ar' ? 'مفعل / غير متصل ⚪' : 'Active / Offline ⚪'}
@@ -1137,7 +1138,7 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         </div>
 
         {/* 4. Expired & Revenue */}
-        <div className="noc-glass rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div className="noc-glass rounded-2xl p-6 flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold text-slate-400">
               {lang === 'ar' ? 'منتهي 🔴 والإيرادات' : 'Expired 🔴 & Revenue'}
@@ -1253,23 +1254,33 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
         />
       )}
 
-      {activeTab === 'radius_vouchers' && (
-        <RadiusVouchersTab
-          lang={lang}
-          plans={voucherAssignablePlans}
-          vouchers={visibleVouchers}
-          onSaveVouchers={(next: RadiusVoucher[]) => updateSection('vouchers', next)}
-          resellers={tenantData.resellers}
-          onSaveResellers={(next: RadiusReseller[]) => updateSection('resellers', next)}
-          cardDesign={tenantData.cardDesign}
-          onUpdateCardDesign={(next: RadiusCardDesignConfig) => updateSection('cardDesign', next)}
-          branchFilterBar={branchFilterBar}
-          onGenerateVouchersBatch={handleGenerateVouchersBatch}
-          onUpdateTaggedVoucher={handleUpdateTaggedVoucher}
-          onClearVisibleVouchers={handleClearVisibleVouchers}
-          activeSessions={liveSessionMetrics.activeSessions}
-        />
-      )}
+      {activeTab === 'radius_vouchers' && (() => {
+        const detectedHost = detectHotspotLoginHost({
+          configuredDns: tenantData.cardDesign.hotspotDns,
+          activeSessions: liveSessionMetrics.activeSessions,
+          ipTable: liveInventory?.ip_table,
+          routerHost: activeRouter.host,
+        });
+        return (
+          <RadiusVouchersTab
+            lang={lang}
+            plans={voucherAssignablePlans}
+            vouchers={visibleVouchers}
+            onSaveVouchers={(next: RadiusVoucher[]) => updateSection('vouchers', next)}
+            resellers={tenantData.resellers}
+            onSaveResellers={(next: RadiusReseller[]) => updateSection('resellers', next)}
+            cardDesign={tenantData.cardDesign}
+            onUpdateCardDesign={(next: RadiusCardDesignConfig) => updateSection('cardDesign', next)}
+            branchFilterBar={branchFilterBar}
+            onGenerateVouchersBatch={handleGenerateVouchersBatch}
+            onUpdateTaggedVoucher={handleUpdateTaggedVoucher}
+            onClearVisibleVouchers={handleClearVisibleVouchers}
+            activeSessions={liveSessionMetrics.activeSessions}
+            autoHotspotHost={detectedHost.host}
+            autoHotspotSource={detectedHost.source}
+          />
+        );
+      })()}
 
       {activeTab === 'radius_pppoe' && (
         <RadiusPppoeTab

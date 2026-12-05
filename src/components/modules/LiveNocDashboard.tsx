@@ -62,7 +62,7 @@ import {
 } from '../../engine/enterpriseToolsEngine';
 import { loadSession } from '../../utils/storage';
 
-type NocTab = 'sessions' | 'accounts' | 'dishes' | 'ips' | 'logs';
+export type NocTab = 'sessions' | 'accounts' | 'dishes' | 'ips' | 'logs';
 
 interface LiveNocDashboardProps {
   lang: Language;
@@ -73,6 +73,8 @@ interface LiveNocDashboardProps {
   liveInventory?: RouterCloudInventory | null;
   routerSerial?: string | null;
   nocAlerts?: NocAlertItem[];
+  initialTab?: NocTab;
+  onTabChange?: (tab: NocTab) => void;
   onInventoryUpdated?: (inv: RouterCloudInventory) => void;
   onQuickBackup: () => void;
 }
@@ -247,7 +249,7 @@ function CircularGauge({
   const offset = c - (pct / 100) * c;
 
   return (
-    <div className="noc-glass rounded-2xl p-4 flex items-center gap-4">
+    <div className="noc-glass rounded-2xl p-6 flex items-center gap-5">
       <div className="relative h-20 w-20 shrink-0 flex items-center justify-center">
         <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80">
           <circle
@@ -304,6 +306,8 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   liveInventory,
   routerSerial,
   nocAlerts = [],
+  initialTab,
+  onTabChange,
   onInventoryUpdated,
   onQuickBackup,
 }) => {
@@ -332,7 +336,10 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
     })),
   }));
 
-  const [activeTab, setActiveTab] = useState<NocTab>('sessions');
+  const [activeTab, setActiveTab] = useState<NocTab>(initialTab || 'sessions');
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const [sessionSearch, setSessionSearch] = useState('');
   const [accountSearch, setAccountSearch] = useState('');
   const [speedModalSession, setSpeedModalSession] = useState<RouterActiveSession | null>(null);
@@ -750,7 +757,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
       )}
 
       {/* 4 Hardware Gauges (Real Sensors or "غير مدعوم") */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
         <CircularGauge
           label={lang === 'ar' ? 'معالج الراوتر (CPU)' : 'CPU Load'}
           value={telemetry.cpuLoad}
@@ -805,8 +812,8 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
       </div>
 
       {/* Bandwidth Graph + Ping & WAN Interfaces */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="noc-glass rounded-2xl p-5 lg:col-span-2">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="noc-glass rounded-2xl p-6 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Zap className="h-4 w-4 text-cyan-400" />
@@ -878,8 +885,8 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         </div>
 
         {/* Active Subscribers & Ping Latency */}
-        <div className="space-y-4">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+        <div className="space-y-6">
+          <div className="noc-glass rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Users className="h-4 w-4 text-emerald-400" />
@@ -997,7 +1004,10 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                 role="tab"
                 aria-selected={isActive}
                 type="button"
-                onClick={() => setActiveTab(tabItem.id)}
+                onClick={() => {
+                  setActiveTab(tabItem.id);
+                  onTabChange?.(tabItem.id);
+                }}
                 className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-cyan-400 text-slate-950 shadow-sm'
@@ -1276,17 +1286,19 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                         </td>
                         <td className="px-3 py-2.5">
                           <span
-                            className={`font-bold ${
-                              acc.disabled ? 'text-rose-400' : 'text-emerald-400'
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                              acc.disabled
+                                ? 'border-rose-500/35 bg-rose-500/12 text-rose-300'
+                                : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
                             }`}
                           >
                             {acc.disabled
                               ? lang === 'ar'
-                                ? 'معطّل'
-                                : 'Disabled'
+                                ? '🔴 مقطوع / معطّل'
+                                : '🔴 Disabled'
                               : lang === 'ar'
-                              ? 'مفعّل'
-                              : 'Active'}
+                              ? '🟢 متصل / مفعّل'
+                              : '🟢 Active'}
                           </span>
                         </td>
                         <td className="px-3 py-2.5">
