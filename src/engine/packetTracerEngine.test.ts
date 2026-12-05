@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  VendorLabScope,
   createVendorLabPreset,
   evaluateLinkHealth,
+  evaluateWirelessBridge,
   executeLabCliCommand,
+  getVendorLabScenarios,
   runPacketSimulation,
 } from './packetTracerEngine';
 import {
@@ -22,6 +25,7 @@ test('PacketTracerEngine computes Multi-WAN speed bonding (20 + 30 = 50 Mbps) cl
 
   assert.equal(res.success, true);
   assert.equal(res.totalBondedMbps, 50);
+  assert.ok(typeof res.pingMs === 'number' && res.pingMs > 0);
   assert.equal(res.wanBreakdown.length, 2);
   assert.equal(res.animatedFlows.length, 2);
   assert.ok(res.statusBadgeAr.includes('50 Mbps'));
@@ -37,6 +41,39 @@ test('PacketTracerEngine catches incompatible Fiber cable plugged into Copper po
   const res = runPacketSimulation(lab);
   assert.equal(res.success, false);
   assert.ok(res.statusBadgeAr.includes('🔴'));
+});
+
+test('PacketTracerEngine evaluates Ubiquiti Dish AP <-> Station RF SSID/Frequency matching and CLI repair', () => {
+  const scenarios = getVendorLabScenarios('ubiquiti');
+  assert.equal(scenarios.length, 3);
+
+  // Scenario 1: Synchronized PtP dishes + 50 Mbps Multi-WAN
+  const okLab = scenarios[0].state;
+  const okRes = runPacketSimulation(okLab);
+  assert.equal(okRes.success, true);
+  assert.equal(okRes.totalBondedMbps, 50);
+  assert.ok(okRes.wirelessSignalDbm !== null && okRes.wirelessSignalDbm !== undefined && okRes.wirelessSignalDbm > -65);
+  assert.ok(okRes.wirelessCcq !== null && okRes.wirelessCcq !== undefined && okRes.wirelessCcq >= 90);
+
+  // Scenario 3: Fault lab with SSID + Frequency mismatch
+  const faultLab = JSON.parse(JSON.stringify(scenarios[2].state)) as ReturnType<typeof createVendorLabPreset>;
+  const faultRes = runPacketSimulation(faultLab);
+  assert.equal(faultRes.success, false);
+  assert.ok(faultRes.statusBadgeAr.includes('🔴'));
+  assert.ok(faultRes.fixGuideAr && faultRes.fixGuideAr.length > 0);
+
+  const ap = faultLab.nodes.find((n) => n.kind === 'dish_ap')!;
+  const sta = faultLab.nodes.find((n) => n.kind === 'dish_sta')!;
+  assert.equal(evaluateWirelessBridge(ap, sta).ok, false);
+
+  // Repair Station SSID & Frequency via bidirectional CLI
+  sta.config = executeLabCliCommand(
+    sta,
+    'interface wireless set ssid=Shaban-Link1 frequency=5500 channel-width=40',
+    'ar'
+  ).nextConfig;
+  assert.equal(evaluateWirelessBridge(ap, sta).ok, true);
+  assert.equal(runPacketSimulation(faultLab).success, true);
 });
 
 test('PacketTracerEngine catches missing NAT Masquerade and RADIUS shared secret mismatch', () => {
@@ -58,11 +95,18 @@ test('PacketTracerEngine catches missing NAT Masquerade and RADIUS shared secret
   assert.ok(badRadius.reasonEn.includes('RADIUS'));
 });
 
-test('PacketTracerEngine validates FTTH Huawei OLT registration, VLAN, and optical RX dBm', () => {
+test('PacketTracerEngine validates FTTH Huawei OLT registration, VLAN, FAT Box loss, and optical RX dBm', () => {
   const lab = createVendorLabPreset('huawei_zte');
   const okRes = runPacketSimulation(lab);
   assert.equal(okRes.success, true);
   assert.ok(okRes.opticalRxDbm !== null && okRes.opticalRxDbm !== undefined && okRes.opticalRxDbm > -28);
+
+  // Scenario 2 includes FAT distribution box in GPON chain
+  const fatScenario = getVendorLabScenarios('huawei_zte')[1].state;
+  const fatRes = runPacketSimulation(fatScenario);
+  assert.equal(fatRes.success, true);
+  assert.equal(fatRes.totalBondedMbps, 200);
+  assert.ok(fatRes.opticalRxDbm !== null && fatRes.opticalRxDbm !== undefined && fatRes.opticalRxDbm > -28);
 
   const onu = lab.nodes.find((n) => n.kind === 'onu')!;
   onu.config.onuConfig.vlanId = 999;
@@ -80,6 +124,17 @@ test('PacketTracerEngine validates FTTH Huawei OLT registration, VLAN, and optic
   const olt = lab.nodes.find((n) => n.kind === 'huawei_olt')!;
   olt.config = executeLabCliCommand(olt, 'ont add 0 1 sn-auth UNREGISTERED-99', 'en').nextConfig;
   assert.equal(runPacketSimulation(lab).success, true);
+});
+
+test('All 5 vendors expose 3 realistic scenarios (15 total: 2 healthy + 1 fault lab)', () => {
+  const vendors: VendorLabScope[] = ['mikrotik', 'cisco', 'ubiquiti', 'pfsense', 'huawei_zte'];
+  for (const v of vendors) {
+    const list = getVendorLabScenarios(v);
+    assert.equal(list.length, 3, `Expected 3 scenarios for ${v}`);
+    assert.equal(runPacketSimulation(list[0].state).success, true, `${v} scenario 1 should pass`);
+    assert.equal(runPacketSimulation(list[1].state).success, true, `${v} scenario 2 should pass`);
+    assert.equal(runPacketSimulation(list[2].state).success, false, `${v} fault scenario 3 should catch fault`);
+  }
 });
 
 test('MultiVendorEngine pre-populates central RADIUS, TR-069 ACS, and vendor CLI cleanly', () => {

@@ -28,6 +28,8 @@ interface FloatingAssistantProps {
   activeRouter: RouterProfile;
   tenantUuid?: string;
   liveTelemetry?: RouterCloudTelemetry | null;
+  externalOpen?: boolean;
+  onExternalOpenChange?: (open: boolean) => void;
   onNavigateModule: (id: ModuleId) => void;
   onTestInSandbox?: (script: string) => void;
 }
@@ -38,10 +40,18 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   activeRouter,
   tenantUuid,
   liveTelemetry,
+  externalOpen,
+  onExternalOpenChange,
   onNavigateModule,
   onTestInSandbox,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = externalOpen !== undefined ? externalOpen : internalOpen;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(open) : next;
+    setInternalOpen(resolved);
+    onExternalOpenChange?.(resolved);
+  };
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
   const [aiConfig, setAiConfig] = useState<SystemAiConfig>(() => ({ ...DEFAULT_SYSTEM_AI_CONFIG }));

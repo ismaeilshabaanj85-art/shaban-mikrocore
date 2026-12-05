@@ -89,7 +89,7 @@ import { LiveNocDashboard, NocTab } from './components/modules/LiveNocDashboard'
 import { ZeroTouchWizardModule } from './components/modules/ZeroTouchWizardModule';
 import { CloudRadiusModule } from './components/modules/CloudRadiusModule';
 import { PccStarlinkSecurityModule } from './components/modules/PccStarlinkSecurityModule';
-import { CiscoProModule } from './components/modules/CiscoProModule';
+import { CiscoProModule, CiscoTabId } from './components/modules/CiscoProModule';
 import { TroubleshooterTerminalModule } from './components/modules/TroubleshooterTerminalModule';
 import { CaptivePortalModule } from './components/modules/CaptivePortalModule';
 import { FinancePosModule } from './components/modules/FinancePosModule';
@@ -106,7 +106,10 @@ import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
 import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
 import { FtthCoreModule, FtthTab } from './components/modules/FtthCoreModule';
 import { IspCalculatorModule } from './components/modules/IspCalculatorModule';
-import { MultiVendorWorkspaceModule } from './components/modules/MultiVendorWorkspaceModule';
+import {
+  MultiVendorTabIntent,
+  MultiVendorWorkspaceModule,
+} from './components/modules/MultiVendorWorkspaceModule';
 import {
   getFirstAuthorizedModule,
   getModuleRbacGroup,
@@ -159,6 +162,9 @@ export default function App() {
   });
   const [ftthTab, setFtthTab] = useState<FtthTab>('olt_connect');
   const [nocTab, setNocTab] = useState<NocTab>('sessions');
+  const [ciscoTab, setCiscoTab] = useState<CiscoTabId>('vlans');
+  const [multiVendorTab, setMultiVendorTab] = useState<MultiVendorTabIntent>('primary');
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -388,8 +394,14 @@ export default function App() {
   };
 
   const handleSelectNavTarget = (target: SidebarNavigationTarget) => {
+    if (target.openAiAssistant) {
+      setAssistantOpen(true);
+      return;
+    }
     if (target.ftthTab) setFtthTab(target.ftthTab);
     if (target.nocTab) setNocTab(target.nocTab);
+    if (target.ciscoTab) setCiscoTab(target.ciscoTab);
+    if (target.multiVendorTab) setMultiVendorTab(target.multiVendorTab);
     setActiveModule(target.moduleId);
   };
 
@@ -852,6 +864,8 @@ export default function App() {
           activeModule={activeModule}
           activeFtthTab={ftthTab}
           activeNocTab={nocTab}
+          activeCiscoTab={ciscoTab}
+          activeMultiVendorTab={multiVendorTab}
           onSelectModule={setActiveModule}
           onSelectTarget={handleSelectNavTarget}
           collapsed={sidebarCollapsed}
@@ -1136,6 +1150,8 @@ export default function App() {
                       ? 'routing'
                       : activeModule === 'cisco_qos'
                       ? 'qos'
+                      : activeModule === 'cisco'
+                      ? ciscoTab
                       : 'vlans'
                   }
                   onSaveToVault={handleSaveToVault}
@@ -1158,6 +1174,7 @@ export default function App() {
                   mode={mode}
                   activeRouter={activeRouter}
                   tenantUuid={user.tenantUuid}
+                  initialTab={multiVendorTab}
                   onSaveToVault={handleSaveToVault}
                 />
               )}
@@ -1291,6 +1308,8 @@ export default function App() {
         activeRouter={activeRouter}
         tenantUuid={user.tenantUuid}
         liveTelemetry={liveTelemetry}
+        externalOpen={assistantOpen}
+        onExternalOpenChange={setAssistantOpen}
         onNavigateModule={setActiveModule}
         onTestInSandbox={handleTestInSandbox}
       />

@@ -22,6 +22,7 @@ import { CodeTerminalBox } from '../CodeTerminalBox';
 import { VisualNetworkLab } from '../VisualNetworkLab';
 
 export type MultiVendorWorkspaceKind = 'ubiquiti' | 'pfsense' | 'huawei_zte';
+export type MultiVendorTabIntent = 'primary' | 'secondary' | 'visual_lab';
 
 interface MultiVendorWorkspaceModuleProps {
   vendor: MultiVendorWorkspaceKind;
@@ -29,6 +30,7 @@ interface MultiVendorWorkspaceModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
+  initialTab?: MultiVendorTabIntent;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
 
@@ -37,20 +39,31 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
   lang,
   mode,
   activeRouter,
+  initialTab = 'primary',
   onSaveToVault,
 }) => {
   const isAr = lang === 'ar';
 
   // Shared tabs
-  const [ubntTab, setUbntTab] = useState<'edgeos' | 'airmax' | 'visual_lab'>('edgeos');
-  const [pfTab, setPfTab] = useState<'gateway' | 'visual_lab'>('gateway');
-  const [hwTab, setHwTab] = useState<'config' | 'visual_lab'>('config');
+  const [ubntTab, setUbntTab] = useState<'edgeos' | 'airmax' | 'visual_lab'>(
+    initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'airmax' : 'edgeos'
+  );
+  const [pfTab, setPfTab] = useState<'gateway' | 'firewall' | 'visual_lab'>(
+    initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'firewall' : 'gateway'
+  );
+  const [hwTab, setHwTab] = useState<'config' | 'visual_lab'>(
+    initialTab === 'visual_lab' ? 'visual_lab' : 'config'
+  );
 
   useEffect(() => {
-    setUbntTab('edgeos');
-    setPfTab('gateway');
-    setHwTab('config');
-  }, [vendor]);
+    setUbntTab(
+      initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'airmax' : 'edgeos'
+    );
+    setPfTab(
+      initialTab === 'visual_lab' ? 'visual_lab' : initialTab === 'secondary' ? 'firewall' : 'gateway'
+    );
+    setHwTab(initialTab === 'visual_lab' ? 'visual_lab' : 'config');
+  }, [vendor, initialTab]);
 
   // Ubiquiti EdgeOS state
   const [edgeHostname, setEdgeHostname] = useState('Shaban-EdgeRouter');
@@ -457,8 +470,14 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
               {[
                 {
                   id: 'gateway' as const,
-                  labelAr: 'مولد إعدادات pfSense / OPNsense',
-                  labelEn: 'pfSense / OPNsense Generator',
+                  labelAr: 'سيرفر التوزيع والـ Multi-WAN',
+                  labelEn: 'Multi-WAN Gateway Group',
+                  icon: <RouterIcon className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'firewall' as const,
+                  labelAr: 'الجدار الناري (PF Firewall)',
+                  labelEn: 'PF Firewall Rules',
                   icon: <Shield className="h-3.5 w-3.5" />,
                 },
                 {
@@ -485,6 +504,43 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
             </div>
           </div>
         </div>
+
+        {pfTab === 'firewall' && (
+          <div className="space-y-5">
+            <div className="noc-glass rounded-2xl p-5 space-y-3 text-xs">
+              <h3 className="text-sm font-extrabold text-teal-300">
+                {isAr
+                  ? 'قواعد الجدار الناري المتقدمة (PF Anti-Flood, RADIUS 1812/3799, TR-069 & Block P2P)'
+                  : 'Enterprise PF Firewall Hardening & Service Allow Rules'}
+              </h3>
+              <p className="text-slate-400 leading-relaxed">
+                {isAr
+                  ? `يولّد قواعد PF Packet Filter لحماية السيرفر من SYN Flood وهجمات Netcut، وفتح منافذ Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}:1812/1813/3799) و TR-069 ACS (7547).`
+                  : `Generates PF Packet Filter rules to mitigate SYN floods, isolate LAN clients, and allow Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) + TR-069 ACS (7547).`}
+              </p>
+            </div>
+            <CodeTerminalBox
+              title={isAr ? `قواعد الجدار الناري PF (${pfHost})` : `PF Firewall Hardening (${pfHost})`}
+              code={[
+                `# === Shaban MikroCore · ${pfVariant.toUpperCase()} PF Firewall Rules ===`,
+                `set skip on lo0`,
+                `scrub in all fragment reassemble max-mss 1360`,
+                `table <shaban_cloud> const { ${SHABAN_CENTRAL_SERVER_IP} }`,
+                `block in quick proto tcp flags FUP/FUP`,
+                `block in quick proto tcp flags SF/SF`,
+                `pass out quick on { ${pfWan1} ${pfWan2} } proto { udp tcp } to <shaban_cloud> port { 1812 1813 3799 7547 1701 } keep state`,
+                `pass in on ${pfLan} inet from ${pfLanIp} to any keep state (max-src-conn 250, max-src-conn-rate 45/5)`,
+              ].join('\n')}
+              filename={`${pfHost}_pf_firewall.conf`}
+              lang={lang}
+              mode={mode}
+              activeRouter={activeRouter}
+              syntax="cisco"
+              onSaveToVault={onSaveToVault}
+              showRestApply={false}
+            />
+          </div>
+        )}
 
         {pfTab === 'gateway' && (
           <div className="space-y-5">
