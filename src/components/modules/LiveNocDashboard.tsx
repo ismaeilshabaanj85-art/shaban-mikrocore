@@ -61,8 +61,9 @@ import {
   buildRebootDishCommand,
 } from '../../engine/enterpriseToolsEngine';
 import { loadSession } from '../../utils/storage';
+import { VisualNetworkLab } from '../VisualNetworkLab';
 
-export type NocTab = 'sessions' | 'accounts' | 'dishes' | 'ips' | 'logs';
+export type NocTab = 'sessions' | 'accounts' | 'dishes' | 'ips' | 'logs' | 'visual_lab';
 
 interface LiveNocDashboardProps {
   lang: Language;
@@ -994,6 +995,13 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                 labelEn: 'Live Router Logs',
                 count: currentInventory.logs.length,
               },
+              {
+                id: 'visual_lab' as NocTab,
+                icon: Sparkles,
+                labelAr: 'المحاكي البصري التفاعلي (Visual Lab)',
+                labelEn: 'Visual Lab',
+                count: 5,
+              },
             ] as const
           ).map((tabItem) => {
             const Icon = tabItem.icon;
@@ -1696,6 +1704,17 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'visual_lab' && (
+          <div className="p-4">
+            <VisualNetworkLab
+              lang={lang}
+              vendor="mikrotik"
+              titleAr="المحاكي البصري التفاعلي لراوترات مايكروتك (Packet Tracer)"
+              titleEn="MikroTik Interactive Visual Packet Tracer Lab"
+            />
           </div>
         )}
       </div>

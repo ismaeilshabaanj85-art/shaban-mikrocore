@@ -266,6 +266,24 @@ export async function cloudFetchTenant(usernameLower: string): Promise<{
   }
 }
 
+export async function cloudFetchTenantAllowedModules(
+  tenantUuid: string
+): Promise<{ ok: boolean; allowedModules?: string[] }> {
+  const safeUid = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
+  try {
+    const res = await fetchWithTimeout(
+      `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}/allowedModules.json`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!res.ok) return { ok: false };
+    const raw = (await res.json()) as unknown;
+    const sanitized = sanitizeAllowedModules(raw);
+    return { ok: true, ...(sanitized !== undefined ? { allowedModules: sanitized } : {}) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function cloudPutTenant(
   account: CustomerAccount
 ): Promise<{ ok: boolean; error?: string }> {

@@ -44,6 +44,27 @@ export const RBAC_GROUP_DEFINITIONS: RbacGroupDefinition[] = [
     shortEn: 'Cisco',
   },
   {
+    key: 'ubiquiti',
+    labelAr: 'قسم يوبيكويتي (Ubiquiti EdgeOS / UniFi)',
+    labelEn: 'Ubiquiti (EdgeOS / UniFi)',
+    shortAr: 'Ubiquiti',
+    shortEn: 'Ubiquiti',
+  },
+  {
+    key: 'pfsense',
+    labelAr: 'قسم جدران الحماية (pfSense / OPNsense)',
+    labelEn: 'pfSense / OPNsense',
+    shortAr: 'pfSense / OPNsense',
+    shortEn: 'pfSense / OPNsense',
+  },
+  {
+    key: 'huawei_zte',
+    labelAr: 'قسم هواوي و ZTE (OLT & BRAS)',
+    labelEn: 'Huawei / ZTE (OLT & BRAS)',
+    shortAr: 'Huawei / ZTE OLT',
+    shortEn: 'Huawei / ZTE',
+  },
+  {
     key: 'towers_finance',
     labelAr: 'الأبراج والمحاسبة (Towers & POS)',
     labelEn: 'Towers & POS',
@@ -66,6 +87,49 @@ export function sanitizeAllowedModules(
   return out;
 }
 
+/**
+ * 2-Tier Hierarchical Permission Delegation:
+ * A Master Distributor can ONLY delegate vendor/module permissions that are
+ * enabled on their own account by Super Admin.
+ */
+export function filterDelegatablePermissions(
+  parentAllowedModules: unknown,
+  requestedModules: unknown
+): RbacModuleGroup[] {
+  const cleanParent = sanitizeAllowedModules(parentAllowedModules);
+  const cleanRequested = sanitizeAllowedModules(requestedModules);
+  if (cleanParent === undefined) {
+    return cleanRequested ?? [...ALL_RBAC_MODULE_GROUPS];
+  }
+  const parentSet = new Set(cleanParent);
+  const base = cleanRequested ?? cleanParent;
+  return base.filter((group) => parentSet.has(group));
+}
+
+/**
+ * Computes effective runtime permissions for a sub-distributor / staff user
+ * by intersecting their assigned modules with their Master Distributor's live permissions.
+ */
+export function intersectHierarchicalPermissions(
+  parentAllowedModules: unknown,
+  childAllowedModules: unknown
+): string[] | undefined {
+  const cleanParent = sanitizeAllowedModules(parentAllowedModules);
+  const cleanChild = sanitizeAllowedModules(childAllowedModules);
+
+  if (cleanParent === undefined && cleanChild === undefined) {
+    return undefined;
+  }
+  if (cleanParent === undefined) {
+    return cleanChild;
+  }
+  if (cleanChild === undefined) {
+    return cleanParent;
+  }
+  const parentSet = new Set(cleanParent);
+  return cleanChild.filter((g) => parentSet.has(g));
+}
+
 export function getRbacGroupLabel(group: RbacModuleGroup, lang: Language): string {
   const found = RBAC_GROUP_DEFINITIONS.find((g) => g.key === group);
   if (!found) return group;
@@ -85,6 +149,9 @@ export function getModuleRbacGroup(
     return 'public';
   }
   if (moduleId === 'ftth_core') return 'ftth';
+  if (moduleId === 'ubiquiti_pro') return 'ubiquiti';
+  if (moduleId === 'pfsense_pro') return 'pfsense';
+  if (moduleId === 'huawei_zte_pro') return 'huawei_zte';
   if (moduleId === 'towers' || moduleId === 'finance') return 'towers_finance';
   if (
     moduleId === 'cisco' ||
@@ -140,6 +207,9 @@ export function getFirstAuthorizedModule(
   if (isModuleGroupAuthorized(user, 'radius')) return 'radius_setup';
   if (isModuleGroupAuthorized(user, 'ftth')) return 'ftth_core';
   if (isModuleGroupAuthorized(user, 'cisco')) return 'cisco_vlans';
+  if (isModuleGroupAuthorized(user, 'ubiquiti')) return 'ubiquiti_pro';
+  if (isModuleGroupAuthorized(user, 'pfsense')) return 'pfsense_pro';
+  if (isModuleGroupAuthorized(user, 'huawei_zte')) return 'huawei_zte_pro';
   if (isModuleGroupAuthorized(user, 'towers_finance')) return 'towers';
   return 'sandbox';
 }

@@ -348,6 +348,74 @@ const GUIDE_CARDS: GuideCard[] = [
       'Click Atomic Bulk Import to sync thousands of cards via Firebase PATCH to /radius_data/{tenantUuid}/cards in seconds with immediate RADIUS server activation.',
     ],
   },
+  {
+    moduleId: 'mikrotik_lab',
+    titleAr: '20. المحاكي البصري التفاعلي للشبكات (Visual Packet Tracer Lab) 🧪',
+    titleEn: '20. Interactive Visual Packet Tracer Lab (All 5 Vendors) 🧪',
+    summaryAr: 'مختبر شبكات متكامل باللمس والماوس داخل كل قسم شركة (MikroTik، Cisco، Ubiquiti، pfSense، Huawei/ZTE) لربط الكابلات وفحص الحزم ودمج السرعات.',
+    summaryEn: 'Touch & mouse interactive network topology and packet simulator embedded inside all 5 vendor workspaces.',
+    stepsAr: [
+      'اضغط "تحميل جاهز للـ Lab" أو أضف أجهزة (WAN، راوتر، OLT، سبلتر، ONU، سويتش، جهاز مشترك) واسحبها بحرية على اللوحة.',
+      'اختر نوع الكابل (نحاسي Copper، فايبر Fiber، لاسلكي Wireless) ثم صل المنافذ — تظهر النقاط الخضراء 🟢 أو الحمراء 🔴 فوراً حسب التوافق.',
+      'انقر أي جهاز لبرمجته عبر الواجهة الرسومية GUI أو تيرمينال CLI المباشر ثم اضغط "اختبار الاتصال والدمج والسرعة" لمشاهدة تدفق الحزم ودمج الخطوط (مثل 20+30 = 50 Mbps) أو تحديد العطل الدقيق.',
+    ],
+    stepsEn: [
+      'Load any ready-made vendor preset or add WAN, Router, RADIUS, OLT, Splitter, ONU, Switch, and CPE devices on the canvas.',
+      'Pick Copper, Fiber, or Wireless media to wire ports together with live green 🟢 / red 🔴 link validation.',
+      'Click any node to configure via dual Visual GUI + Vendor CLI Terminal, then run the Live Packet & Speed Test to trace packets and Multi-WAN bonding.',
+    ],
+  },
+  {
+    moduleId: 'ubiquiti_pro',
+    titleAr: '21. قسم Ubiquiti الاحترافي (EdgeOS / UniFi / AirMAX) 📡',
+    titleEn: '21. Ubiquiti Pro Suite (EdgeOS / UniFi / AirMAX) 📡',
+    summaryAr: 'توليد أوامر EdgeRouter لدمج الخطوط Multi-WAN و NAT و DHCP Option 43 وربط Cloud RADIUS، بجانب إعدادات أطباق AirMAX PtP.',
+    summaryEn: 'Generate EdgeRouter Multi-WAN & RADIUS CLI, DHCP Option 43 TR-069 enrollment, and AirMAX PtP bridge configurations.',
+    stepsAr: [
+      'أدخل واجهات WAN1/WAN2 و LAN واضبط خيارات دمج الخطوط و TR-069 Option 43 و RADIUS Server (204.152.220.44).',
+      'انتقل إلى تبويب AirMAX PtP لضبط وضع AP/Station والتردد وعرض القناة ومفتاح WPA2.',
+      'جرب الربط الكامل بين EdgeRouter وطبق AirMAX داخل تبويب "المحاكي البصري التفاعلي".',
+    ],
+    stepsEn: [
+      'Configure WAN1/WAN2, LAN CIDR, Load Balancing, TR-069 Option 43, and Cloud RADIUS authentication.',
+      'Switch to AirMAX PtP for AP/Station WDS bridge parameters and TR-069 ACS enrollment.',
+      'Test live packet flow from EdgeRouter through AirMAX wireless links in the embedded Visual Lab.',
+    ],
+  },
+  {
+    moduleId: 'pfsense_pro',
+    titleAr: '22. قسم pfSense / OPNsense وبوابات Multi-WAN 🛡️',
+    titleEn: '22. pfSense / OPNsense Multi-WAN & RADIUS Firewall 🛡️',
+    summaryAr: 'توليد قواعد PF Outbound NAT و Gateway Group لدمج الخطوط وتكامل FreeRADIUS / Captive Portal وتمرير TR-069.',
+    summaryEn: 'Generate PF Outbound NAT, Multi-WAN Gateway Groups, Cloud RADIUS Captive Portal settings, and firewall pass rules.',
+    stepsAr: [
+      'اختر المنصة (pfSense أو OPNsense) وحدد منافذ WAN و LAN وبوابات الإنترنت.',
+      'فعّل Gateway Group Multi-WAN و Cloud RADIUS (204.152.220.44) لنسخ القواعد الجاهزة.',
+      'اختبر الدمج وسيرفر PPPoE/RADIUS داخل تبويب "المحاكي البصري التفاعلي".',
+    ],
+    stepsEn: [
+      'Choose pfSense or OPNsense and assign WAN1/WAN2/LAN interfaces and gateways.',
+      'Enable Multi-WAN Gateway Group and Cloud RADIUS Captive Portal integration.',
+      'Simulate multi-WAN packet splitting and RADIUS secret validation inside the Visual Lab tab.',
+    ],
+  },
+  {
+    moduleId: 'huawei_zte_pro',
+    titleAr: '23. قسم Huawei / ZTE (OLT & BRAS Pro) 🔌',
+    titleEn: '23. Huawei / ZTE (OLT & BRAS Pro) 🔌',
+    summaryAr: 'برمجة Huawei MA5608T/MA5800 OLT و ZTE C320/C600 OLT و Huawei NE40E BRAS من الصفر مع ربط TR-069 ACS و RADIUS.',
+    summaryEn: 'Zero-to-hero CLI generator for Huawei MA5608T/MA5800 OLT, ZTE C320/C600 OLT, and Huawei BRAS with TR-069 ACS.',
+    stepsAr: [
+      'اختر طراز الجهاز (Huawei OLT أو ZTE OLT أو Huawei BRAS) وحدد منفذ GPON و VLAN وسرعة DBA وسيريال ONT.',
+      'يتم حقن خادم TR-069 ACS (http://204.152.220.44:7547) و Cloud RADIUS (204.152.220.44) تلقائياً في السكربت.',
+      'انتقل إلى تبويب "المحاكي البصري التفاعلي" لمحاكاة إشارة الفايبر (dBm) وتسجيل ONU وتمرير الحزم حتى المشترك.',
+    ],
+    stepsEn: [
+      'Select Huawei OLT, ZTE OLT, or Huawei BRAS and enter slot/port, Service VLAN, DBA speed, and ONT serial.',
+      'TR-069 ACS (http://204.152.220.44:7547) and Cloud RADIUS endpoints are automatically configured.',
+      'Open the Visual Lab tab to test optical RX dBm loss, ONT registration, and VLAN continuity.',
+    ],
+  },
 ];
 
 const FAQS = [

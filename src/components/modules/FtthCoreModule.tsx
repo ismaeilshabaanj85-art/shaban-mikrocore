@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Search,
   Server,
+  Sparkles,
   Trash2,
   Users,
   Wifi,
@@ -63,6 +64,7 @@ import {
 } from '../../utils/firebaseCloud';
 import { generateUUID, sanitizeInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
+import { VisualNetworkLab } from '../VisualNetworkLab';
 
 interface FtthCoreModuleProps {
   lang: Language;
@@ -79,7 +81,8 @@ export type FtthTab =
   | 'subscribers'
   | 'fat_boxes'
   | 'field_tickets'
-  | 'optical_budget';
+  | 'optical_budget'
+  | 'visual_lab';
 
 type OltProtocol = 'telnet' | 'ssh' | 'snmp';
 
@@ -1181,6 +1184,11 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       id: 'optical_budget',
       label: isAr ? 'ميزانية الفقد الضوئي' : 'Optical Loss & Budget',
       icon: <Calculator className="h-4 w-4" />,
+    },
+    {
+      id: 'visual_lab',
+      label: isAr ? 'المحاكي البصري التفاعلي (Visual Lab)' : 'Visual Packet Lab',
+      icon: <Sparkles className="h-4 w-4" />,
     },
   ];
 
@@ -3292,6 +3300,15 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {activeTab === 'visual_lab' && (
+        <VisualNetworkLab
+          lang={lang}
+          vendor="huawei_zte"
+          titleAr="المحاكي البصري لمسار الفايبر (BRAS + OLT + Splitter + ONU)"
+          titleEn="FTTH Fiber Visual Packet Tracer Lab"
+        />
       )}
 
       {/* =========================================================

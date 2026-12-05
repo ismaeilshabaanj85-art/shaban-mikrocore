@@ -20,7 +20,9 @@ import {
   verifySaltedSha256,
 } from './security';
 import {
+  filterDelegatablePermissions,
   getFirstAuthorizedModule,
+  intersectHierarchicalPermissions,
   isModuleAuthorized,
   isModuleGroupAuthorized,
 } from './rbac';
@@ -135,4 +137,28 @@ test('RBAC authorization enforces allowedModules while preserving legacy full ac
   assert.equal(isModuleAuthorized(restrictedUser, 'guide'), true);
   assert.equal(getFirstAuthorizedModule(restrictedUser), 'radius_setup');
 });
+
+test('Multi-Vendor RBAC and 2-tier hierarchical delegation strip unlicensed parent modules', () => {
+  const parentAllowed = ['mikrotik', 'radius', 'ubiquiti'] as const;
+  const subAccount = {
+    role: 'customer' as const,
+    allowedModules: intersectHierarchicalPermissions([...parentAllowed], [
+      'mikrotik',
+      'ubiquiti',
+      'pfsense',
+      'huawei_zte',
+      'cisco',
+    ]),
+  };
+
+  assert.equal(isModuleAuthorized(subAccount, 'mikrotik_lab'), true);
+  assert.equal(isModuleAuthorized(subAccount, 'ubiquiti_pro'), true);
+  assert.equal(isModuleAuthorized(subAccount, 'pfsense_pro'), false);
+  assert.equal(isModuleAuthorized(subAccount, 'huawei_zte_pro'), false);
+  assert.equal(isModuleAuthorized(subAccount, 'cisco'), false);
+
+  const delegated = filterDelegatablePermissions(['radius', 'pfsense'], ['radius', 'pfsense', 'ubiquiti', 'cisco']);
+  assert.deepEqual(delegated, ['radius', 'pfsense']);
+});
+
 

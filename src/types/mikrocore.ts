@@ -8,7 +8,10 @@ export type RbacModuleGroup =
   | 'radius'
   | 'ftth'
   | 'cisco'
-  | 'towers_finance';
+  | 'towers_finance'
+  | 'ubiquiti'
+  | 'pfsense'
+  | 'huawei_zte';
 
 export const ALL_RBAC_MODULE_GROUPS: RbacModuleGroup[] = [
   'mikrotik',
@@ -16,10 +19,14 @@ export const ALL_RBAC_MODULE_GROUPS: RbacModuleGroup[] = [
   'ftth',
   'cisco',
   'towers_finance',
+  'ubiquiti',
+  'pfsense',
+  'huawei_zte',
 ];
 
 export type ModuleId =
   | 'noc'
+  | 'mikrotik_lab'
   | 'connection'
   | 'wizard'
   | 'pcc_security'
@@ -47,6 +54,9 @@ export type ModuleId =
   | 'cisco_lacp'
   | 'cisco_routing'
   | 'cisco_qos'
+  | 'ubiquiti_pro'
+  | 'pfsense_pro'
+  | 'huawei_zte_pro'
   | 'troubleshooter'
   | 'portal'
   | 'finance'

@@ -18,6 +18,7 @@ import {
   GitBranch,
   GitMerge,
   Globe,
+  HardDrive,
   KeyRound,
   Layers,
   LayoutTemplate,
@@ -25,6 +26,7 @@ import {
   Lock,
   Network,
   PlugZap,
+  Radio,
   RadioTower,
   ReceiptText,
   Route,
@@ -35,6 +37,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Store,
   TerminalSquare,
   Ticket,
@@ -212,6 +215,49 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             nocTab: 'logs',
             label: t.navLogs,
             icon: <ScrollText className="h-4 w-4 shrink-0" />,
+          },
+        ],
+      },
+      {
+        key: 'multivendor',
+        rbacGroup: 'mikrotik',
+        header: t.navGroupMultiVendor,
+        accent: 'cyan',
+        items: [
+          {
+            key: 'mikrotik_lab',
+            id: 'mikrotik_lab',
+            label: t.navMikrotikLab,
+            icon: <Sparkles className="h-4 w-4 shrink-0" />,
+            rbacGroup: 'mikrotik',
+          },
+          {
+            key: 'cisco_quick',
+            id: 'cisco',
+            label: t.navCisco,
+            icon: <Cpu className="h-4 w-4 shrink-0" />,
+            rbacGroup: 'cisco',
+          },
+          {
+            key: 'ubiquiti_pro',
+            id: 'ubiquiti_pro',
+            label: t.navUbiquitiPro,
+            icon: <Radio className="h-4 w-4 shrink-0" />,
+            rbacGroup: 'ubiquiti',
+          },
+          {
+            key: 'pfsense_pro',
+            id: 'pfsense_pro',
+            label: t.navPfSensePro,
+            icon: <Shield className="h-4 w-4 shrink-0" />,
+            rbacGroup: 'pfsense',
+          },
+          {
+            key: 'huawei_zte_pro',
+            id: 'huawei_zte_pro',
+            label: t.navHuaweiZtePro,
+            icon: <HardDrive className="h-4 w-4 shrink-0" />,
+            rbacGroup: 'huawei_zte',
           },
         ],
       },
@@ -402,7 +448,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         <nav className="flex-1 space-y-3 p-3 overflow-y-auto" aria-label="Primary Navigation">
           {primarySections.map((section) => {
-            const authorized = isModuleGroupAuthorized(user, section.rbacGroup);
+            const sectionAuthorized =
+              section.key === 'multivendor'
+                ? section.items.some((it) =>
+                    isModuleGroupAuthorized(user, it.rbacGroup || section.rbacGroup)
+                  )
+                : isModuleGroupAuthorized(user, section.rbacGroup);
 
             return (
               <div
@@ -417,7 +468,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     )}`}
                   >
                     <span className="truncate">{section.header}</span>
-                    {!authorized && (
+                    {!sectionAuthorized && (
                       <span
                         title={lang === 'ar' ? 'يتطلب تفعيل الصلاحية' : 'Restricted Module'}
                         className="inline-flex items-center text-amber-400 shrink-0"
@@ -432,6 +483,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <div className="space-y-0.5 p-1.5">
                   {section.items.map((item) => {
                     const active = isNavItemActive(item);
+                    const itemAuthorized = isModuleGroupAuthorized(
+                      user,
+                      item.rbacGroup || section.rbacGroup
+                    );
                     return (
                       <button
                         key={item.key}
@@ -441,7 +496,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                         className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-bold transition cursor-pointer ${getAccentClasses(
                           section.accent,
                           active
-                        )} ${!authorized ? 'opacity-75' : ''} ${
+                        )} ${!itemAuthorized ? 'opacity-75' : ''} ${
                           collapsed && !mobileOpen ? 'lg:justify-center lg:px-2' : ''
                         }`}
                       >
@@ -455,8 +510,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                         >
                           {item.label}
                         </span>
-                        {!authorized && showExpandedLabels && (
-                          <Lock className="h-3 w-3 shrink-0 text-amber-400/90" />
+                        {!itemAuthorized && showExpandedLabels && (
+                          <Lock
+                            data-testid={`sidebar-lock-item-${item.key}`}
+                            className="h-3 w-3 shrink-0 text-amber-400/90"
+                          />
                         )}
                       </button>
                     );

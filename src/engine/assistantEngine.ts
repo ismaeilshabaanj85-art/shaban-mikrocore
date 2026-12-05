@@ -275,6 +275,46 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
       ].join('\n');
     },
   },
+  {
+    keywords: ['ubiquiti', 'edgeos', 'edgerouter', 'airmax', 'unifi', 'يوبيكويتي', 'نانو', 'روكيت'],
+    arText:
+      'افتح قسم "Ubiquiti (EdgeOS / UniFi)" لتوليد أوامر EdgeRouter Multi-WAN Load Balance وإعدادات AirMAX PtP (WDS + TR-069 ACS 204.152.220.44:7547) وربط Cloud RADIUS تلقائياً، أو جرّب الطوبولوجيا داخل المحاكي البصري.',
+    enText:
+      'Open Ubiquiti (EdgeOS / UniFi) for EdgeRouter multi-WAN load-balance CLI, AirMAX PtP profiles with TR-069 ACS (204.152.220.44:7547), Cloud RADIUS integration, and the interactive Visual Lab.',
+    suggestedModule: 'ubiquiti_pro',
+    arLabel: 'فتح قسم Ubiquiti',
+    enLabel: 'Open Ubiquiti Suite',
+  },
+  {
+    keywords: ['pfsense', 'opnsense', 'gateway group', 'pfctl', 'بفسنس', 'أوبن سنس'],
+    arText:
+      'افتح قسم "pfSense / OPNsense" لبناء بوابات Gateway Group لدمج الخطوط، وقواعد PF Outbound NAT، وتمرير منافذ Cloud RADIUS (1812/1813/3799) و TR-069، واختبارها بالمحاكي البصري.',
+    enText:
+      'Open pfSense / OPNsense for Multi-WAN Gateway Groups, PF outbound NAT, Cloud RADIUS Captive Portal wiring (204.152.220.44), and Visual Packet Tracer testing.',
+    suggestedModule: 'pfsense_pro',
+    arLabel: 'فتح قسم pfSense / OPNsense',
+    enLabel: 'Open pfSense Suite',
+  },
+  {
+    keywords: ['huawei', 'zte', 'ma5608', 'ma5800', 'c320', 'c600', 'bras', 'ne40e', 'dba', 'service-port'],
+    arText:
+      'افتح قسم "Huawei / ZTE (OLT & BRAS)" لتوليد بروفايلات DBA/Line/Service وأوامر تسجيل ONU مع ربط TR-069 ACS (http://204.152.220.44:7547) و BRAS RADIUS، بالإضافة للمحاكي البصري للفايبر.',
+    enText:
+      'Open Huawei / ZTE (OLT & BRAS) to generate MA5608T/MA5800, ZTE C320/C600 OLT, and NE40E BRAS configs prefilled with Cloud RADIUS & TR-069 ACS (http://204.152.220.44:7547).',
+    suggestedModule: 'huawei_zte_pro',
+    arLabel: 'فتح قسم Huawei / ZTE',
+    enLabel: 'Open Huawei / ZTE Suite',
+  },
+  {
+    keywords: ['visual lab', 'packet tracer', 'المحاكي البصري', 'باكيت تريسر', 'رسم', 'تجربة'],
+    arText:
+      'يتوفر "المحاكي البصري التفاعلي (Visual Lab)" داخل كل قسم (MikroTik، Cisco، Ubiquiti، pfSense، Huawei/ZTE) لربط الأجهزة بكابلات نحاسية/فايبر/لاسلكي، والبرمجة بواجهة رسومية + تيرمينال CLI، وفحص مسار الحزم ودمج السرعات.',
+    enText:
+      'The Interactive Visual Packet Tracer Lab is embedded inside all 5 vendor workspaces (MikroTik, Cisco, Ubiquiti, pfSense, Huawei/ZTE) with live Copper/Fiber/Wireless cable validation, dual GUI+CLI editing, and Multi-WAN speed simulation.',
+    suggestedModule: 'mikrotik_lab',
+    arLabel: 'فتح المحاكي البصري',
+    enLabel: 'Open Visual Lab',
+  },
 ];
 
 export function queryIsmaeilAi(
@@ -376,8 +416,9 @@ export function buildHybridAiSystemPrompt(
     : 'No live router telemetry attached; assume RouterOS v7 defaults.';
 
   return [
-    'You are ismaeil AI, Senior ISP, MikroTik RouterOS, Cisco IOS, and FTTH/GPON OLT Engineer inside Shaban MikroCore.',
+    'You are ismaeil AI, Senior Multi-Vendor ISP, MikroTik RouterOS, Cisco IOS, Ubiquiti EdgeOS/AirMAX, pfSense/OPNsense, and Huawei/ZTE OLT & BRAS Engineer inside Shaban MikroCore.',
     langRule,
+    'You also guide operators on using the interactive Visual Packet Tracer Lab embedded inside every vendor workspace (Copper/Fiber/Wireless media validation, Multi-WAN PCC/Gateway Group speed bonding, NAT, PPPoE/RADIUS secrets, and OLT/ONU VLAN/signal verification).',
     'Whenever configuration commands or fixes apply, ALWAYS wrap exact executable CLI commands inside a single ```cli ... ``` fenced block so the operator can execute or test them in the Sandbox.',
     'Do not invent destructive commands (such as /system reset-configuration) unless explicitly requested.',
     '',

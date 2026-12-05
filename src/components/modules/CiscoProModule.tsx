@@ -10,6 +10,7 @@ import {
   Route,
   Shield,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AppMode, CiscoConfig, Language, RouterProfile } from '../../types/mikrocore';
@@ -26,8 +27,9 @@ import {
 import { cloudSendAndAwaitRouterCommand } from '../../utils/firebaseCloud';
 import { loadSession } from '../../utils/storage';
 import { CodeTerminalBox } from '../CodeTerminalBox';
+import { VisualNetworkLab } from '../VisualNetworkLab';
 
-export type CiscoTabId = 'vlans' | 'l2' | 'lacp' | 'routing' | 'qos';
+export type CiscoTabId = 'vlans' | 'l2' | 'lacp' | 'routing' | 'qos' | 'visual_lab';
 
 interface CiscoProModuleProps {
   lang: Language;
@@ -194,6 +196,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
     { id: 'lacp', labelAr: 'الربط المزدوج LACP', labelEn: 'MikroTik LACP Sync', icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: 'routing', labelAr: 'OSPF & BGP', labelEn: 'OSPF & BGP Routing', icon: <Route className="h-3.5 w-3.5" /> },
     { id: 'qos', labelAr: 'Auto-QoS ألعاب/صوت', labelEn: 'Auto-QoS & Gaming', icon: <Activity className="h-3.5 w-3.5" /> },
+    { id: 'visual_lab', labelAr: 'المحاكي البصري التفاعلي (Visual Lab)', labelEn: 'Visual Lab', icon: <Sparkles className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -1038,6 +1041,15 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             showRestApply={false}
           />
         </div>
+      )}
+
+      {subTab === 'visual_lab' && (
+        <VisualNetworkLab
+          lang={lang}
+          vendor="cisco"
+          titleAr="المحاكي البصري التفاعلي لشبكات Cisco Core & Access"
+          titleEn="Cisco IOS Interactive Visual Packet Tracer Lab"
+        />
       )}
     </div>
   );

@@ -106,6 +106,7 @@ import { SpeedTestProModule } from './components/modules/SpeedTestProModule';
 import { IsmaeilLoadBalancingModule } from './components/modules/IsmaeilLoadBalancingModule';
 import { FtthCoreModule, FtthTab } from './components/modules/FtthCoreModule';
 import { IspCalculatorModule } from './components/modules/IspCalculatorModule';
+import { MultiVendorWorkspaceModule } from './components/modules/MultiVendorWorkspaceModule';
 import {
   getFirstAuthorizedModule,
   getModuleRbacGroup,
@@ -940,7 +941,7 @@ export default function App() {
               </div>
             )}
 
-            {moduleAuthorized && activeModule === 'noc' && (
+            {moduleAuthorized && (activeModule === 'noc' || activeModule === 'mikrotik_lab') && (
               <LiveNocDashboard
                 lang={lang}
                 mode={mode}
@@ -950,7 +951,7 @@ export default function App() {
                 liveInventory={liveInventory}
                 routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
                 nocAlerts={mode === 'live' ? nocAlerts : []}
-                initialTab={nocTab}
+                initialTab={activeModule === 'mikrotik_lab' ? 'visual_lab' : nocTab}
                 onTabChange={setNocTab}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
                 onQuickBackup={handleQuickBackup}
@@ -1137,6 +1138,26 @@ export default function App() {
                       ? 'qos'
                       : 'vlans'
                   }
+                  onSaveToVault={handleSaveToVault}
+                />
+              )}
+
+            {moduleAuthorized &&
+              (activeModule === 'ubiquiti_pro' ||
+                activeModule === 'pfsense_pro' ||
+                activeModule === 'huawei_zte_pro') && (
+                <MultiVendorWorkspaceModule
+                  vendor={
+                    activeModule === 'ubiquiti_pro'
+                      ? 'ubiquiti'
+                      : activeModule === 'pfsense_pro'
+                      ? 'pfsense'
+                      : 'huawei_zte'
+                  }
+                  lang={lang}
+                  mode={mode}
+                  activeRouter={activeRouter}
+                  tenantUuid={user.tenantUuid}
                   onSaveToVault={handleSaveToVault}
                 />
               )}

@@ -5,6 +5,7 @@ import {
   Cpu,
   ExternalLink,
   GitBranch,
+  Lock,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -42,7 +43,11 @@ import {
   cloudPutSubReseller,
   cloudSendAndAwaitRouterCommand,
 } from '../../../utils/firebaseCloud';
-import { RBAC_GROUP_DEFINITIONS, sanitizeAllowedModules } from '../../../utils/rbac';
+import {
+  RBAC_GROUP_DEFINITIONS,
+  filterDelegatablePermissions,
+  sanitizeAllowedModules,
+} from '../../../utils/rbac';
 import { generateUUID, sanitizeCliToken, sanitizeInput, sha256Hex } from '../../../utils/security';
 
 interface RadiusBranchesTabProps {
@@ -126,8 +131,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
 
   const handleSaveBranchPermissions = async () => {
     if (!editingPermissionsBranch) return;
-    const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
-    const filtered = editingPermissions.filter((k) => allowedParentKeys.has(k));
+    const filtered = filterDelegatablePermissions(parentAllowedModules, editingPermissions);
     setSavingPermissions(true);
     try {
       const [subRes, brRes] = await Promise.all([
@@ -642,25 +646,34 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
                 : 'Sub-Branch Permissions (Scoped to your granted modules):'}
             </p>
             <div className="flex flex-wrap gap-2">
-              {delegatableGroups.map((grp) => {
-                const checked = newBranchAllowedModules.includes(grp.key);
+              {RBAC_GROUP_DEFINITIONS.map((grp) => {
+                const parentHas = delegatableGroups.some((d) => d.key === grp.key);
+                const checked = parentHas && newBranchAllowedModules.includes(grp.key);
                 return (
                   <label
                     key={grp.key}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
-                      checked
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      !parentHas
+                        ? 'border-slate-800 bg-slate-950/60 text-slate-500 opacity-75 cursor-not-allowed'
+                        : checked
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100 cursor-pointer'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400 cursor-pointer'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={() => toggleCreatePermission(grp.key)}
+                      disabled={!parentHas}
+                      onChange={() => parentHas && toggleCreatePermission(grp.key)}
                       data-testid={`branch-create-rbac-${grp.key}`}
                       className="accent-cyan-400"
                     />
                     <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    {!parentHas && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                        🔒 {lang === 'ar' ? 'غير مفعل من الإدارة' : 'Locked by Admin'}
+                      </span>
+                    )}
                   </label>
                 );
               })}
@@ -1007,32 +1020,45 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2">
-              {delegatableGroups.map((grp) => {
-                const checked = editingPermissions.includes(grp.key);
+            <div className="space-y-2 max-h-72 overflow-y-auto pe-1">
+              {RBAC_GROUP_DEFINITIONS.map((grp) => {
+                const parentLicensed =
+                  !cleanParentModules || cleanParentModules.includes(grp.key);
+                const checked = parentLicensed && editingPermissions.includes(grp.key);
                 return (
                   <label
                     key={grp.key}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition ${
-                      checked
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition ${
+                      !parentLicensed
+                        ? 'border-slate-800 bg-slate-950/70 text-slate-500 opacity-70 cursor-not-allowed'
+                        : checked
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100 cursor-pointer'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400 cursor-pointer'
                     }`}
                   >
-                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setEditingPermissions((prev) =>
-                          prev.includes(grp.key)
-                            ? prev.filter((k) => k !== grp.key)
-                            : [...prev, grp.key]
-                        )
-                      }
-                      data-testid={`branch-edit-rbac-${grp.key}`}
-                      className="h-4 w-4 accent-cyan-400"
-                    />
+                    <span className="flex items-center gap-2">
+                      {!parentLicensed && <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+                      <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    </span>
+                    {parentLicensed ? (
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setEditingPermissions((prev) =>
+                            prev.includes(grp.key)
+                              ? prev.filter((k) => k !== grp.key)
+                              : [...prev, grp.key]
+                          )
+                        }
+                        data-testid={`branch-edit-rbac-${grp.key}`}
+                        className="h-4 w-4 accent-cyan-400"
+                      />
+                    ) : (
+                      <span className="text-[10px] font-semibold text-amber-400">
+                        {lang === 'ar' ? '🔒 غير مفعل من الإدارة' : '🔒 Not Licensed'}
+                      </span>
+                    )}
                   </label>
                 );
               })}

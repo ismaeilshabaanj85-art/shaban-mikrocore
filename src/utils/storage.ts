@@ -33,9 +33,11 @@ import {
   cloudFetchBranchData,
   cloudFetchSubReseller,
   cloudFetchTenant,
+  cloudFetchTenantAllowedModules,
   validateTenantLoginState,
   verifyAdminCredentialsAgainstRecord,
 } from './firebaseCloud';
+import { intersectHierarchicalPermissions } from './rbac';
 
 const CUSTOMERS_KEY = 'mikrocore_sys_customers_v1';
 const AUDIT_KEY = 'mikrocore_sys_audit_v1';
@@ -290,13 +292,20 @@ export async function authenticateUser(
         }
         let branchPaused = sub.status === 'paused';
         let branchAllowedModules: string[] | undefined = undefined;
+        let parentAllowedModules: string[] | undefined = undefined;
         if (!branchPaused) {
-          const branchRes = await cloudFetchBranchData(sub.parentTenantUuid, sub.branchId);
+          const [branchRes, parentModRes] = await Promise.all([
+            cloudFetchBranchData(sub.parentTenantUuid, sub.branchId),
+            cloudFetchTenantAllowedModules(sub.parentTenantUuid),
+          ]);
           if (branchRes.ok && branchRes.branch) {
             if (branchRes.branch.status === 'paused') {
               branchPaused = true;
             }
             branchAllowedModules = branchRes.branch.allowedModules;
+          }
+          if (parentModRes.ok) {
+            parentAllowedModules = parentModRes.allowedModules;
           }
         }
         if (branchPaused) {
@@ -320,8 +329,12 @@ export async function authenticateUser(
           severity: 'info',
           details: `Sub-reseller branch ${sub.branchName} signed in under parent ${sub.parentTenantUuid}`,
         });
-        const resolvedModules =
+        const rawChildModules =
           sub.allowedModules !== undefined ? sub.allowedModules : branchAllowedModules;
+        const resolvedModules = intersectHierarchicalPermissions(
+          parentAllowedModules,
+          rawChildModules
+        );
         return {
           ok: true,
           user: {
