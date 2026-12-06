@@ -17,6 +17,7 @@ interface RadiusResellersTabProps {
   plans: RadiusPlan[];
   vouchers: RadiusVoucher[];
   onSaveVouchers: (next: RadiusVoucher[]) => void;
+  readOnly?: boolean;
 }
 
 export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
@@ -26,6 +27,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
   plans,
   vouchers,
   onSaveVouchers,
+  readOnly = false,
 }) => {
   const [name, setName] = useState('');
   const [shopName, setShopName] = useState('');
@@ -45,6 +47,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
 
   const handleAddReseller = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(name);
     if (!cleanName) return;
     const item: RadiusReseller = {
@@ -71,6 +74,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
 
   const handleAllocateBatch = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const reseller = resellers.find((r) => r.id === targetResellerId) || resellers[0];
     const plan = plans.find((p) => p.id === allocPlanId) || plans[0];
     if (!reseller || !plan) return;
@@ -117,6 +121,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
   };
 
   const handleSettleDebt = (reseller: RadiusReseller) => {
+    if (readOnly) return;
     const pay = Math.max(1, Math.min(reseller.debtUsd, Number(settleAmount) || 0));
     if (pay <= 0) return;
     onSaveResellers(
@@ -145,6 +150,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
         </div>
       )}
 
+      {!readOnly && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Add Reseller / POS Shop */}
         <form onSubmit={handleAddReseller} className="noc-glass rounded-2xl p-5 space-y-3">
@@ -330,6 +336,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
           </div>
         </form>
       </div>
+      )}
 
       {/* Resellers Ledger Table */}
       <div className="noc-glass rounded-2xl overflow-hidden">
@@ -352,7 +359,9 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
                 <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الذمة / السقف' : 'Debt / Limit'}</th>
                 <th className="px-4 py-3 text-start">{lang === 'ar' ? 'العمولة' : 'Comm.'}</th>
                 <th className="px-4 py-3 text-start">{lang === 'ar' ? 'البطاقات المخصصة' : 'Allocated'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                {!readOnly && (
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -377,6 +386,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
                   <td className="px-4 py-3 font-mono text-slate-200 tabular-nums">
                     {r.vouchersAllocated}
                   </td>
+                  {!readOnly && (
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1.5">
                       {r.debtUsd > 0 && (
@@ -399,6 +409,7 @@ export const RadiusResellersTab: React.FC<RadiusResellersTabProps> = ({
                       </button>
                     </div>
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>

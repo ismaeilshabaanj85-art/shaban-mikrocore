@@ -8,6 +8,7 @@ import {
   FinanceTransaction,
   GeneratedVoucher,
   PppoeSubscriber,
+  RbacPermissionsMap,
   ResellerAccount,
   RouterProfile,
   SessionUser,
@@ -37,7 +38,7 @@ import {
   validateTenantLoginState,
   verifyAdminCredentialsAgainstRecord,
 } from './firebaseCloud';
-import { intersectHierarchicalPermissions } from './rbac';
+import { intersectHierarchicalModulePermissions } from './rbac';
 
 const CUSTOMERS_KEY = 'mikrocore_sys_customers_v1';
 const AUDIT_KEY = 'mikrocore_sys_audit_v1';
@@ -292,7 +293,9 @@ export async function authenticateUser(
         }
         let branchPaused = sub.status === 'paused';
         let branchAllowedModules: string[] | undefined = undefined;
+        let branchModulePermissions: RbacPermissionsMap | undefined = undefined;
         let parentAllowedModules: string[] | undefined = undefined;
+        let parentModulePermissions: RbacPermissionsMap | undefined = undefined;
         if (!branchPaused) {
           const [branchRes, parentModRes] = await Promise.all([
             cloudFetchBranchData(sub.parentTenantUuid, sub.branchId),
@@ -303,9 +306,11 @@ export async function authenticateUser(
               branchPaused = true;
             }
             branchAllowedModules = branchRes.branch.allowedModules;
+            branchModulePermissions = branchRes.branch.modulePermissions;
           }
           if (parentModRes.ok) {
             parentAllowedModules = parentModRes.allowedModules;
+            parentModulePermissions = parentModRes.modulePermissions;
           }
         }
         if (branchPaused) {
@@ -331,10 +336,14 @@ export async function authenticateUser(
         });
         const rawChildModules =
           sub.allowedModules !== undefined ? sub.allowedModules : branchAllowedModules;
-        const resolvedModules = intersectHierarchicalPermissions(
+        const rawChildPerms =
+          sub.modulePermissions !== undefined ? sub.modulePermissions : branchModulePermissions;
+        const resolved = intersectHierarchicalModulePermissions({
           parentAllowedModules,
-          rawChildModules
-        );
+          parentModulePermissions,
+          childAllowedModules: rawChildModules,
+          childModulePermissions: rawChildPerms,
+        });
         return {
           ok: true,
           user: {
@@ -348,7 +357,12 @@ export async function authenticateUser(
             branchName: sub.branchName,
             maxRouters: 5,
             expiryDate: sub.expiryDate,
-            ...(resolvedModules !== undefined ? { allowedModules: resolvedModules } : {}),
+            ...(resolved.allowedModules !== undefined
+              ? { allowedModules: resolved.allowedModules }
+              : {}),
+            ...(resolved.modulePermissions !== undefined
+              ? { modulePermissions: resolved.modulePermissions }
+              : {}),
           },
         };
       }
@@ -451,6 +465,9 @@ export async function authenticateUser(
       expiryDate: syncedAccount.expiryDate,
       ...(syncedAccount.allowedModules !== undefined
         ? { allowedModules: syncedAccount.allowedModules }
+        : {}),
+      ...(syncedAccount.modulePermissions !== undefined
+        ? { modulePermissions: syncedAccount.modulePermissions }
         : {}),
     },
   };

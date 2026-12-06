@@ -31,6 +31,7 @@ interface RadiusProfilesTabProps {
   branchFilterBar?: React.ReactNode;
   onUpsertPlan?: (plan: RadiusPlan, isEdit: boolean, targetBranchId?: string) => void;
   onDeleteTaggedPlan?: (plan: BranchTaggedPlan) => void;
+  readOnly?: boolean;
 }
 
 export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
@@ -40,6 +41,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
   branchFilterBar,
   onUpsertPlan,
   onDeleteTaggedPlan,
+  readOnly = false,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -100,6 +102,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(name);
     if (!cleanName) {
       setFormNotice(
@@ -173,6 +176,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
   };
 
   const handleEdit = (p: BranchTaggedPlan) => {
+    if (readOnly) return;
     setEditingId(p.id);
     setName(p.name);
     setServiceMode(p.serviceMode);
@@ -210,6 +214,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
   };
 
   const handleDelete = (plan: BranchTaggedPlan) => {
+    if (readOnly) return;
     if (onDeleteTaggedPlan) {
       onDeleteTaggedPlan(plan);
     } else {
@@ -225,6 +230,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {!readOnly && (
       <form onSubmit={handleSubmit} className="noc-glass rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
@@ -668,6 +674,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
           </button>
         </div>
       </form>
+      )}
 
       {/* Created Profiles Grid */}
       {branchFilterBar}
@@ -783,6 +790,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                   </div>
                 )}
 
+                {!readOnly && (
                 <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-800/80">
                   <button
                     type="button"
@@ -801,6 +809,7 @@ export const RadiusProfilesTab: React.FC<RadiusProfilesTabProps> = ({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                )}
               </div>
             ))}
           </div>

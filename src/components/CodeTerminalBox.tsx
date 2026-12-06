@@ -23,6 +23,7 @@ interface CodeTerminalBoxProps {
   syntax?: 'routeros' | 'cisco';
   onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
   showRestApply?: boolean;
+  readOnly?: boolean;
 }
 
 export const CodeTerminalBox: React.FC<CodeTerminalBoxProps> = ({
@@ -36,6 +37,7 @@ export const CodeTerminalBox: React.FC<CodeTerminalBoxProps> = ({
   syntax = 'routeros',
   onSaveToVault,
   showRestApply = true,
+  readOnly = false,
 }) => {
   const t = useT(lang);
   const [copied, setCopied] = useState(false);
@@ -76,13 +78,14 @@ export const CodeTerminalBox: React.FC<CodeTerminalBoxProps> = ({
   };
 
   const handleVaultSave = () => {
-    if (!onSaveToVault) return;
+    if (readOnly || !onSaveToVault) return;
     onSaveToVault(filename, code, 'rsc');
     setSavedVault(true);
     setTimeout(() => setSavedVault(false), 2000);
   };
 
   const handleCloudPushDirect = async () => {
+    if (readOnly) return;
     const effectiveTenant =
       tenantUuid || loadSession()?.tenantUuid || '00000000-0000-4000-8000-000000000001';
 
@@ -176,7 +179,13 @@ export const CodeTerminalBox: React.FC<CodeTerminalBoxProps> = ({
             <span>{syntax === 'cisco' ? t.downloadCfg : t.downloadRsc}</span>
           </button>
 
-          {onSaveToVault && (
+          {readOnly && (
+            <span className="text-[11px] font-bold text-amber-300 whitespace-nowrap shrink-0">
+              👁️ {lang === 'ar' ? 'معاينة فقط' : 'View-Only'}
+            </span>
+          )}
+
+          {onSaveToVault && !readOnly && (
             <button
               type="button"
               onClick={handleVaultSave}
@@ -191,7 +200,7 @@ export const CodeTerminalBox: React.FC<CodeTerminalBoxProps> = ({
             </button>
           )}
 
-          {showRestApply && syntax === 'routeros' && (
+          {showRestApply && !readOnly && syntax === 'routeros' && (
             <button
               type="button"
               disabled={applying}

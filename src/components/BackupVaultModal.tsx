@@ -26,6 +26,7 @@ interface BackupVaultModalProps {
   items: BackupVaultItem[];
   onAddItem: (item: BackupVaultItem) => void;
   onDeleteItem: (id: string) => void;
+  readOnly?: boolean;
 }
 
 export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
@@ -37,12 +38,14 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
   items,
   onAddItem,
   onDeleteItem,
+  readOnly = false,
 }) => {
   const t = useT(lang);
 
   if (!open) return null;
 
   const triggerPullBackup = (type: 'rsc' | 'backup') => {
+    if (readOnly) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const name = `${activeRouter.name}_${stamp}.${type}`;
     const content =
@@ -123,32 +126,34 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => triggerPullBackup('rsc')}
-              className="flex items-center justify-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-4 py-3 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 cursor-pointer"
-            >
-              <HardDriveDownload className="h-4 w-4 text-cyan-300" />
-              <span>
-                {lang === 'ar'
-                  ? 'سحب نسخة نصية (.rsc) للخزنة'
-                  : 'Pull .rsc Config Snapshot'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => triggerPullBackup('backup')}
-              className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 cursor-pointer"
-            >
-              <Archive className="h-4 w-4 text-emerald-300" />
-              <span>
-                {lang === 'ar'
-                  ? 'إنشاء نسخة كاملة (.backup)'
-                  : 'Create Binary .backup Task'}
-              </span>
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => triggerPullBackup('rsc')}
+                className="flex items-center justify-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-4 py-3 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 cursor-pointer"
+              >
+                <HardDriveDownload className="h-4 w-4 text-cyan-300" />
+                <span>
+                  {lang === 'ar'
+                    ? 'سحب نسخة نصية (.rsc) للخزنة'
+                    : 'Pull .rsc Config Snapshot'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerPullBackup('backup')}
+                className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 cursor-pointer"
+              >
+                <Archive className="h-4 w-4 text-emerald-300" />
+                <span>
+                  {lang === 'ar'
+                    ? 'إنشاء نسخة كاملة (.backup)'
+                    : 'Create Binary .backup Task'}
+                </span>
+              </button>
+            </div>
+          )}
 
           {items.length === 0 ? (
             <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-8 text-center">
@@ -208,15 +213,17 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
                     >
                       <Send className="h-3.5 w-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteItem(item.id)}
-                      className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                      title={t.delete}
-                      aria-label={`Delete ${item.name}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteItem(item.id)}
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                        title={t.delete}
+                        aria-label={`Delete ${item.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

@@ -43,6 +43,7 @@ interface RadiusSetupTabProps {
   onBoundSerialDetected?: (serial: string) => void;
   onUpdateSetup: (next: RadiusSetupState) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
@@ -58,6 +59,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   onBoundSerialDetected,
   onUpdateSetup,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [busy, setBusy] = useState<'link' | 'unlink' | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -118,6 +120,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   const unlinkScript = useMemo(() => buildRadiusUnlinkScript(), []);
 
   const handleLinkRadius = async () => {
+    if (readOnly) return;
     setBusy('link');
     setNotice({
       ok: true,
@@ -261,6 +264,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   };
 
   const handleUnlinkRadius = async () => {
+    if (readOnly) return;
     setBusy('unlink');
     setNotice({
       ok: true,
@@ -321,6 +325,7 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
   };
 
   const handleToggleBruteForce = (checked: boolean) => {
+    if (readOnly) return;
     onUpdateSetup({
       ...setup,
       bruteForceShield: checked,
@@ -402,41 +407,45 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
 
         {/* Primary 1-Click Actions */}
         <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={handleLinkRadius}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-400 via-cyan-400 to-emerald-400 px-5 py-3 text-xs sm:text-sm font-extrabold text-slate-950 shadow-[0_0_24px_rgba(0,229,255,0.22)] transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
-          >
-            <PlugZap className="h-4 w-4" />
-            <span>
-              {busy === 'link'
-                ? lang === 'ar'
-                  ? 'جارٍ الربط...'
-                  : 'Linking...'
-                : lang === 'ar'
-                ? 'ربط السيرفر بالراديوس بضغطة زر 🚀'
-                : 'Link Server to Cloud RADIUS 🚀'}
-            </span>
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={handleLinkRadius}
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-400 via-cyan-400 to-emerald-400 px-5 py-3 text-xs sm:text-sm font-extrabold text-slate-950 shadow-[0_0_24px_rgba(0,229,255,0.22)] transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                <PlugZap className="h-4 w-4" />
+                <span>
+                  {busy === 'link'
+                    ? lang === 'ar'
+                      ? 'جارٍ الربط...'
+                      : 'Linking...'
+                    : lang === 'ar'
+                    ? 'ربط السيرفر بالراديوس بضغطة زر 🚀'
+                    : 'Link Server to Cloud RADIUS 🚀'}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={handleUnlinkRadius}
-            className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-3 text-xs sm:text-sm font-bold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
-          >
-            <Unplug className="h-4 w-4" />
-            <span>
-              {busy === 'unlink'
-                ? lang === 'ar'
-                  ? 'جارٍ الإلغاء...'
-                  : 'Unlinking...'
-                : lang === 'ar'
-                ? 'إلغاء ربط الراديوس 🛑'
-                : 'Unlink RADIUS 🛑'}
-            </span>
-          </button>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={handleUnlinkRadius}
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-3 text-xs sm:text-sm font-bold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <Unplug className="h-4 w-4" />
+                <span>
+                  {busy === 'unlink'
+                    ? lang === 'ar'
+                      ? 'جارٍ الإلغاء...'
+                      : 'Unlinking...'
+                    : lang === 'ar'
+                    ? 'إلغاء ربط الراديوس 🛑'
+                    : 'Unlink RADIUS 🛑'}
+                </span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -529,12 +538,13 @@ export const RadiusSetupTab: React.FC<RadiusSetupTabProps> = ({
             </p>
           </div>
 
-          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+          <label className={`inline-flex items-center gap-2.5 select-none ${readOnly ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
             <input
               type="checkbox"
+              disabled={readOnly}
               checked={setup.bruteForceShield}
               onChange={(e) => handleToggleBruteForce(e.target.checked)}
-              className="h-4 w-4 accent-amber-400 rounded cursor-pointer"
+              className="h-4 w-4 accent-amber-400 rounded cursor-pointer disabled:cursor-not-allowed"
             />
             <span className="text-xs font-bold text-slate-200">
               {setup.bruteForceShield

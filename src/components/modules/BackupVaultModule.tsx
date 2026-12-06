@@ -37,6 +37,7 @@ interface BackupVaultModuleProps {
   onDeleteItem: (id: string) => void;
   onRestoreToSandbox: (script: string) => void;
   onReloadTenantData: () => void;
+  readOnly?: boolean;
 }
 
 export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
@@ -49,6 +50,7 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
   onDeleteItem,
   onRestoreToSandbox,
   onReloadTenantData,
+  readOnly = false,
 }) => {
   const [previewItem, setPreviewItem] = useState<BackupVaultItem | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -56,6 +58,7 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const createSnapshot = async (type: 'rsc' | 'backup') => {
+    if (readOnly) return;
     setBusy(true);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const name = `${activeRouter.name}_${stamp}.${type}`;
@@ -111,6 +114,7 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
   };
 
   const handleRestoreItem = async (item: BackupVaultItem) => {
+    if (readOnly) return;
     if (mode === 'sandbox') {
       onRestoreToSandbox(item.content);
       return;
@@ -157,6 +161,7 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
   };
 
   const handleImportTenantJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (readOnly) return;
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -199,26 +204,28 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => createSnapshot('rsc')}
-            className="flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-          >
-            <HardDriveDownload className="h-4 w-4" />
-            <span>{lang === 'ar' ? 'سحب لقطة .rsc' : 'New .rsc Snapshot'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => createSnapshot('backup')}
-            className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
-          >
-            <Archive className="h-4 w-4" />
-            <span>{lang === 'ar' ? 'لقطة كاملة .backup' : 'New .backup Task'}</span>
-          </button>
-        </div>
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => createSnapshot('rsc')}
+              className="flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+            >
+              <HardDriveDownload className="h-4 w-4" />
+              <span>{lang === 'ar' ? 'سحب لقطة .rsc' : 'New .rsc Snapshot'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => createSnapshot('backup')}
+              className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+            >
+              <Archive className="h-4 w-4" />
+              <span>{lang === 'ar' ? 'لقطة كاملة .backup' : 'New .backup Task'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {statusMsg && (
@@ -264,21 +271,25 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
             <span>{lang === 'ar' ? 'تصدير قاعدة البيانات JSON' : 'Export App DB JSON'}</span>
           </button>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportTenantJson}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-2.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
-          >
-            <Upload className="h-4 w-4" />
-            <span>{lang === 'ar' ? 'استيراد JSON' : 'Import DB JSON'}</span>
-          </button>
+          {!readOnly && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportTenantJson}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-2.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+              >
+                <Upload className="h-4 w-4" />
+                <span>{lang === 'ar' ? 'استيراد JSON' : 'Import DB JSON'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -343,14 +354,16 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
                       <span>{lang === 'ar' ? 'معاينة' : 'View'}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleRestoreItem(item)}
-                      className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>{lang === 'ar' ? 'استعادة' : 'Restore'}</span>
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreItem(item)}
+                        className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{lang === 'ar' ? 'استعادة' : 'Restore'}</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -381,14 +394,16 @@ export const BackupVaultModule: React.FC<BackupVaultModuleProps> = ({
                       <Send className="h-3.5 w-3.5" />
                     </a>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteItem(item.id)}
-                      className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                      aria-label={`Delete ${item.name}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteItem(item.id)}
+                        className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                        aria-label={`Delete ${item.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -21,7 +21,8 @@ interface ZeroTouchWizardModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
-  onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const ZeroTouchWizardModule: React.FC<ZeroTouchWizardModuleProps> = ({
@@ -30,6 +31,7 @@ export const ZeroTouchWizardModule: React.FC<ZeroTouchWizardModuleProps> = ({
   activeRouter,
   tenantUuid,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [started, setStarted] = useState(false);
   const [step, setStep] = useState(1);
@@ -144,7 +146,7 @@ export const ZeroTouchWizardModule: React.FC<ZeroTouchWizardModuleProps> = ({
       {/* Step Content */}
       <div className="noc-glass rounded-2xl p-6 space-y-5">
         <h3 className="text-base font-bold text-cyan-300">{stepTitles[step - 1]}</h3>
-
+        <fieldset disabled={readOnly} className="space-y-4 disabled:opacity-90">
         {step === 1 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -502,6 +504,7 @@ export const ZeroTouchWizardModule: React.FC<ZeroTouchWizardModuleProps> = ({
             </div>
           </div>
         )}
+        </fieldset>
 
         {/* Step Navigation Buttons */}
         <div className="flex items-center justify-between border-t border-slate-800/80 pt-4">
@@ -543,7 +546,9 @@ export const ZeroTouchWizardModule: React.FC<ZeroTouchWizardModuleProps> = ({
         lang={lang}
         mode={mode}
         activeRouter={{ ...activeRouter, osVersion: config.osVersion }}
-        onSaveToVault={onSaveToVault}
+        tenantUuid={tenantUuid}
+        onSaveToVault={readOnly ? undefined : onSaveToVault}
+        readOnly={readOnly}
       />
     </div>
   );

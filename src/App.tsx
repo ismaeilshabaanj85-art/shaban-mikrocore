@@ -80,6 +80,7 @@ import { normalizeRouterPublicInfo } from './engine/enterpriseToolsEngine';
 import { LoginGate } from './components/LoginGate';
 import { TopBar } from './components/TopBar';
 import { SidebarNav, SidebarNavigationTarget } from './components/SidebarNav';
+import { BottomQuickNav } from './components/BottomQuickNav';
 import { BackupVaultModal } from './components/BackupVaultModal';
 import { OfflineIndicator } from './components/PWAStatus';
 import { FloatingAssistant } from './components/FloatingAssistant';
@@ -107,10 +108,12 @@ import { AcademyAndAiModule } from './components/modules/AcademyAndAiModule';
 import {
   canAccessPermissionsPanel,
   getFirstAuthorizedModule,
+  getModuleGroupAccessLevel,
   getModuleRbacGroup,
   getRbacGroupLabel,
   isModuleAuthorized,
   isModuleGroupAuthorized,
+  isModuleReadOnly,
 } from './utils/rbac';
 
 const MIKROTIK_WORKSPACE_MODULES: ReadonlySet<ModuleId> = new Set([
@@ -201,9 +204,9 @@ export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => {
     try {
       const saved = localStorage.getItem('mikrocore_theme_v1');
-      return saved === 'light' ? 'light' : 'dark';
+      return saved === 'dark' ? 'dark' : 'light';
     } catch {
-      return 'dark';
+      return 'light';
     }
   });
   const [mode, setMode] = useState<AppMode>('sandbox');
@@ -523,7 +526,7 @@ export default function App() {
       activeModule !== 'topology' &&
       activeModule !== 'connection' &&
       activeModule !== 'vpn_l2tp' &&
-      activeModule !== 'mikrotik_workspace' &&
+      !MIKROTIK_WORKSPACE_MODULES.has(activeModule) &&
       activeModule !== 'ai_assistant' &&
       mode !== 'live'
     )
@@ -908,11 +911,17 @@ export default function App() {
     );
   }
 
+  const radiusLevel = getModuleGroupAccessLevel(user, 'radius');
   const isRadiusEmbeddedTowersFinance =
     (activeModule === 'finance' || activeModule === 'towers') &&
-    isModuleGroupAuthorized(user, 'radius');
+    radiusLevel !== 'locked';
+  const towersFinanceLevel = getModuleGroupAccessLevel(user, 'towers_finance');
   const moduleAuthorized =
     isModuleAuthorized(user, activeModule) || isRadiusEmbeddedTowersFinance;
+  const moduleReadOnly =
+    isRadiusEmbeddedTowersFinance && towersFinanceLevel === 'locked'
+      ? radiusLevel === 'view_only'
+      : isModuleReadOnly(user, activeModule);
   const lockedGroup = getModuleRbacGroup(activeModule);
   const mikrotikRoute = resolveMikroTikSubTab(activeModule);
 
@@ -1055,9 +1064,11 @@ export default function App() {
                 routerSerial={liveTelemetry?.serialNumber || boundRouterSerial}
                 nocAlerts={mode === 'live' ? nocAlerts : []}
                 initialTab={activeModule === 'topology' ? 'topology' : nocTab}
-                onTabChange={setNocTab}
+                readOnly={moduleReadOnly}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
-                onQuickBackup={handleQuickBackup}
+                onQuickBackup={() => {
+                  if (!moduleReadOnly) handleQuickBackup();
+                }}
               />
             )}
 
@@ -1088,6 +1099,7 @@ export default function App() {
                 }}
                 dailyTraffic={dailyTraffic}
                 onResetDailyTraffic={() => {
+                  if (moduleReadOnly) return;
                   const empty = createEmptyDailyTraffic();
                   setDailyTraffic(empty);
                   try {
@@ -1100,23 +1112,35 @@ export default function App() {
                   }
                 }}
                 portal={portal}
-                onSavePortal={handleSavePortal}
+                onSavePortal={(nextPortal) => {
+                  if (!moduleReadOnly) handleSavePortal(nextPortal);
+                }}
                 vaultItems={vaultItems}
-                onAddVaultItem={handleAddVaultItem}
-                onDeleteVaultItem={handleDeleteVaultItem}
+                onAddVaultItem={(item) => {
+                  if (!moduleReadOnly) handleAddVaultItem(item);
+                }}
+                onDeleteVaultItem={(id) => {
+                  if (!moduleReadOnly) handleDeleteVaultItem(id);
+                }}
                 onReloadTenantData={() => reloadTenantData(user.tenantUuid)}
                 sandboxState={sandboxState}
                 onUpdateSandboxState={setSandboxState}
                 pendingSandboxScript={pendingSandboxScript}
                 onClearPendingSandboxScript={() => setPendingSandboxScript('')}
-                onPromoteToLive={handlePromoteToLive}
+                onPromoteToLive={(script) => {
+                  if (!moduleReadOnly) handlePromoteToLive(script);
+                }}
                 onTestInSandbox={handleTestInSandbox}
                 onInventoryUpdated={(inv) => setLiveInventory(inv)}
-                onQuickBackup={handleQuickBackup}
-                onSaveToVault={handleSaveToVault}
+                onQuickBackup={() => {
+                  if (!moduleReadOnly) handleQuickBackup();
+                }}
+                onSaveToVault={(name, content, type) => {
+                  if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                }}
                 initialSubTab={activeModule === 'mikrotik_workspace' ? mikrotikTab : mikrotikRoute.subTab}
                 initialEnterpriseTool={mikrotikRoute.enterpriseTool}
-                onSubTabChange={setMikrotikTab}
+                readOnly={moduleReadOnly}
               />
             )}
 
@@ -1145,8 +1169,10 @@ export default function App() {
                       ? ciscoTab
                       : 'vlans'
                   }
-                  onTabChange={setCiscoTab}
-                  onSaveToVault={handleSaveToVault}
+                  onSaveToVault={(name, content, type) => {
+                    if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                  }}
+                  readOnly={moduleReadOnly}
                 />
               )}
 
@@ -1167,8 +1193,10 @@ export default function App() {
                   activeRouter={activeRouter}
                   tenantUuid={user.tenantUuid}
                   initialTab={multiVendorTab}
-                  onTabChange={setMultiVendorTab}
-                  onSaveToVault={handleSaveToVault}
+                  onSaveToVault={(name, content, type) => {
+                    if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                  }}
+                  readOnly={moduleReadOnly}
                 />
               )}
 
@@ -1180,7 +1208,10 @@ export default function App() {
                 tenantUuid={user.tenantUuid}
                 initialTab={ftthTab}
                 onTabChange={setFtthTab}
-                onSaveToVault={handleSaveToVault}
+                onSaveToVault={(name, content, type) => {
+                  if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                }}
+                readOnly={moduleReadOnly}
               />
             )}
 
@@ -1246,17 +1277,26 @@ export default function App() {
                 <FinancePosModule
                   lang={lang}
                   resellers={resellers}
-                  onSaveResellers={handleSaveResellers}
+                  onSaveResellers={(next) => {
+                    if (!moduleReadOnly) handleSaveResellers(next);
+                  }}
                   transactions={transactions}
-                  onSaveTransactions={handleSaveTransactions}
+                  onSaveTransactions={(next) => {
+                    if (!moduleReadOnly) handleSaveTransactions(next);
+                  }}
                   rates={rates}
-                  onSaveRates={handleSaveRates}
+                  onSaveRates={(next) => {
+                    if (!moduleReadOnly) handleSaveRates(next);
+                  }}
                   subscribers={subscribers}
-                  onSaveSubscribers={handleSaveSubscribers}
+                  onSaveSubscribers={(next) => {
+                    if (!moduleReadOnly) handleSaveSubscribers(next);
+                  }}
                   activeRouter={activeRouter}
                   tenantUuid={user.tenantUuid}
                   mode={mode}
                   networkTitle={portal.networkTitle}
+                  readOnly={moduleReadOnly}
                 />
               )}
 
@@ -1271,16 +1311,29 @@ export default function App() {
                   tenantUuid={user.tenantUuid}
                   liveTelemetry={liveTelemetry}
                   towers={towers}
-                  onSaveTowers={handleSaveTowers}
+                  onSaveTowers={(next) => {
+                    if (!moduleReadOnly) handleSaveTowers(next);
+                  }}
                   cpes={cpes}
-                  onSaveCpes={handleSaveCpes}
+                  onSaveCpes={(next) => {
+                    if (!moduleReadOnly) handleSaveCpes(next);
+                  }}
                   telegram={telegram}
-                  onSaveTelegram={handleSaveTelegram}
+                  onSaveTelegram={(next) => {
+                    if (!moduleReadOnly) handleSaveTelegram(next);
+                  }}
                   vouchers={vouchers}
-                  onSaveVouchers={handleSaveVouchers}
+                  onSaveVouchers={(next) => {
+                    if (!moduleReadOnly) handleSaveVouchers(next);
+                  }}
                   resellers={resellers}
-                  onSaveResellers={handleSaveResellers}
-                  onSaveToVault={handleSaveToVault}
+                  onSaveResellers={(next) => {
+                    if (!moduleReadOnly) handleSaveResellers(next);
+                  }}
+                  onSaveToVault={(name, content, type) => {
+                    if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                  }}
+                  readOnly={moduleReadOnly}
                 />
               )}
 
@@ -1369,6 +1422,13 @@ export default function App() {
         </main>
       </div>
 
+      <BottomQuickNav
+        lang={lang}
+        activeModule={activeModule}
+        user={user}
+        onSelectTarget={handleSelectNavTarget}
+      />
+
       <BackupVaultModal
         open={vaultOpen}
         onClose={() => setVaultOpen(false)}
@@ -1376,8 +1436,13 @@ export default function App() {
         mode={mode}
         activeRouter={activeRouter}
         items={vaultItems}
-        onAddItem={handleAddVaultItem}
-        onDeleteItem={handleDeleteVaultItem}
+        onAddItem={(item) => {
+          if (getModuleGroupAccessLevel(user, 'mikrotik') === 'full') handleAddVaultItem(item);
+        }}
+        onDeleteItem={(id) => {
+          if (getModuleGroupAccessLevel(user, 'mikrotik') === 'full') handleDeleteVaultItem(id);
+        }}
+        readOnly={getModuleGroupAccessLevel(user, 'mikrotik') !== 'full'}
       />
 
       <FloatingAssistant

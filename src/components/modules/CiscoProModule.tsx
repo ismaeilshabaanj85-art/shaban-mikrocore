@@ -3,6 +3,7 @@ import {
   Activity,
   CheckCircle2,
   Cpu,
+  Eye,
   Globe,
   Link2,
   Play,
@@ -10,7 +11,6 @@ import {
   Route,
   Shield,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AppMode, CiscoConfig, Language, RouterProfile } from '../../types/mikrocore';
@@ -37,8 +37,8 @@ interface CiscoProModuleProps {
   activeRouter: RouterProfile;
   tenantUuid?: string;
   focusedTab?: CiscoTabId;
-  onTabChange?: (tab: CiscoTabId) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
@@ -47,8 +47,8 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
   activeRouter,
   tenantUuid,
   focusedTab = 'vlans',
-  onTabChange,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [subTab, setSubTab] = useState<CiscoTabId>(focusedTab);
 
@@ -124,6 +124,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
   const [restconfResult, setRestconfResult] = useState('');
 
   const addVlan = () => {
+    if (readOnly) return;
     const nextId = (config.vlans[config.vlans.length - 1]?.id || 10) + 10;
     setConfig({
       ...config,
@@ -161,6 +162,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
   });
 
   const handlePushMikrotikLacp = async () => {
+    if (readOnly) return;
     const effTenant =
       tenantUuid || loadSession()?.tenantUuid || '00000000-0000-4000-8000-000000000001';
     setLacpPushing(true);
@@ -192,15 +194,6 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
     );
   };
 
-  const tabItems: Array<{ id: CiscoTabId; labelAr: string; labelEn: string; icon: React.ReactNode }> = [
-    { id: 'vlans', labelAr: 'VLANs و SVI', labelEn: 'VLANs & SVI', icon: <Cpu className="h-3.5 w-3.5" /> },
-    { id: 'l2', labelAr: 'درع أمان L2', labelEn: 'L2 Security Shield', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-    { id: 'lacp', labelAr: 'الربط المزدوج LACP', labelEn: 'MikroTik LACP Sync', icon: <Link2 className="h-3.5 w-3.5" /> },
-    { id: 'routing', labelAr: 'OSPF & BGP', labelEn: 'OSPF & BGP Routing', icon: <Route className="h-3.5 w-3.5" /> },
-    { id: 'qos', labelAr: 'Auto-QoS ألعاب/صوت', labelEn: 'Auto-QoS & Gaming', icon: <Activity className="h-3.5 w-3.5" /> },
-    { id: 'visual_lab', labelAr: 'المحاكي البصري التفاعلي (Visual Lab)', labelEn: 'Visual Lab', icon: <Sparkles className="h-3.5 w-3.5" /> },
-  ];
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -219,28 +212,28 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
               : 'Interactive Cisco IOS CLI studio for VLANs/SVI, Layer-2 Shield, LACP Bonding sync, OSPF MD5/BGP, and Auto-QoS Gaming/VoIP.'}
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {tabItems.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setSubTab(tab.id);
-                onTabChange?.(tab.id);
-              }}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
-                subTab === tab.id
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-emerald-500/35'
-              }`}
-            >
-              {tab.icon}
-              <span>{lang === 'ar' ? tab.labelAr : tab.labelEn}</span>
-            </button>
-          ))}
-        </div>
       </div>
+
+      {readOnly && (
+        <div
+          data-testid="view-only-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+                : '👁️ View-Only Mode — Read Only (No Edits Allowed)'}
+            </span>
+          </div>
+          <span className="text-[11px] font-normal opacity-80">
+            {lang === 'ar'
+              ? 'تم تعطيل التعديلات وحفظ الخزنة والتنفيذ المباشر لهذا القسم.'
+              : 'Modifications, Vault saves, and direct router pushes are disabled.'}
+          </span>
+        </div>
+      )}
 
       {/* TAB 1: VLANs & SVI */}
       {subTab === 'vlans' && (
@@ -256,8 +249,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
               <button
                 key={dt.id}
                 type="button"
-                onClick={() => setConfig({ ...config, deviceType: dt.id })}
-                className={`rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                disabled={readOnly}
+                onClick={() => !readOnly && setConfig({ ...config, deviceType: dt.id })}
+                className={`rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-60 ${
                   config.deviceType === dt.id
                     ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
                     : 'border-slate-700 bg-[#0B142B] text-slate-400'
@@ -268,7 +262,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             ))}
           </div>
 
-          <div className="noc-glass rounded-2xl p-5 space-y-5">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-5 disabled:opacity-80">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Hostname</label>
@@ -317,14 +311,16 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 <h3 className="text-xs font-bold text-cyan-300">
                   {lang === 'ar' ? 'شبكات VLANs وبوابات SVI (L3)' : 'VLAN Database & L3 SVI'}
                 </h3>
-                <button
-                  type="button"
-                  onClick={addVlan}
-                  className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-200 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? 'إضافة VLAN' : 'Add VLAN'}</span>
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={addVlan}
+                    className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-200 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'إضافة VLAN' : 'Add VLAN'}</span>
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -366,7 +362,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                       placeholder="IP + Mask (for SVI)"
                     />
                     <div className="flex justify-end">
-                      {config.vlans.length > 1 && (
+                      {config.vlans.length > 1 && !readOnly && (
                         <button
                           type="button"
                           onClick={() =>
@@ -468,7 +464,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 {restconfResult}
               </div>
             )}
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -482,8 +478,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </>
       )}
@@ -491,7 +488,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
       {/* TAB 2: Layer-2 Security Hardening */}
       {subTab === 'l2' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 disabled:opacity-80">
             <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
               <ShieldCheck className="h-4 w-4" />
               <span>
@@ -596,7 +593,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 <span>PortFast &amp; BPDU Guard</span>
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -610,8 +607,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </div>
       )}
@@ -619,7 +617,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
       {/* TAB 3: Cisco <-> MikroTik LACP Sync */}
       {subTab === 'lacp' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 disabled:opacity-80">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
@@ -637,19 +635,21 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                disabled={lacpPushing}
-                onClick={handlePushMikrotikLacp}
-                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>
-                  {lang === 'ar'
-                    ? 'تنفيذ كود مايكروتك على السيرفر 🚀'
-                    : 'Execute MikroTik Code on Server 🚀'}
-                </span>
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  disabled={lacpPushing}
+                  onClick={handlePushMikrotikLacp}
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'تنفيذ كود مايكروتك على السيرفر 🚀'
+                      : 'Execute MikroTik Code on Server 🚀'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {lacpPushMsg && (
@@ -712,7 +712,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 />
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             <CodeTerminalBox
@@ -727,8 +727,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
               mode={mode}
               activeRouter={activeRouter}
               syntax="cisco"
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
               showRestApply={false}
+              readOnly={readOnly}
             />
             <CodeTerminalBox
               title={
@@ -742,7 +743,8 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
               mode={mode}
               activeRouter={activeRouter}
               tenantUuid={tenantUuid}
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
+              readOnly={readOnly}
             />
           </div>
         </div>
@@ -751,7 +753,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
       {/* TAB 4: Dynamic Routing (OSPF Multi-Area & MD5 + BGP Prefix-Lists) */}
       {subTab === 'routing' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 disabled:opacity-80">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-bold text-cyan-300 flex items-center gap-2">
                 <Route className="h-4 w-4" />
@@ -919,7 +921,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                 />
               </div>
             )}
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -933,8 +935,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </div>
       )}
@@ -942,7 +945,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
       {/* TAB 5: Auto-QoS & UDP Gaming / VoIP Priority */}
       {subTab === 'qos' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 disabled:opacity-80">
             <h3 className="text-sm font-bold text-cyan-300 flex items-center gap-2">
               <Activity className="h-4 w-4" />
               <span>
@@ -1028,7 +1031,7 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
               />
               <span>Enable Auto-QoS VoIP Trust on Uplink &amp; Access Ports</span>
             </label>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -1042,8 +1045,9 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </div>
       )}

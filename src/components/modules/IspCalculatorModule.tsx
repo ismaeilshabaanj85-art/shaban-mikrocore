@@ -28,6 +28,7 @@ interface IspCalculatorModuleProps {
   activeRouter: RouterProfile;
   tenantUuid: string;
   onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 type CalculatorTab = 'ftth_loss' | 'wireless_fresnel' | 'bandwidth' | 'ipv4_cidr';
@@ -42,6 +43,7 @@ export const IspCalculatorModule: React.FC<IspCalculatorModuleProps> = ({
   activeRouter,
   tenantUuid,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [activeTab, setActiveTab] = useState<CalculatorTab>('ftth_loss');
 
@@ -677,7 +679,8 @@ export const IspCalculatorModule: React.FC<IspCalculatorModuleProps> = ({
             mode={mode}
             activeRouter={activeRouter}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
         </div>
       )}

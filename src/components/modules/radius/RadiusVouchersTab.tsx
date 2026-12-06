@@ -47,6 +47,7 @@ interface RadiusVouchersTabProps {
   activeSessions?: RouterActiveSession[];
   autoHotspotHost?: string;
   autoHotspotSource?: DetectedHotspotHost['source'];
+  readOnly?: boolean;
 }
 
 export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
@@ -65,6 +66,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   activeSessions = [],
   autoHotspotHost,
   autoHotspotSource,
+  readOnly = false,
 }) => {
   const availablePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'hotspot' || p.serviceMode === 'both'),
@@ -99,7 +101,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
 
   const handleGenerate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPlan) return;
+    if (readOnly || !selectedPlan) return;
 
     const assignedReseller =
       paymentType === 'debt' ? resellers.find((r) => r.id === resellerId) : undefined;
@@ -151,6 +153,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   };
 
   const handleToggleBlock = (voucher: BranchTaggedVoucher) => {
+    if (readOnly) return;
     const nextStatus: RadiusVoucherStatus =
       voucher.status === 'blocked' ? 'new' : 'blocked';
     const updated: BranchTaggedVoucher = { ...voucher, status: nextStatus };
@@ -164,6 +167,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
   };
 
   const handleResetVoucher = (voucher: BranchTaggedVoucher) => {
+    if (readOnly) return;
     const resetItem: BranchTaggedVoucher = {
       ...voucher,
       status: 'new',
@@ -292,10 +296,12 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
           onUpdateDesign={onUpdateCardDesign}
           autoHotspotHost={autoHotspotHost}
           autoHotspotSource={autoHotspotSource}
+          readOnly={readOnly}
         />
       ) : (
         <div className="space-y-6">
           {/* Batch Generator Form */}
+          {!readOnly && (
           <form onSubmit={handleGenerate} className="noc-glass rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
@@ -517,6 +523,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
               </div>
             )}
           </form>
+          )}
 
           {/* Optional Master Reseller Branch Filter Bar */}
           {branchFilterBar}
@@ -569,7 +576,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                   <span>{lang === 'ar' ? 'طباعة وتصميم 🖨️' : 'Design & Print 🖨️'}</span>
                 </button>
 
-                {vouchers.length > 0 && (
+                {!readOnly && vouchers.length > 0 && (
                   <button
                     type="button"
                     onClick={() => (onClearVisibleVouchers ? onClearVisibleVouchers() : onSaveVouchers([]))}
@@ -629,7 +636,9 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                       <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
                       <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الدفع / الموزع' : 'Payment'}</th>
                       <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'السعر' : 'Price'}</th>
-                      <th className="px-4 py-2.5 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                      {!readOnly && (
+                        <th className="px-4 py-2.5 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
@@ -673,6 +682,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                         <td className="px-4 py-2.5 font-mono font-bold text-white tabular-nums" dir="ltr">
                           {v.price} {v.currency}
                         </td>
+                        {!readOnly && (
                         <td className="px-4 py-2.5">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -711,6 +721,7 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
                             </button>
                           </div>
                         </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

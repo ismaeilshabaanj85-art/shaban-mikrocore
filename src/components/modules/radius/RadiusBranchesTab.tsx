@@ -17,10 +17,13 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ALL_RBAC_MODULE_GROUPS,
   Language,
+  ModuleAccessLevel,
   RadiusPlan,
   RadiusSubBranch,
   RbacModuleGroup,
+  RbacPermissionsMap,
   RouterOSVersion,
   SystemRadiusSettings,
 } from '../../../types/mikrocore';
@@ -45,8 +48,10 @@ import {
 } from '../../../utils/firebaseCloud';
 import {
   RBAC_GROUP_DEFINITIONS,
-  filterDelegatablePermissions,
-  sanitizeAllowedModules,
+  capAccessLevel,
+  deriveAllowedModulesFromPermissions,
+  filterDelegatableModulePermissions,
+  resolvePermissionsMap,
 } from '../../../utils/rbac';
 import { generateUUID, sanitizeCliToken, sanitizeInput, sha256Hex } from '../../../utils/security';
 
@@ -55,6 +60,7 @@ interface RadiusBranchesTabProps {
   parentTenantUuid: string;
   parentExpiryDate?: string;
   parentAllowedModules?: string[];
+  parentModulePermissions?: RbacPermissionsMap;
   masterPlans: RadiusPlan[];
   radiusSettings: SystemRadiusSettings;
   branches: RadiusSubBranch[];
@@ -63,13 +69,21 @@ interface RadiusBranchesTabProps {
   onBranchesChanged: (next: RadiusSubBranch[]) => void;
   onBranchLiveStatusUpdated: (branchId: string, status: BranchLiveRouterStatus) => void;
   onOpenBranchRadius: (branchId: string) => void;
+  readOnly?: boolean;
 }
+
+const ACCESS_RANK: Record<ModuleAccessLevel, number> = {
+  locked: 0,
+  view_only: 1,
+  full: 2,
+};
 
 export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   lang,
   parentTenantUuid,
   parentExpiryDate,
   parentAllowedModules,
+  parentModulePermissions,
   masterPlans,
   radiusSettings,
   branches,
@@ -78,18 +92,20 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   onBranchesChanged,
   onBranchLiveStatusUpdated,
   onOpenBranchRadius,
+  readOnly = false,
 }) => {
-  const cleanParentModules = sanitizeAllowedModules(parentAllowedModules);
-  const delegatableGroups = cleanParentModules
-    ? RBAC_GROUP_DEFINITIONS.filter((g) => cleanParentModules.includes(g.key))
-    : RBAC_GROUP_DEFINITIONS;
+  const parentEffectiveMap = resolvePermissionsMap(
+    parentModulePermissions,
+    parentAllowedModules,
+    'full'
+  );
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [branchName, setBranchName] = useState('');
   const [subUsername, setSubUsername] = useState('');
   const [subPassword, setSubPassword] = useState('');
-  const [newBranchAllowedModules, setNewBranchAllowedModules] = useState<RbacModuleGroup[]>(() =>
-    delegatableGroups.map((g) => g.key)
+  const [newBranchPerms, setNewBranchPerms] = useState<Record<RbacModuleGroup, ModuleAccessLevel>>(
+    () => ({ ...parentEffectiveMap })
   );
   const [creating, setCreating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,7 +119,9 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
 
   const [editingPermissionsBranch, setEditingPermissionsBranch] =
     useState<RadiusSubBranch | null>(null);
-  const [editingPermissions, setEditingPermissions] = useState<RbacModuleGroup[]>([]);
+  const [editingPermissionsMap, setEditingPermissionsMap] = useState<
+    Record<RbacModuleGroup, ModuleAccessLevel>
+  >(() => ({ ...parentEffectiveMap }));
   const [savingPermissions, setSavingPermissions] = useState(false);
 
   const [deletingBranchTarget, setDeletingBranchTarget] = useState<RadiusSubBranch | null>(null);
@@ -113,33 +131,41 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
     setCopiedScript(false);
   }, [connectorModalBranch?.branchId, connectorOs]);
 
-  const toggleCreatePermission = (key: RbacModuleGroup) => {
-    setNewBranchAllowedModules((prev) =>
-      prev.includes(key) ? prev.filter((g) => g !== key) : [...prev, key]
-    );
+  const setCreatePermissionLevel = (key: RbacModuleGroup, level: ModuleAccessLevel) => {
+    const capped = capAccessLevel(parentEffectiveMap[key], level);
+    setNewBranchPerms((prev) => ({ ...prev, [key]: capped }));
   };
 
   const openPermissionsModal = (branch: RadiusSubBranch) => {
-    const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
-    const current = sanitizeAllowedModules(branch.allowedModules);
-    const initial = current
-      ? current.filter((k) => allowedParentKeys.has(k))
-      : delegatableGroups.map((g) => g.key);
-    setEditingPermissions(initial);
+    if (readOnly) return;
+    const initialMap = filterDelegatableModulePermissions(
+      parentModulePermissions,
+      parentAllowedModules,
+      branch.modulePermissions,
+      branch.allowedModules
+    );
+    setEditingPermissionsMap(initialMap);
     setEditingPermissionsBranch(branch);
   };
 
   const handleSaveBranchPermissions = async () => {
-    if (!editingPermissionsBranch) return;
-    const filtered = filterDelegatablePermissions(parentAllowedModules, editingPermissions);
+    if (readOnly || !editingPermissionsBranch) return;
+    const filteredPerms = filterDelegatableModulePermissions(
+      parentModulePermissions,
+      parentAllowedModules,
+      editingPermissionsMap
+    );
+    const filteredModules = deriveAllowedModulesFromPermissions(filteredPerms);
     setSavingPermissions(true);
     try {
       const [subRes, brRes] = await Promise.all([
         cloudPatchSubReseller(editingPermissionsBranch.username, {
-          allowedModules: filtered,
+          allowedModules: filteredModules,
+          modulePermissions: filteredPerms,
         }),
         cloudPatchBranch(parentTenantUuid, editingPermissionsBranch.branchId, {
-          allowedModules: filtered,
+          allowedModules: filteredModules,
+          modulePermissions: filteredPerms,
         }),
       ]);
       if (!subRes.ok || !brRes.ok) {
@@ -155,7 +181,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
       onBranchesChanged(
         branches.map((b) =>
           b.branchId === editingPermissionsBranch.branchId
-            ? { ...b, allowedModules: filtered }
+            ? { ...b, allowedModules: filteredModules, modulePermissions: filteredPerms }
             : b
         )
       );
@@ -173,7 +199,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   };
 
   const handleConfirmDeleteBranch = async () => {
-    if (!deletingBranchTarget) return;
+    if (readOnly || !deletingBranchTarget) return;
     setDeletingBranchBusy(true);
     try {
       const res = await cloudDeleteBranch(
@@ -218,6 +244,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
 
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(branchName);
     const cleanUser = sanitizeInput(subUsername).toLowerCase();
 
@@ -284,8 +311,12 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
         inheritedPlans: masterPlans,
       });
 
-      const allowedParentKeys = new Set(delegatableGroups.map((g) => g.key));
-      const grantedModules = newBranchAllowedModules.filter((k) => allowedParentKeys.has(k));
+      const grantedPerms = filterDelegatableModulePermissions(
+        parentModulePermissions,
+        parentAllowedModules,
+        newBranchPerms
+      );
+      const grantedModules = deriveAllowedModulesFromPermissions(grantedPerms);
 
       const newBranch: RadiusSubBranch = {
         ...cleanData,
@@ -295,6 +326,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
         username: cleanUser,
         status: 'active',
         allowedModules: grantedModules,
+        modulePermissions: grantedPerms,
         createdAt: nowIso,
       };
 
@@ -308,6 +340,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
           status: 'active',
           expiryDate: parentExpiryDate,
           allowedModules: grantedModules,
+          modulePermissions: grantedPerms,
           createdAt: nowIso,
         }),
         cloudPutBranch(parentTenantUuid, newBranch),
@@ -329,7 +362,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
       setBranchName('');
       setSubUsername('');
       setSubPassword('');
-      setNewBranchAllowedModules(delegatableGroups.map((g) => g.key));
+      setNewBranchPerms({ ...parentEffectiveMap });
       setShowAddForm(false);
       setNotice({
         ok: true,
@@ -344,6 +377,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   };
 
   const handleToggleBranchStatus = async (branch: RadiusSubBranch) => {
+    if (readOnly) return;
     const nextStatus: 'active' | 'paused' = branch.status === 'paused' ? 'active' : 'paused';
     setTogglingId(branch.branchId);
     try {
@@ -383,6 +417,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
   };
 
   const handleConnectBranchRouter = async (branch: RadiusSubBranch) => {
+    if (readOnly) return;
     setLinkingBranchId(branch.branchId);
     setConnectorModalBranch(branch);
     try {
@@ -520,15 +555,17 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
             <span>{lang === 'ar' ? 'تحديث الحالة' : 'Refresh'}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="add-branch-toggle-btn"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(0,229,255,0.22)] hover:brightness-110 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{lang === 'ar' ? '+ إضافة شبكة فرعية' : '+ Add Sub-Branch'}</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              data-testid="add-branch-toggle-btn"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(0,229,255,0.22)] hover:brightness-110 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{lang === 'ar' ? '+ إضافة شبكة فرعية' : '+ Add Sub-Branch'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -546,7 +583,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
       )}
 
       {/* Create Sub-Branch Form */}
-      {showAddForm && (
+      {showAddForm && !readOnly && (
         <form
           onSubmit={handleCreateBranch}
           data-testid="create-branch-form"
@@ -639,42 +676,68 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
             </button>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
             <p className="text-[11px] font-bold text-cyan-300">
               {lang === 'ar'
-                ? 'صلاحيات الموزع الفرعي (محددة ضمن صلاحياتك الممنوحة):'
-                : 'Sub-Branch Permissions (Scoped to your granted modules):'}
+                ? 'صلاحيات الموزع الفرعي (كامل ✅ / مشاهدة فقط 👁️ / مقفل 🔒 — مقيدة بصلاحياتك):'
+                : 'Sub-Branch Permissions (Full ✅ / View-Only 👁️ / Locked 🔒 — Scoped to your tier):'}
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {RBAC_GROUP_DEFINITIONS.map((grp) => {
-                const parentHas = delegatableGroups.some((d) => d.key === grp.key);
-                const checked = parentHas && newBranchAllowedModules.includes(grp.key);
+                const parentLevel = parentEffectiveMap[grp.key];
+                const parentLocked = parentLevel === 'locked';
+                const currentLevel = capAccessLevel(parentLevel, newBranchPerms[grp.key] ?? parentLevel);
                 return (
-                  <label
+                  <div
                     key={grp.key}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                      !parentHas
-                        ? 'border-slate-800 bg-slate-950/60 text-slate-500 opacity-75 cursor-not-allowed'
-                        : checked
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100 cursor-pointer'
-                        : 'border-slate-700 bg-slate-900/70 text-slate-400 cursor-pointer'
+                    data-testid={`branch-create-rbac-${grp.key}`}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      parentLocked
+                        ? 'border-slate-800 bg-slate-950/60 text-slate-500 opacity-75'
+                        : currentLevel === 'full'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                        : currentLevel === 'view_only'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!parentHas}
-                      onChange={() => parentHas && toggleCreatePermission(grp.key)}
-                      data-testid={`branch-create-rbac-${grp.key}`}
-                      className="accent-cyan-400"
-                    />
-                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
-                    {!parentHas && (
+                    <span className="truncate">{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    {parentLocked ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
-                        🔒 {lang === 'ar' ? 'غير مفعل من الإدارة' : 'Locked by Admin'}
+                        🔒 {lang === 'ar' ? 'مقفل من الإدارة' : 'Locked by Admin'}
                       </span>
+                    ) : (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(
+                          [
+                            { id: 'full', ar: 'كامل ✅', en: 'Full ✅', cls: 'bg-emerald-500 text-slate-950 border-emerald-400' },
+                            { id: 'view_only', ar: 'مشاهدة 👁️', en: 'View 👁️', cls: 'bg-amber-400 text-slate-950 border-amber-300' },
+                            { id: 'locked', ar: 'مقفل 🔒', en: 'Locked 🔒', cls: 'bg-rose-500 text-white border-rose-400' },
+                          ] as const
+                        ).map((opt) => {
+                          const disabled = ACCESS_RANK[opt.id] > ACCESS_RANK[parentLevel];
+                          const selected = currentLevel === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => setCreatePermissionLevel(grp.key, opt.id)}
+                              className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition ${
+                                disabled
+                                  ? 'border-slate-800 bg-slate-950 text-slate-600 opacity-45 cursor-not-allowed'
+                                  : selected
+                                  ? `${opt.cls} cursor-pointer`
+                                  : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-white cursor-pointer'
+                              }`}
+                            >
+                              {lang === 'ar' ? opt.ar : opt.en}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </label>
+                  </div>
                 );
               })}
             </div>
@@ -816,26 +879,28 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
 
                 {/* 3 Clear Actions */}
                 <div className="grid grid-cols-1 gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={linkingBranchId === branch.branchId}
-                    data-testid={`branch-link-btn-${branch.branchId}`}
-                    onClick={() => handleConnectBranchRouter(branch)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-cyan-400/45 bg-cyan-500/15 px-3 py-2 text-xs font-extrabold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-50"
-                  >
-                    <Zap className="h-3.5 w-3.5" />
-                    <span>
-                      {linkingBranchId === branch.branchId
-                        ? lang === 'ar'
-                          ? 'جارٍ الربط...'
-                          : 'Linking...'
-                        : lang === 'ar'
-                        ? 'ربط راوتر الفرع ⚡'
-                        : 'Link Branch Router ⚡'}
-                    </span>
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      disabled={linkingBranchId === branch.branchId}
+                      data-testid={`branch-link-btn-${branch.branchId}`}
+                      onClick={() => handleConnectBranchRouter(branch)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-cyan-400/45 bg-cyan-500/15 px-3 py-2 text-xs font-extrabold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-50"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {linkingBranchId === branch.branchId
+                          ? lang === 'ar'
+                            ? 'جارٍ الربط...'
+                            : 'Linking...'
+                          : lang === 'ar'
+                          ? 'ربط راوتر الفرع ⚡'
+                          : 'Link Branch Router ⚡'}
+                      </span>
+                    </button>
+                  )}
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={readOnly ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
                     <button
                       type="button"
                       data-testid={`branch-open-radius-btn-${branch.branchId}`}
@@ -848,55 +913,59 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={togglingId === branch.branchId}
-                      data-testid={`branch-toggle-status-btn-${branch.branchId}`}
-                      onClick={() => handleToggleBranchStatus(branch)}
-                      className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap ${
-                        isPaused
-                          ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                          : 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                      }`}
-                    >
-                      {isPaused ? (
-                        <>
-                          <PlayCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span>{lang === 'ar' ? 'تفعيل ▶️' : 'Activate ▶️'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <PauseCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span>{lang === 'ar' ? 'إيقاف مؤقت ⏸️' : 'Pause ⏸️'}</span>
-                        </>
-                      )}
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={togglingId === branch.branchId}
+                        data-testid={`branch-toggle-status-btn-${branch.branchId}`}
+                        onClick={() => handleToggleBranchStatus(branch)}
+                        className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                          isPaused
+                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                            : 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        {isPaused ? (
+                          <>
+                            <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{lang === 'ar' ? 'تفعيل ▶️' : 'Activate ▶️'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{lang === 'ar' ? 'إيقاف مؤقت ⏸️' : 'Pause ⏸️'}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      data-testid={`branch-permissions-btn-${branch.branchId}`}
-                      onClick={() => openPermissionsModal(branch)}
-                      className="flex items-center justify-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-2 py-2 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {lang === 'ar' ? 'الصلاحيات' : 'Permissions'}
-                        {branch.allowedModules ? ` (${branch.allowedModules.length})` : ''}
-                      </span>
-                    </button>
+                  {!readOnly && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid={`branch-permissions-btn-${branch.branchId}`}
+                        onClick={() => openPermissionsModal(branch)}
+                        className="flex items-center justify-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-2 py-2 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {lang === 'ar' ? 'الصلاحيات' : 'Permissions'}
+                          {branch.allowedModules ? ` (${branch.allowedModules.length})` : ''}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      data-testid={`branch-delete-btn-${branch.branchId}`}
-                      onClick={() => setDeletingBranchTarget(branch)}
-                      className="flex items-center justify-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2 py-2 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>{lang === 'ar' ? 'حذف الشبكة الفرعية' : 'Delete Branch'}</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        data-testid={`branch-delete-btn-${branch.branchId}`}
+                        onClick={() => setDeletingBranchTarget(branch)}
+                        className="flex items-center justify-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2 py-2 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{lang === 'ar' ? 'حذف الشبكة الفرعية' : 'Delete Branch'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1020,46 +1089,74 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2 max-h-72 overflow-y-auto pe-1">
+            <div className="space-y-2 max-h-80 overflow-y-auto pe-1">
               {RBAC_GROUP_DEFINITIONS.map((grp) => {
-                const parentLicensed =
-                  !cleanParentModules || cleanParentModules.includes(grp.key);
-                const checked = parentLicensed && editingPermissions.includes(grp.key);
+                const parentLevel = parentEffectiveMap[grp.key];
+                const parentLocked = parentLevel === 'locked';
+                const currentLevel = capAccessLevel(
+                  parentLevel,
+                  editingPermissionsMap[grp.key] ?? parentLevel
+                );
                 return (
-                  <label
+                  <div
                     key={grp.key}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition ${
-                      !parentLicensed
-                        ? 'border-slate-800 bg-slate-950/70 text-slate-500 opacity-70 cursor-not-allowed'
-                        : checked
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100 cursor-pointer'
-                        : 'border-slate-700 bg-slate-900/70 text-slate-400 cursor-pointer'
+                    data-testid={`branch-edit-rbac-${grp.key}`}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition ${
+                      parentLocked
+                        ? 'border-slate-800 bg-slate-950/70 text-slate-500 opacity-70'
+                        : currentLevel === 'full'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                        : currentLevel === 'view_only'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
                     }`}
                   >
-                    <span className="flex items-center gap-2">
-                      {!parentLicensed && <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
-                      <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      {parentLocked && <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+                      <span className="truncate">{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
                     </span>
-                    {parentLicensed ? (
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setEditingPermissions((prev) =>
-                            prev.includes(grp.key)
-                              ? prev.filter((k) => k !== grp.key)
-                              : [...prev, grp.key]
-                          )
-                        }
-                        data-testid={`branch-edit-rbac-${grp.key}`}
-                        className="h-4 w-4 accent-cyan-400"
-                      />
-                    ) : (
+                    {parentLocked ? (
                       <span className="text-[10px] font-semibold text-amber-400">
                         {lang === 'ar' ? '🔒 غير مفعل من الإدارة' : '🔒 Not Licensed'}
                       </span>
+                    ) : (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(
+                          [
+                            { id: 'full', ar: 'كامل ✅', en: 'Full ✅', cls: 'bg-emerald-500 text-slate-950 border-emerald-400' },
+                            { id: 'view_only', ar: 'مشاهدة 👁️', en: 'View 👁️', cls: 'bg-amber-400 text-slate-950 border-amber-300' },
+                            { id: 'locked', ar: 'مقفل 🔒', en: 'Locked 🔒', cls: 'bg-rose-500 text-white border-rose-400' },
+                          ] as const
+                        ).map((opt) => {
+                          const disabled = ACCESS_RANK[opt.id] > ACCESS_RANK[parentLevel];
+                          const selected = currentLevel === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={disabled}
+                              data-testid={`branch-edit-rbac-${grp.key}-${opt.id}`}
+                              onClick={() =>
+                                setEditingPermissionsMap((prev) => ({
+                                  ...prev,
+                                  [grp.key]: capAccessLevel(parentLevel, opt.id),
+                                }))
+                              }
+                              className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition ${
+                                disabled
+                                  ? 'border-slate-800 bg-slate-950 text-slate-600 opacity-45 cursor-not-allowed'
+                                  : selected
+                                  ? `${opt.cls} cursor-pointer`
+                                  : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-white cursor-pointer'
+                              }`}
+                            >
+                              {lang === 'ar' ? opt.ar : opt.en}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </label>
+                  </div>
                 );
               })}
             </div>

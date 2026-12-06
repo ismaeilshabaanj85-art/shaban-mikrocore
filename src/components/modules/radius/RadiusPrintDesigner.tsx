@@ -67,6 +67,7 @@ interface RadiusPrintDesignerProps {
   onUpdateDesign: (next: RadiusCardDesignConfig) => void;
   autoHotspotHost?: string;
   autoHotspotSource?: DetectedHotspotHost['source'];
+  readOnly?: boolean;
 }
 
 export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
@@ -76,6 +77,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
   onUpdateDesign,
   autoHotspotHost,
   autoHotspotSource = 'fallback',
+  readOnly = false,
 }) => {
   const [maxCards, setMaxCards] = useState<number>(24);
   const [showAdvancedDns, setShowAdvancedDns] = useState(false);
@@ -92,6 +94,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
   ];
 
   const handleUploadBg = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (readOnly) return;
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -109,6 +112,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
   };
 
   const updatePos = (axis: 'x' | 'y', val: number) => {
+    if (readOnly) return;
     onUpdateDesign({
       ...design,
       positions: {
@@ -471,6 +475,7 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
           </button>
         </div>
 
+        {!readOnly && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-slate-400">
@@ -572,8 +577,11 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Template Selector + Custom Background Upload */}
+        {!readOnly && (
+        <>
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {templates.map((tpl) => (
@@ -710,6 +718,8 @@ export const RadiusPrintDesigner: React.FC<RadiusPrintDesignerProps> = ({
               </div>
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
 

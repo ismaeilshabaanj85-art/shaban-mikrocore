@@ -1,12 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Cable,
+  Eye,
   HardDrive,
   Radio,
-  Router as RouterIcon,
   Shield,
-  Sparkles,
-  Wifi,
 } from 'lucide-react';
 import { AppMode, Language, RouterProfile } from '../../types/mikrocore';
 import {
@@ -32,8 +29,8 @@ interface MultiVendorWorkspaceModuleProps {
   tenantUuid: string;
   initialTab?: MultiVendorTabIntent;
   hideHeader?: boolean;
-  onTabChange?: (tab: MultiVendorTabIntent) => void;
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProps> = ({
@@ -43,8 +40,8 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
   activeRouter,
   initialTab = 'primary',
   hideHeader = false,
-  onTabChange,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const isAr = lang === 'ar';
 
@@ -149,75 +146,58 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
       mgmtIp: airMgmtIp,
     });
 
+    const viewOnlyBanner = readOnly ? (
+      <div
+        data-testid="view-only-banner"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+      >
+        <div className="flex items-center gap-2">
+          <Eye className="h-4 w-4 shrink-0" />
+          <span>
+            {isAr
+              ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+              : '👁️ View-Only Mode — Read Only (No Edits Allowed)'}
+          </span>
+        </div>
+        <span className="text-[11px] font-normal opacity-80">
+          {isAr
+            ? 'تم تعطيل التعديل وحفظ الخزنة لهذا القسم.'
+            : 'Edits and Vault saves are disabled for this section.'}
+        </span>
+      </div>
+    ) : null;
+
     return (
       <div className="space-y-6" data-testid="workspace-ubiquiti">
-        <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-400/35 bg-blue-500/15 text-blue-300">
-                <Radio className="h-5 w-5" />
+        {!hideHeader && (
+          <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-400/35 bg-blue-500/15 text-blue-300">
+                  <Radio className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-extrabold text-white">
+                    {isAr
+                      ? 'قسم Ubiquiti (EdgeOS / UniFi / AirMAX Pro)'
+                      : 'Ubiquiti Enterprise Suite (EdgeOS / UniFi / AirMAX)'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {isAr
+                      ? `برمجة راوترات EdgeRouter، جسور AirMAX PtP، ربط Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP})، والمحاكي البصري.`
+                      : `EdgeRouter multi-WAN CLI, AirMAX PtP profiles, Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}), and Visual Packet Tracer Lab.`}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-xl font-extrabold text-white">
-                  {isAr
-                    ? 'قسم Ubiquiti (EdgeOS / UniFi / AirMAX Pro)'
-                    : 'Ubiquiti Enterprise Suite (EdgeOS / UniFi / AirMAX)'}
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {isAr
-                    ? `برمجة راوترات EdgeRouter، جسور AirMAX PtP، ربط Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP})، والمحاكي البصري.`
-                    : `EdgeRouter multi-WAN CLI, AirMAX PtP profiles, Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}), and Visual Packet Tracer Lab.`}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                {
-                  id: 'edgeos' as const,
-                  labelAr: 'راوتر EdgeOS / UniFi',
-                  labelEn: 'EdgeOS Multi-WAN & RADIUS',
-                  icon: <RouterIcon className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'airmax' as const,
-                  labelAr: 'أطباق AirMAX PtP',
-                  labelEn: 'AirMAX PtP / UniFi',
-                  icon: <Wifi className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'visual_lab' as const,
-                  labelAr: 'المحاكي البصري التفاعلي (Visual Lab)',
-                  labelEn: 'Interactive Visual Lab',
-                  icon: <Sparkles className="h-3.5 w-3.5" />,
-                },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setUbntTab(t.id);
-                    onTabChange?.(
-                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'airmax' ? 'secondary' : 'primary'
-                    );
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
-                    ubntTab === t.id
-                      ? 'border-blue-400 bg-blue-500/20 text-blue-100'
-                      : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-blue-400/40'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{isAr ? t.labelAr : t.labelEn}</span>
-                </button>
-              ))}
             </div>
           </div>
-        </div>
+        )}
+
+        {viewOnlyBanner}
 
         {ubntTab === 'edgeos' && (
           <div className="space-y-5">
-            <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+            <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs disabled:opacity-80">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Hostname</label>
                 <input
@@ -326,7 +306,7 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                   <span>{isAr ? 'حساب TR-069 Option 43 تلقائي' : 'TR-069 DHCP Option 43'}</span>
                 </label>
               </div>
-            </div>
+            </fieldset>
 
             <CodeTerminalBox
               title={isAr ? `أوامر EdgeOS الكاملة (${edgeHostname})` : `Ubiquiti EdgeOS CLI (${edgeHostname})`}
@@ -336,15 +316,16 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
               mode={mode}
               activeRouter={activeRouter}
               syntax="cisco"
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
               showRestApply={false}
+              readOnly={readOnly}
             />
           </div>
         )}
 
         {ubntTab === 'airmax' && (
           <div className="space-y-5">
-            <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+            <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs disabled:opacity-80">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Device Identity</label>
                 <input
@@ -419,7 +400,7 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                   className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-emerald-200"
                 />
               </div>
-            </div>
+            </fieldset>
 
             <CodeTerminalBox
               title={isAr ? `إعدادات airOS 8 / AirMAX (${airDevice})` : `Ubiquiti airOS Profile (${airDevice})`}
@@ -429,8 +410,9 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
               mode={mode}
               activeRouter={activeRouter}
               syntax="cisco"
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
               showRestApply={false}
+              readOnly={readOnly}
             />
           </div>
         )}
@@ -465,67 +447,43 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
 
     return (
       <div className="space-y-6" data-testid="workspace-pfsense">
-        <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-teal-400/35 bg-teal-500/15 text-teal-300">
-                <Shield className="h-5 w-5" />
+        {!hideHeader && (
+          <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-teal-400/35 bg-teal-500/15 text-teal-300">
+                  <Shield className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-extrabold text-white">
+                    {isAr ? 'قسم pfSense / OPNsense Enterprise' : 'pfSense / OPNsense Enterprise'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {isAr
+                      ? `بناء بوابات Gateway Group لدمج الخطوط، Outbound NAT، وربط Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) والمحاكي البصري.`
+                      : `Multi-WAN Gateway Groups, PF NAT, Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) & Visual Packet Tracer Lab.`}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-xl font-extrabold text-white">
-                  {isAr ? 'قسم pfSense / OPNsense Enterprise' : 'pfSense / OPNsense Enterprise'}
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {isAr
-                    ? `بناء بوابات Gateway Group لدمج الخطوط، Outbound NAT، وربط Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) والمحاكي البصري.`
-                    : `Multi-WAN Gateway Groups, PF NAT, Cloud RADIUS (${SHABAN_CENTRAL_SERVER_IP}) & Visual Packet Tracer Lab.`}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                {
-                  id: 'gateway' as const,
-                  labelAr: 'سيرفر التوزيع والـ Multi-WAN',
-                  labelEn: 'Multi-WAN Gateway Group',
-                  icon: <RouterIcon className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'firewall' as const,
-                  labelAr: 'الجدار الناري (PF Firewall)',
-                  labelEn: 'PF Firewall Rules',
-                  icon: <Shield className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'visual_lab' as const,
-                  labelAr: 'المحاكي البصري التفاعلي (Visual Lab)',
-                  labelEn: 'Interactive Visual Lab',
-                  icon: <Sparkles className="h-3.5 w-3.5" />,
-                },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setPfTab(t.id);
-                    onTabChange?.(
-                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'firewall' ? 'secondary' : 'primary'
-                    );
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
-                    pfTab === t.id
-                      ? 'border-teal-400 bg-teal-500/20 text-teal-100'
-                      : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-teal-400/40'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{isAr ? t.labelAr : t.labelEn}</span>
-                </button>
-              ))}
             </div>
           </div>
-        </div>
+        )}
+
+        {readOnly && (
+          <div
+            data-testid="view-only-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 shrink-0" />
+              <span>
+                {isAr
+                  ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+                  : '👁️ View-Only Mode — Read Only (No Edits Allowed)'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {pfTab === 'firewall' && (
           <div className="space-y-5">
@@ -558,15 +516,16 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
               mode={mode}
               activeRouter={activeRouter}
               syntax="cisco"
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
               showRestApply={false}
+              readOnly={readOnly}
             />
           </div>
         )}
 
         {pfTab === 'gateway' && (
           <div className="space-y-5">
-            <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+            <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs disabled:opacity-80">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Platform</label>
                 <select
@@ -684,7 +643,7 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                   <span>Allow TR-069 &amp; VPN Ports</span>
                 </label>
               </div>
-            </div>
+            </fieldset>
 
             <CodeTerminalBox
               title={isAr ? `قواعد ${pfVariant.toUpperCase()} (${pfHost})` : `${pfVariant.toUpperCase()} Rules & CLI (${pfHost})`}
@@ -694,8 +653,9 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
               mode={mode}
               activeRouter={activeRouter}
               syntax="cisco"
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
               showRestApply={false}
+              readOnly={readOnly}
             />
           </div>
         )}
@@ -794,55 +754,29 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                 </p>
               </div>
             </div>
+          </div>
+        </div>
+      )}
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                {
-                  id: 'config' as const,
-                  labelAr: 'برمجة OLT / BRAS',
-                  labelEn: 'OLT / BRAS Config',
-                  icon: <Cable className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'profiles' as const,
-                  labelAr: 'بروفايلات DBA/Line/Service',
-                  labelEn: 'DBA / Line / Service Profiles',
-                  icon: <HardDrive className="h-3.5 w-3.5" />,
-                },
-                {
-                  id: 'visual_lab' as const,
-                  labelAr: 'محاكي OLT التفاعلي (Visual Lab)',
-                  labelEn: 'OLT Visual Lab',
-                  icon: <Sparkles className="h-3.5 w-3.5" />,
-                },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setHwTab(t.id);
-                    onTabChange?.(
-                      t.id === 'visual_lab' ? 'visual_lab' : t.id === 'profiles' ? 'secondary' : 'primary'
-                    );
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
-                    hwTab === t.id
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-100'
-                      : 'border-slate-700 bg-[#0B142B] text-slate-300 hover:border-amber-400/40'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{isAr ? t.labelAr : t.labelEn}</span>
-                </button>
-              ))}
-            </div>
+      {readOnly && (
+        <div
+          data-testid="view-only-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 shrink-0" />
+            <span>
+              {isAr
+                ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+                : '👁️ View-Only Mode — Read Only (No Edits Allowed)'}
+            </span>
           </div>
         </div>
       )}
 
       {hwTab === 'config' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs disabled:opacity-80">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
                 {isAr ? 'نوع الجهاز والمنصة' : 'Device Platform'}
@@ -917,7 +851,7 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-white"
               />
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -931,15 +865,16 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </div>
       )}
 
       {hwTab === 'profiles' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs disabled:opacity-80">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
                 {isAr ? 'نوع منصة OLT' : 'OLT Platform'}
@@ -1036,7 +971,7 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
                 />
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={isAr ? 'بروفايلات DBA و Line و Service الجاهزة' : 'GPON DBA / Line / Service Profiles CLI'}
@@ -1046,8 +981,9 @@ export const MultiVendorWorkspaceModule: React.FC<MultiVendorWorkspaceModuleProp
             mode={mode}
             activeRouter={activeRouter}
             syntax="cisco"
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
             showRestApply={false}
+            readOnly={readOnly}
           />
         </div>
       )}

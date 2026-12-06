@@ -3,6 +3,7 @@ import {
   CustomerAccount,
   RadiusSubBranch,
   RadiusTenantData,
+  RbacPermissionsMap,
   SubResellerAuthRecord,
 } from '../types/mikrocore';
 import {
@@ -16,7 +17,7 @@ import {
   sanitizeInput,
   verifySaltedSha256,
 } from './security';
-import { sanitizeAllowedModules } from './rbac';
+import { sanitizeAllowedModules, sanitizeModulePermissions } from './rbac';
 
 export const FIREBASE_RTDB_URL = 'https://shaban-mikrocore-default-rtdb.firebaseio.com';
 
@@ -35,6 +36,7 @@ export interface CloudTenantRecord {
   status?: 'active' | 'suspended';
   accountType?: AccountType;
   allowedModules?: string[];
+  modulePermissions?: RbacPermissionsMap;
   createdAt: string;
   updatedAt?: number;
 }
@@ -44,6 +46,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
   const resolvedAccountType: AccountType =
     account.accountType === 'reseller' ? 'reseller' : 'standard';
   const normalizedModules = sanitizeAllowedModules(account.allowedModules);
+  const normalizedPerms = sanitizeModulePermissions(account.modulePermissions);
   return {
     id: account.id,
     uid: account.tenantUuid,
@@ -59,6 +62,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
     status: account.status === 'suspended' ? 'suspended' : 'active',
     accountType: resolvedAccountType,
     ...(normalizedModules !== undefined ? { allowedModules: normalizedModules } : {}),
+    ...(normalizedPerms !== undefined ? { modulePermissions: normalizedPerms } : {}),
     createdAt: account.createdAt,
     updatedAt: Date.now(),
   };
@@ -81,6 +85,7 @@ export function fromCloudTenantRecord(
   const id = String(rec.id || resolvedUuid);
   const isSuspended = rec.isActive === false || rec.status === 'suspended';
   const allowedModules = sanitizeAllowedModules(rec.allowedModules);
+  const modulePermissions = sanitizeModulePermissions(rec.modulePermissions);
   return {
     id,
     tenantUuid: resolvedUuid,
@@ -92,6 +97,7 @@ export function fromCloudTenantRecord(
     status: isSuspended ? 'suspended' : 'active',
     accountType: rec.accountType === 'reseller' ? 'reseller' : 'standard',
     ...(allowedModules !== undefined ? { allowedModules } : {}),
+    ...(modulePermissions !== undefined ? { modulePermissions } : {}),
     createdAt: String(rec.createdAt || new Date().toISOString()),
   };
 }
@@ -182,10 +188,15 @@ export async function cloudFetchAllTenants(): Promise<{
       // Merge so reseller role and complete fields are never lost across /tenants and /users
       const mergedModules =
         mapped.allowedModules !== undefined ? mapped.allowedModules : existing.allowedModules;
+      const mergedPerms =
+        mapped.modulePermissions !== undefined
+          ? mapped.modulePermissions
+          : existing.modulePermissions;
       byKey.set(dedupeKey, {
         ...existing,
         ...mapped,
         ...(mergedModules !== undefined ? { allowedModules: mergedModules } : {}),
+        ...(mergedPerms !== undefined ? { modulePermissions: mergedPerms } : {}),
         accountType:
           existing.accountType === 'reseller' || mapped.accountType === 'reseller'
             ? 'reseller'
@@ -268,17 +279,29 @@ export async function cloudFetchTenant(usernameLower: string): Promise<{
 
 export async function cloudFetchTenantAllowedModules(
   tenantUuid: string
-): Promise<{ ok: boolean; allowedModules?: string[] }> {
+): Promise<{ ok: boolean; allowedModules?: string[]; modulePermissions?: RbacPermissionsMap }> {
   const safeUid = sanitizeFirebasePathKey(sanitizeCliToken(tenantUuid, 'tenant'), 'tenant');
   try {
-    const res = await fetchWithTimeout(
-      `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}/allowedModules.json`,
-      { method: 'GET', cache: 'no-store' }
-    );
-    if (!res.ok) return { ok: false };
-    const raw = (await res.json()) as unknown;
+    const [modRes, permRes] = await Promise.all([
+      fetchWithTimeout(
+        `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}/allowedModules.json`,
+        { method: 'GET', cache: 'no-store' }
+      ),
+      fetchWithTimeout(
+        `${FIREBASE_RTDB_URL}/tenants/${encodeURIComponent(safeUid)}/modulePermissions.json`,
+        { method: 'GET', cache: 'no-store' }
+      ).catch(() => null),
+    ]);
+    if (!modRes.ok) return { ok: false };
+    const raw = (await modRes.json()) as unknown;
     const sanitized = sanitizeAllowedModules(raw);
-    return { ok: true, ...(sanitized !== undefined ? { allowedModules: sanitized } : {}) };
+    const rawPerms = permRes && permRes.ok ? ((await permRes.json()) as unknown) : undefined;
+    const sanitizedPerms = sanitizeModulePermissions(rawPerms);
+    return {
+      ok: true,
+      ...(sanitized !== undefined ? { allowedModules: sanitized } : {}),
+      ...(sanitizedPerms !== undefined ? { modulePermissions: sanitizedPerms } : {}),
+    };
   } catch {
     return { ok: false };
   }
@@ -2080,6 +2103,7 @@ function mapSubResellerRecord(
     return null;
   }
   const allowedModules = sanitizeAllowedModules(raw.allowedModules);
+  const modulePermissions = sanitizeModulePermissions(raw.modulePermissions);
   return {
     username: sanitizeInput(String(raw.username || fallbackUsername)).toLowerCase(),
     passwordHash: String(raw.passwordHash),
@@ -2092,6 +2116,7 @@ function mapSubResellerRecord(
     status: raw.status === 'paused' ? 'paused' : 'active',
     expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
     ...(allowedModules !== undefined ? { allowedModules } : {}),
+    ...(modulePermissions !== undefined ? { modulePermissions } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
   };
 }
@@ -2197,6 +2222,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
   const branchId = sanitizeCliToken(String(raw.branchId || fallbackBranchId), fallbackBranchId);
   const parentTenantUuid = sanitizeCliToken(String(raw.parentTenantUuid || ''), 'parent');
   const allowedModules = sanitizeAllowedModules(raw.allowedModules);
+  const modulePermissions = sanitizeModulePermissions(raw.modulePermissions);
   return {
     branchId,
     parentTenantUuid,
@@ -2208,6 +2234,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
         ? raw.bound_router_serial.trim()
         : undefined,
     ...(allowedModules !== undefined ? { allowedModules } : {}),
+    ...(modulePermissions !== undefined ? { modulePermissions } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
     setup: raw.setup
       ? {

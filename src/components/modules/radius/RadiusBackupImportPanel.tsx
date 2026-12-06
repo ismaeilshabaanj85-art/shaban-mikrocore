@@ -53,6 +53,7 @@ interface RadiusBackupImportPanelProps {
   }) => void;
   onImportedRoutedCards?: (routed: RoutedImportBatch) => void;
   onAutoCreatedPlans?: (plans: RadiusPlan[]) => void;
+  readOnly?: boolean;
 }
 
 type ImportModeTab = 'dma' | 'excel';
@@ -71,6 +72,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   onImportedCards,
   onImportedRoutedCards,
   onAutoCreatedPlans,
+  readOnly = false,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [importTab, setImportTab] = useState<ImportModeTab>('dma');
@@ -284,7 +286,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   };
 
   const handleCommitBulkImport = async () => {
-    if (parsedImport.rows.length === 0) return;
+    if (readOnly || parsedImport.rows.length === 0) return;
     setImporting(true);
     try {
       if (isMasterReseller && routedImport && onImportedRoutedCards) {
@@ -378,6 +380,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
   };
 
   const handleOpenImportTab = (tab: ImportModeTab) => {
+    if (readOnly) return;
     if (expanded && importTab === tab) {
       setExpanded(false);
       return;
@@ -424,6 +427,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
             </div>
           </div>
 
+          {!readOnly && (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -432,6 +436,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -471,41 +476,45 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleOpenImportTab('dma')}
-            aria-expanded={expanded && importTab === 'dma'}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-              expanded && importTab === 'dma'
-                ? 'border-indigo-400 bg-indigo-400 text-slate-950'
-                : 'border-indigo-500/35 bg-[#0B142B] text-indigo-200 hover:border-indigo-400'
-            }`}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>
-              {lang === 'ar'
-                ? 'استيراد بصيغة DMA (.csv / .txt)'
-                : 'Import DMA (.csv / .txt)'}
-            </span>
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleOpenImportTab('dma')}
+                aria-expanded={expanded && importTab === 'dma'}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                  expanded && importTab === 'dma'
+                    ? 'border-indigo-400 bg-indigo-400 text-slate-950'
+                    : 'border-indigo-500/35 bg-[#0B142B] text-indigo-200 hover:border-indigo-400'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'استيراد بصيغة DMA (.csv / .txt)'
+                    : 'Import DMA (.csv / .txt)'}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => handleOpenImportTab('excel')}
-            aria-expanded={expanded && importTab === 'excel'}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-              expanded && importTab === 'excel'
-                ? 'border-indigo-400 bg-indigo-400 text-slate-950'
-                : 'border-indigo-500/35 bg-[#0B142B] text-indigo-200 hover:border-indigo-400'
-            }`}
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>
-              {lang === 'ar'
-                ? 'استيراد من ملف Excel (.xlsx / .xls)'
-                : 'Import Excel (.xlsx / .xls)'}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => handleOpenImportTab('excel')}
+                aria-expanded={expanded && importTab === 'excel'}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                  expanded && importTab === 'excel'
+                    ? 'border-indigo-400 bg-indigo-400 text-slate-950'
+                    : 'border-indigo-500/35 bg-[#0B142B] text-indigo-200 hover:border-indigo-400'
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'استيراد من ملف Excel (.xlsx / .xls)'
+                    : 'Import Excel (.xlsx / .xls)'}
+                </span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -523,7 +532,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
       )}
 
       {/* Expanded Bulk Import Workspace */}
-      {expanded && (
+      {!readOnly && expanded && (
         <div className="rounded-2xl border border-indigo-500/25 bg-[#050A18]/70 p-4 space-y-4">
           {/* Active Mode Summary + Package & Branch Routing */}
           <div className="flex flex-wrap items-center justify-between gap-3">

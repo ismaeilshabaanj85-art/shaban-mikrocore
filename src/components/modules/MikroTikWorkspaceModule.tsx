@@ -1,22 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity,
-  Archive,
-  Calculator,
-  Construction,
-  FlaskConical,
-  Gauge,
-  Globe,
-  Radio,
-  RadioTower,
+  Eye,
   Router as RouterIcon,
-  SatelliteDish,
-  Shield,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-  UserCheck,
-  Wand2,
 } from 'lucide-react';
 import {
   AppMode,
@@ -97,7 +82,7 @@ interface MikroTikWorkspaceModuleProps {
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
   initialSubTab?: MikroTikSubTab;
   initialEnterpriseTool?: MikroTikEnterpriseToolId;
-  onSubTabChange?: (tab: MikroTikSubTab) => void;
+  readOnly?: boolean;
 }
 
 export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = ({
@@ -131,7 +116,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
   onSaveToVault,
   initialSubTab = 'subscribers',
   initialEnterpriseTool = 'public_ip',
-  onSubTabChange,
+  readOnly = false,
 }) => {
   const isAr = lang === 'ar';
   const [subTab, setSubTab] = useState<MikroTikSubTab>(initialSubTab);
@@ -146,134 +131,24 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
     setEnterpriseTool(initialEnterpriseTool);
   }, [initialEnterpriseTool]);
 
-  const tabs: Array<{
-    id: MikroTikSubTab;
-    labelAr: string;
-    labelEn: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'subscribers',
-      labelAr: 'المشتركون والحسابات',
-      labelEn: 'Subscribers & Accounts',
-      icon: <UserCheck className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'load_balancing',
-      labelAr: 'دمج الخطوط (PCC/NTH)',
-      labelEn: 'Load Balancing',
-      icon: <Activity className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'pcc_security',
-      labelAr: 'الجدار الناري والـ NAT',
-      labelEn: 'Firewall / NAT & Starlink',
-      icon: <Shield className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'wizard',
-      labelAr: 'المعالج التلقائي',
-      labelEn: 'Zero-Touch Setup',
-      icon: <Wand2 className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'troubleshooter',
-      labelAr: 'الطرفية والتشخيص',
-      labelEn: 'Troubleshooter',
-      icon: <Terminal className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'speedtest',
-      labelAr: 'فحص السرعة',
-      labelEn: 'SpeedTest Pro',
-      icon: <Gauge className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'portal',
-      labelAr: 'صفحة الدخول',
-      labelEn: 'Captive Portal',
-      icon: <Radio className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'enterprise_tools',
-      labelAr: 'الحماية والتقارير',
-      labelEn: 'Enterprise Tools',
-      icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'vault',
-      labelAr: 'النسخ الاحتياطي',
-      labelEn: 'Backup Vault',
-      icon: <Archive className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'calculator',
-      labelAr: 'حاسبة الشبكات',
-      labelEn: 'ISP Calculator',
-      icon: <Calculator className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'sandbox',
-      labelAr: 'محاكي الأوامر CLI',
-      labelEn: 'CLI Sandbox',
-      icon: <FlaskConical className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'visual_lab',
-      labelAr: 'محاكي ميكروتك البصري',
-      labelEn: 'Visual Packet Lab',
-      icon: <Sparkles className="h-3.5 w-3.5 shrink-0" />,
-    },
-  ];
-
-  const enterpriseTools: Array<{
-    id: MikroTikEnterpriseToolId;
-    labelAr: string;
-    labelEn: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'public_ip',
-      labelAr: 'الـ IP العام والوصول البعيد',
-      labelEn: 'Public IP & Remote',
-      icon: <Globe className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'starlink_quota',
-      labelAr: 'حصة ستارلينك الذكية',
-      labelEn: 'Starlink Quota',
-      icon: <SatelliteDish className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'quota_guard',
-      labelAr: 'حارس الحصص والتخفيض',
-      labelEn: 'Quota Guard',
-      icon: <Gauge className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'loop_protect',
-      labelAr: 'حماية اللوب والعزل',
-      labelEn: 'Loop Protect',
-      icon: <RadioTower className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'maintenance_mode',
-      labelAr: 'وضع الصيانة الآمن',
-      labelEn: 'Maintenance Mode',
-      icon: <Construction className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'daily_report',
-      labelAr: 'التقرير اليومي للترافيك',
-      labelEn: 'Daily Report',
-      icon: <Activity className="h-3.5 w-3.5" />,
-    },
-  ];
-
   return (
     <div className="space-y-5" data-testid="workspace-mikrotik">
-      {/* Header + Single Clean Isolated Sub-Tab Bar */}
-      <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
+      {readOnly && (
+        <div
+          data-testid="view-only-banner"
+          className="flex items-center gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <Eye className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+          <span>
+            {isAr
+              ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+              : '👁️ View-Only Mode — Editing and router commands are disabled'}
+          </span>
+        </div>
+      )}
+
+      {/* Clean Single-View Header (Navigation driven by Sidebar) */}
+      <div className="noc-glass rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-300 shrink-0">
@@ -285,8 +160,8 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAr
-                  ? `الراوتر النشط: ${activeRouter.name} (${activeRouter.osVersion.toUpperCase()}) · كل تبويب يعمل في مساحة معزولة تماماً.`
-                  : `Active Router: ${activeRouter.name} (${activeRouter.osVersion.toUpperCase()}) · Strictly isolated sub-workspaces.`}
+                  ? `الراوتر النشط: ${activeRouter.name} (${activeRouter.osVersion.toUpperCase()})`
+                  : `Active Router: ${activeRouter.name} (${activeRouter.osVersion.toUpperCase()})`}
               </p>
             </div>
           </div>
@@ -296,37 +171,6 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           >
             {activeRouter.model} · {activeRouter.osVersion.toUpperCase()}
           </span>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label={isAr ? 'أقسام مايكروتك' : 'MikroTik Sub-Tabs'}
-          className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
-        >
-          {tabs.map((t) => {
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`mikrotik-subtab-${t.id}`}
-                onClick={() => {
-                  setSubTab(t.id);
-                  onSubTabChange?.(t.id);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 min-h-[40px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'border-cyan-400 bg-cyan-400 text-slate-950 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
-                    : 'border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-cyan-400/40 hover:text-white'
-                }`}
-              >
-                {t.icon}
-                <span>{isAr ? t.labelAr : t.labelEn}</span>
-              </button>
-            );
-          })}
         </div>
       </div>
 
@@ -344,6 +188,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           initialTab="accounts"
           forcedTab="accounts"
           hideHeader
+          readOnly={readOnly}
           onInventoryUpdated={onInventoryUpdated}
           onQuickBackup={onQuickBackup}
         />
@@ -356,6 +201,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
           onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
         />
       )}
 
@@ -366,6 +212,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
           onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
         />
       )}
 
@@ -376,6 +223,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
           onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
         />
       )}
 
@@ -386,6 +234,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
           onTestInSandbox={onTestInSandbox}
+          readOnly={readOnly}
         />
       )}
 
@@ -404,46 +253,25 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           lang={lang}
           portal={portal}
           onSavePortal={onSavePortal}
+          readOnly={readOnly}
         />
       )}
 
       {subTab === 'enterprise_tools' && (
-        <div className="space-y-4">
-          <div className="noc-glass rounded-2xl p-3 flex flex-wrap items-center gap-1.5">
-            {enterpriseTools.map((tool) => {
-              const active = enterpriseTool === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => setEnterpriseTool(tool.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 min-h-[38px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : 'border-slate-800 bg-[#050A18]/80 text-slate-300 hover:border-emerald-400/40'
-                  }`}
-                >
-                  {tool.icon}
-                  <span>{isAr ? tool.labelAr : tool.labelEn}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <MikroTikEnterpriseModules
-            activeModule={enterpriseTool}
-            lang={lang}
-            mode={mode}
-            activeRouter={activeRouter}
-            tenantUuid={tenantUuid}
-            publicInfo={publicInfo}
-            onPublicInfoUpdated={onPublicInfoUpdated}
-            liveTelemetry={liveTelemetry}
-            dailyTraffic={dailyTraffic}
-            onResetDailyTraffic={onResetDailyTraffic}
-            onSaveToVault={onSaveToVault}
-          />
-        </div>
+        <MikroTikEnterpriseModules
+          activeModule={enterpriseTool}
+          lang={lang}
+          mode={mode}
+          activeRouter={activeRouter}
+          tenantUuid={tenantUuid}
+          publicInfo={publicInfo}
+          onPublicInfoUpdated={onPublicInfoUpdated}
+          liveTelemetry={liveTelemetry}
+          dailyTraffic={dailyTraffic}
+          onResetDailyTraffic={onResetDailyTraffic}
+          onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
+        />
       )}
 
       {subTab === 'vault' && (
@@ -457,6 +285,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           onDeleteItem={onDeleteVaultItem}
           onRestoreToSandbox={onTestInSandbox}
           onReloadTenantData={onReloadTenantData}
+          readOnly={readOnly}
         />
       )}
 
@@ -467,6 +296,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
           onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
         />
       )}
 
@@ -478,6 +308,7 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           pendingScript={pendingSandboxScript}
           onClearPendingScript={onClearPendingSandboxScript}
           onPromoteToLive={onPromoteToLive}
+          readOnly={readOnly}
         />
       )}
 

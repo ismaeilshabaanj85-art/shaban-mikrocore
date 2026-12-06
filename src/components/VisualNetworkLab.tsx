@@ -840,7 +840,7 @@ export const VisualNetworkLab: React.FC<VisualNetworkLabProps> = ({
             dir="ltr"
             data-visual-canvas="true"
             onClick={() => setSelectedLinkId(null)}
-            className="relative h-[580px] w-full overflow-auto bg-[#040814] select-none"
+            className="relative h-[430px] sm:h-[580px] w-full overflow-auto bg-[#040814] select-none"
           >
             <div
               style={{ width: `${Math.round(920 * zoom)}px`, height: `${Math.round(600 * zoom)}px` }}

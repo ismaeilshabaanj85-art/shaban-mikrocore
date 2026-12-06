@@ -26,6 +26,7 @@ interface TroubleshooterTerminalModuleProps {
   activeRouter: RouterProfile;
   tenantUuid?: string;
   onTestInSandbox: (script: string) => void;
+  readOnly?: boolean;
 }
 
 export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModuleProps> = ({
@@ -34,6 +35,7 @@ export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModule
   activeRouter,
   tenantUuid,
   onTestInSandbox,
+  readOnly = false,
 }) => {
   const [selectedId, setSelectedId] = useState<ScenarioId>('block_apps');
   const [answers, setAnswers] = useState<Record<string, string>>({
@@ -71,7 +73,7 @@ export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModule
   };
 
   const handleApplyDirect = async () => {
-    if (!generatedCode) return;
+    if (readOnly || !generatedCode) return;
     const effectiveTenant =
       tenantUuid || loadSession()?.tenantUuid || '00000000-0000-4000-8000-000000000001';
 
@@ -274,23 +276,25 @@ export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModule
               <span>{lang === 'ar' ? 'اختبار في المحاكي' : 'Test in Sandbox'}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={!ready || pushing}
-              onClick={handleApplyDirect}
-              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-40 cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>
-                {pushing
-                  ? lang === 'ar'
-                    ? 'جارٍ الإرسال...'
-                    : 'Pushing...'
-                  : lang === 'ar'
-                  ? 'إرسال وتنفيذ مباشر على الراوتر 🚀'
-                  : 'Push & Execute on Router 🚀'}
-              </span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={!ready || pushing}
+                onClick={handleApplyDirect}
+                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-40 cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>
+                  {pushing
+                    ? lang === 'ar'
+                      ? 'جارٍ الإرسال...'
+                      : 'Pushing...'
+                    : lang === 'ar'
+                    ? 'إرسال وتنفيذ مباشر على الراوتر 🚀'
+                    : 'Push & Execute on Router 🚀'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 

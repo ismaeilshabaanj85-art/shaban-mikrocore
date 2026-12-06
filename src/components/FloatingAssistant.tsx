@@ -198,7 +198,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
         onClick={() => setOpen((o) => !o)}
         aria-label="ismaeil AI"
         data-preserve-surface="true"
-        className="no-print fixed bottom-20 md:bottom-6 end-4 sm:end-6 z-40 flex items-center gap-2 rounded-2xl border border-sky-700 dark:border-sky-400/60 bg-sky-600 dark:bg-slate-900 px-4 py-3 text-xs font-extrabold text-white dark:text-sky-100 shadow-lg transition hover:border-sky-300 cursor-pointer"
+        className="no-print fixed bottom-20 end-4 sm:end-6 z-40 flex items-center gap-2 rounded-2xl border border-sky-700 dark:border-sky-400/60 bg-sky-600 dark:bg-slate-900 px-4 py-3 text-xs font-extrabold text-white dark:text-sky-100 shadow-lg transition hover:border-sky-300 cursor-pointer"
       >
         <Sparkles className="h-4 w-4 text-white dark:text-sky-400" />
         <span dir="ltr">ismaeil AI</span>
@@ -206,7 +206,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
       {/* Interactive Chat Panel */}
       {open && (
-        <div className="no-print fixed bottom-36 md:bottom-22 end-4 sm:end-6 z-50 flex h-[540px] w-[calc(100vw-2rem)] max-w-md flex-col rounded-3xl noc-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+        <div className="no-print fixed bottom-36 end-4 sm:end-6 z-50 flex h-[500px] max-h-[calc(100vh-11rem)] w-[calc(100vw-2rem)] max-w-md flex-col rounded-3xl noc-glass bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/15">

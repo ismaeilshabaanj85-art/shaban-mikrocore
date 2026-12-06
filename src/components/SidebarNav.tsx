@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Eye,
   HardDrive,
   Lock,
   Radio,
@@ -16,9 +17,13 @@ import {
   Ticket,
   X,
 } from 'lucide-react';
-import { Language, ModuleId, SessionUser } from '../types/mikrocore';
+import { Language, ModuleAccessLevel, ModuleId, SessionUser } from '../types/mikrocore';
 import { APP_VERSION } from '../engine/enterpriseToolsEngine';
-import { canAccessPermissionsPanel, isModuleGroupAuthorized } from '../utils/rbac';
+import {
+  canAccessPermissionsPanel,
+  getModuleAccessLevel,
+  getModuleGroupAccessLevel,
+} from '../utils/rbac';
 import type { FtthTab } from './modules/FtthCoreModule';
 import type { NocTab } from './modules/LiveNocDashboard';
 import type { CiscoTabId } from './modules/CiscoProModule';
@@ -62,7 +67,7 @@ interface DropdownNavItem {
   id: ModuleId;
   labelAr: string;
   labelEn: string;
-  authorized: boolean;
+  accessLevel: ModuleAccessLevel;
   showLockBadge?: boolean;
   ftthTab?: FtthTab;
   nocTab?: NocTab;
@@ -79,7 +84,7 @@ interface DropdownNavSection {
   titleEn: string;
   icon: React.ReactNode;
   accent: AccentTone;
-  sectionAuthorized: boolean;
+  sectionAccessLevel: ModuleAccessLevel;
   items: DropdownNavItem[];
 }
 
@@ -103,18 +108,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const isAr = lang === 'ar';
 
   const accordionSections: DropdownNavSection[] = useMemo(() => {
-    const mikrotikAuth = isModuleGroupAuthorized(user, 'mikrotik');
-    const ciscoAuth = isModuleGroupAuthorized(user, 'cisco');
-    const ubiquitiAuth = isModuleGroupAuthorized(user, 'ubiquiti');
-    const pfsenseAuth = isModuleGroupAuthorized(user, 'pfsense');
-    const huaweiZteAuth = isModuleGroupAuthorized(user, 'huawei_zte');
-    const ftthAuth = isModuleGroupAuthorized(user, 'ftth');
-    const radiusAuth = isModuleGroupAuthorized(user, 'radius');
-    const towersFinanceAuth = isModuleGroupAuthorized(user, 'towers_finance');
+    const mikrotikLevel = getModuleGroupAccessLevel(user, 'mikrotik');
+    const ciscoLevel = getModuleGroupAccessLevel(user, 'cisco');
+    const ubiquitiLevel = getModuleGroupAccessLevel(user, 'ubiquiti');
+    const pfsenseLevel = getModuleGroupAccessLevel(user, 'pfsense');
+    const huaweiZteLevel = getModuleGroupAccessLevel(user, 'huawei_zte');
+    const ftthLevel = getModuleGroupAccessLevel(user, 'ftth');
+    const radiusLevel = getModuleGroupAccessLevel(user, 'radius');
+    const towersFinanceLevel = getModuleGroupAccessLevel(user, 'towers_finance');
     const showPermissionsSection = canAccessPermissionsPanel(user);
     const isSuperAdmin = user.role === 'superadmin';
     const isMasterDistributor =
       user.role !== 'superadmin' && user.accountType === 'reseller' && !user.branchId;
+
+    const effectiveRadiusFinanceLevel: ModuleAccessLevel =
+      towersFinanceLevel !== 'locked' ? towersFinanceLevel : radiusLevel;
 
     const sections: DropdownNavSection[] = [
       {
@@ -123,7 +131,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Control & NOC Monitor',
         icon: <Activity className="h-4 w-4 shrink-0" />,
         accent: 'cyan',
-        sectionAuthorized: mikrotikAuth,
+        sectionAccessLevel: mikrotikLevel,
         items: [
           {
             key: 'noc_overview',
@@ -131,7 +139,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             nocTab: 'overview',
             labelAr: 'نظرة عامة حية',
             labelEn: 'Live Overview',
-            authorized: mikrotikAuth,
+            accessLevel: mikrotikLevel,
           },
           {
             key: 'noc_topology',
@@ -139,15 +147,46 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             nocTab: 'topology',
             labelAr: 'خريطة الشبكة',
             labelEn: 'Network Topology',
-            authorized: mikrotikAuth,
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'noc_daily_report',
+            id: 'daily_report',
+            labelAr: 'تقرير استهلاك السيرفر اليومي',
+            labelEn: 'Daily Server Traffic Report',
+            accessLevel: mikrotikLevel,
           },
           {
             key: 'noc_logs',
             id: 'noc',
             nocTab: 'logs',
-            labelAr: 'السجلات والتنبيهات',
+            labelAr: 'السجلات',
             labelEn: 'Logs & Alerts',
-            authorized: mikrotikAuth,
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'noc_sessions',
+            id: 'noc',
+            nocTab: 'sessions',
+            labelAr: 'المتصلون الآن',
+            labelEn: 'Active Sessions',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'noc_dishes',
+            id: 'noc',
+            nocTab: 'dishes',
+            labelAr: 'الصحون والأبراج',
+            labelEn: 'Dishes & Towers',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'noc_ips',
+            id: 'noc',
+            nocTab: 'ips',
+            labelAr: 'الآيبيات وكاشف المتطفلين',
+            labelEn: 'IPs & Intruders',
+            accessLevel: mikrotikLevel,
           },
         ],
       },
@@ -157,65 +196,130 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'MikroTik Suite',
         icon: <Router className="h-4 w-4 shrink-0" />,
         accent: 'sky',
-        sectionAuthorized: mikrotikAuth,
+        sectionAccessLevel: mikrotikLevel,
         items: [
+          {
+            key: 'mt_ismaeil_lb',
+            id: 'ismaeil_lb',
+            mikrotikTab: 'load_balancing',
+            labelAr: 'طريقة إسماعيل بالدمج',
+            labelEn: "Ismaeil's Method LB",
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_pcc_security',
+            id: 'pcc_security',
+            mikrotikTab: 'pcc_security',
+            labelAr: 'دمج الخطوط والحماية',
+            labelEn: 'Multi-WAN PCC & Shield',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_troubleshooter',
+            id: 'troubleshooter',
+            mikrotikTab: 'troubleshooter',
+            labelAr: 'تعديلات ومساعدات + التيرمينال',
+            labelEn: 'Troubleshooter & Terminal',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_public_ip',
+            id: 'public_ip',
+            labelAr: 'جلب الآيبي العالمي',
+            labelEn: 'Public IP & DDNS',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_starlink_quota',
+            id: 'starlink_quota',
+            labelAr: 'حماية حصة الستارلينك',
+            labelEn: 'Starlink Quota Saver',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_quota_guard',
+            id: 'quota_guard',
+            labelAr: 'حارس الحصص والتصغير التلقائي',
+            labelEn: 'Smart Quota Guard',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_loop_protect',
+            id: 'loop_protect',
+            labelAr: 'الحماية من الحلقات وعواصف البث',
+            labelEn: 'Loop & Storm Protect',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_maintenance_mode',
+            id: 'maintenance_mode',
+            labelAr: 'وضع الصيانة الطارئة',
+            labelEn: 'Emergency Maintenance',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_portal',
+            id: 'portal',
+            mikrotikTab: 'portal',
+            labelAr: 'مصمم صفحة الهوتسبوت',
+            labelEn: 'Hotspot Portal Designer',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_sim',
+            id: 'mikrotik_lab',
+            mikrotikTab: 'visual_lab',
+            labelAr: 'محاكي ميكروتك البصري',
+            labelEn: 'MikroTik Visual Lab',
+            accessLevel: mikrotikLevel,
+          },
           {
             key: 'mt_subscribers',
             id: 'mikrotik_workspace',
             mikrotikTab: 'subscribers',
-            labelAr: 'إدارة المشتركين',
-            labelEn: 'Subscribers Manager',
-            authorized: mikrotikAuth,
+            labelAr: 'إدارة المشتركين والحسابات',
+            labelEn: 'Subscribers & Accounts',
+            accessLevel: mikrotikLevel,
           },
           {
-            key: 'mt_lb',
-            id: 'mikrotik_workspace',
-            mikrotikTab: 'load_balancing',
-            matchModules: ['ismaeil_lb'],
-            labelAr: 'دمج الخطوط (PCC / NTH)',
-            labelEn: 'Load Balancing (PCC / NTH)',
-            authorized: mikrotikAuth,
-          },
-          {
-            key: 'mt_firewall',
-            id: 'mikrotik_workspace',
-            mikrotikTab: 'pcc_security',
-            matchModules: ['pcc_security'],
-            labelAr: 'الجدار الناري والـ NAT',
-            labelEn: 'Firewall & NAT Security',
-            authorized: mikrotikAuth,
-          },
-          {
-            key: 'mt_tools',
-            id: 'mikrotik_workspace',
+            key: 'mt_wizard',
+            id: 'wizard',
             mikrotikTab: 'wizard',
-            matchModules: [
-              'wizard',
-              'troubleshooter',
-              'speedtest',
-              'portal',
-              'vault',
-              'calculator',
-              'sandbox',
-              'public_ip',
-              'starlink_quota',
-              'quota_guard',
-              'loop_protect',
-              'maintenance_mode',
-              'daily_report',
-            ],
-            labelAr: 'أدوات ومعالج مايكروتك',
-            labelEn: 'Wizard & Enterprise Tools',
-            authorized: mikrotikAuth,
+            labelAr: 'المعالج التلقائي (Zero-Touch)',
+            labelEn: 'Zero-Touch Wizard',
+            accessLevel: mikrotikLevel,
           },
           {
-            key: 'mt_sim',
-            id: 'mikrotik_workspace',
-            mikrotikTab: 'visual_lab',
-            matchModules: ['mikrotik_lab'],
-            labelAr: 'محاكي ميكروتك',
-            labelEn: 'MikroTik Visual Lab',
-            authorized: mikrotikAuth,
+            key: 'mt_speedtest',
+            id: 'speedtest',
+            mikrotikTab: 'speedtest',
+            labelAr: 'قياس السرعة وفحص الخطوط',
+            labelEn: 'SpeedTest Pro',
+            accessLevel: mikrotikLevel,
+          },
+          {
+            key: 'mt_calculator',
+            id: 'calculator',
+            mikrotikTab: 'calculator',
+            labelAr: 'حاسبة هندسة الـ ISP',
+            labelEn: 'ISP Calculator',
+            accessLevel: getModuleAccessLevel(user, 'calculator'),
+          },
+          {
+            key: 'mt_vault',
+            id: 'vault',
+            mikrotikTab: 'vault',
+            labelAr: 'خزنة النسخ الاحتياطي',
+            labelEn: 'Backup Vault',
+            accessLevel: getModuleAccessLevel(user, 'vault'),
+          },
+          {
+            key: 'mt_sandbox',
+            id: 'sandbox',
+            mikrotikTab: 'sandbox',
+            labelAr: 'محاكي الأوامر CLI Sandbox',
+            labelEn: 'CLI Sandbox Simulator',
+            accessLevel: getModuleAccessLevel(user, 'sandbox'),
           },
         ],
       },
@@ -225,42 +329,55 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Cisco IOS Pro',
         icon: <Cpu className="h-4 w-4 shrink-0" />,
         accent: 'emerald',
-        sectionAuthorized: ciscoAuth,
+        sectionAccessLevel: ciscoLevel,
         items: [
           {
             key: 'cisco_cli',
-            id: 'cisco',
+            id: 'cisco_vlans',
             ciscoTab: 'vlans',
-            matchModules: ['cisco_vlans'],
             labelAr: 'مولّد الأوامر و VLANs',
             labelEn: 'IOS CLI & VLANs',
-            authorized: ciscoAuth,
+            accessLevel: ciscoLevel,
           },
           {
             key: 'cisco_routing',
-            id: 'cisco',
+            id: 'cisco_routing',
             ciscoTab: 'routing',
-            matchModules: ['cisco_routing'],
             labelAr: 'التوجيه والـ VLAN (OSPF/BGP)',
-            labelEn: 'Routing & VLANs (OSPF/BGP)',
-            authorized: ciscoAuth,
+            labelEn: 'Routing & VLANs',
+            accessLevel: ciscoLevel,
           },
           {
             key: 'cisco_l2',
-            id: 'cisco',
+            id: 'cisco_l2',
             ciscoTab: 'l2',
-            matchModules: ['cisco_l2', 'cisco_lacp', 'cisco_qos'],
-            labelAr: 'أمان L2 و LACP و QoS',
-            labelEn: 'L2 Shield, LACP & QoS',
-            authorized: ciscoAuth,
+            labelAr: 'أمان L2 والحماية',
+            labelEn: 'L2 Security Shield',
+            accessLevel: ciscoLevel,
+          },
+          {
+            key: 'cisco_lacp',
+            id: 'cisco_lacp',
+            ciscoTab: 'lacp',
+            labelAr: 'تجميع الروابط LACP',
+            labelEn: 'LACP EtherChannel',
+            accessLevel: ciscoLevel,
+          },
+          {
+            key: 'cisco_qos',
+            id: 'cisco_qos',
+            ciscoTab: 'qos',
+            labelAr: 'جودة الخدمة Auto-QoS',
+            labelEn: 'Enterprise Auto-QoS',
+            accessLevel: ciscoLevel,
           },
           {
             key: 'cisco_sim',
             id: 'cisco',
             ciscoTab: 'visual_lab',
-            labelAr: 'محاكي سيسكو',
+            labelAr: 'محاكي سيسكو البصري',
             labelEn: 'Cisco Visual Lab',
-            authorized: ciscoAuth,
+            accessLevel: ciscoLevel,
           },
         ],
       },
@@ -270,23 +387,23 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Ubiquiti (EdgeOS / UniFi)',
         icon: <Radio className="h-4 w-4 shrink-0" />,
         accent: 'blue',
-        sectionAuthorized: ubiquitiAuth,
+        sectionAccessLevel: ubiquitiLevel,
         items: [
           {
             key: 'ubnt_edge',
             id: 'ubiquiti_pro',
             multiVendorTab: 'primary',
-            labelAr: 'البرمجة من الصفر (EdgeOS)',
+            labelAr: 'البرمجة من الصفر',
             labelEn: 'Zero-to-Hero EdgeOS',
-            authorized: ubiquitiAuth,
+            accessLevel: ubiquitiLevel,
           },
           {
             key: 'ubnt_dishes',
             id: 'ubiquiti_pro',
             multiVendorTab: 'secondary',
-            labelAr: 'الصحون والروابط (AirMAX)',
+            labelAr: 'الصحون والروابط',
             labelEn: 'Dishes & PtP Links',
-            authorized: ubiquitiAuth,
+            accessLevel: ubiquitiLevel,
           },
           {
             key: 'ubnt_sim',
@@ -294,7 +411,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             multiVendorTab: 'visual_lab',
             labelAr: 'محاكي يوبيكويتي والصحون',
             labelEn: 'Ubiquiti & RF Visual Lab',
-            authorized: ubiquitiAuth,
+            accessLevel: ubiquitiLevel,
           },
         ],
       },
@@ -304,7 +421,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'pfSense / OPNsense',
         icon: <Shield className="h-4 w-4 shrink-0" />,
         accent: 'teal',
-        sectionAuthorized: pfsenseAuth,
+        sectionAccessLevel: pfsenseLevel,
         items: [
           {
             key: 'pf_gateway',
@@ -312,15 +429,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             multiVendorTab: 'primary',
             labelAr: 'سيرفر التوزيع والـ Multi-WAN',
             labelEn: 'Gateway & Multi-WAN',
-            authorized: pfsenseAuth,
+            accessLevel: pfsenseLevel,
           },
           {
             key: 'pf_firewall',
             id: 'pfsense_pro',
             multiVendorTab: 'secondary',
-            labelAr: 'الجدار الناري وبوابة الأسر',
+            labelAr: 'الجدار الناري',
             labelEn: 'Firewall & Captive Portal',
-            authorized: pfsenseAuth,
+            accessLevel: pfsenseLevel,
           },
           {
             key: 'pf_sim',
@@ -328,7 +445,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             multiVendorTab: 'visual_lab',
             labelAr: 'محاكي pfSense',
             labelEn: 'pfSense Visual Lab',
-            authorized: pfsenseAuth,
+            accessLevel: pfsenseLevel,
           },
         ],
       },
@@ -338,15 +455,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Huawei / ZTE (OLT & BRAS)',
         icon: <HardDrive className="h-4 w-4 shrink-0" />,
         accent: 'amber',
-        sectionAuthorized: huaweiZteAuth,
+        sectionAccessLevel: huaweiZteLevel,
         items: [
           {
             key: 'hw_olt',
             id: 'huawei_zte_pro',
             multiVendorTab: 'primary',
-            labelAr: 'برمجة OLT و BRAS',
+            labelAr: 'برمجة OLT',
             labelEn: 'OLT & BRAS CLI Config',
-            authorized: huaweiZteAuth,
+            accessLevel: huaweiZteLevel,
           },
           {
             key: 'hw_profiles',
@@ -354,7 +471,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             multiVendorTab: 'secondary',
             labelAr: 'بروفايلات DBA / Line / Service',
             labelEn: 'DBA / Line / Service Profiles',
-            authorized: huaweiZteAuth,
+            accessLevel: huaweiZteLevel,
           },
           {
             key: 'hw_sim',
@@ -362,17 +479,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             multiVendorTab: 'visual_lab',
             labelAr: 'محاكي OLT',
             labelEn: 'OLT Visual Lab',
-            authorized: huaweiZteAuth,
+            accessLevel: huaweiZteLevel,
           },
         ],
       },
       {
         sectionKey: 'ftth',
-        titleAr: 'الألياف الضوئية (FTTH)',
-        titleEn: 'FTTH Optical Core',
+        titleAr: 'الألياف الضوئية (FTTH & OLT Pro)',
+        titleEn: 'FTTH & OLT Pro',
         icon: <Cable className="h-4 w-4 shrink-0" />,
         accent: 'amber',
-        sectionAuthorized: ftthAuth,
+        sectionAccessLevel: ftthLevel,
         items: [
           {
             key: 'ftth_olt',
@@ -380,15 +497,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             ftthTab: 'olt_connect',
             labelAr: 'إدارة OLT / ONU',
             labelEn: 'OLT / ONU Management',
-            authorized: ftthAuth,
+            accessLevel: ftthLevel,
           },
           {
             key: 'ftth_subs',
             id: 'ftth_core',
             ftthTab: 'subscribers',
-            labelAr: 'المشتركون والإشارة الضوئية',
+            labelAr: 'المشتركون والإشارات الضوئية',
             labelEn: 'ONU Signal & Subscribers',
-            authorized: ftthAuth,
+            accessLevel: ftthLevel,
           },
           {
             key: 'ftth_fat',
@@ -396,7 +513,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             ftthTab: 'fat_boxes',
             labelAr: 'علب التوزيع FAT Boxes',
             labelEn: 'FAT Distribution Boxes',
-            authorized: ftthAuth,
+            accessLevel: ftthLevel,
           },
           {
             key: 'ftth_budget',
@@ -404,68 +521,89 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             ftthTab: 'optical_budget',
             labelAr: 'حاسبة الإشارة الضوئية',
             labelEn: 'Optical Power Budget',
-            authorized: ftthAuth,
+            accessLevel: ftthLevel,
+          },
+          {
+            key: 'ftth_tickets',
+            id: 'ftth_core',
+            ftthTab: 'field_tickets',
+            labelAr: 'تذاكر الصيانة الميدانية',
+            labelEn: 'Field Maintenance Tickets',
+            accessLevel: ftthLevel,
           },
           {
             key: 'ftth_sim',
             id: 'ftth_core',
             ftthTab: 'visual_lab',
-            labelAr: 'محاكي شبكة FTTH الضوئية',
+            labelAr: 'محاكي FTTH الضوئي',
             labelEn: 'FTTH Optical Visual Lab',
-            authorized: ftthAuth,
+            accessLevel: ftthLevel,
           },
         ],
       },
       {
         sectionKey: 'radius',
-        titleAr: 'الراديوس والبطاقات (Cloud RADIUS)',
+        titleAr: 'الراديوس السحابي (Cloud RADIUS)',
         titleEn: 'Cloud RADIUS & Vouchers',
         icon: <Ticket className="h-4 w-4 shrink-0" />,
         accent: 'violet',
-        sectionAuthorized: radiusAuth || towersFinanceAuth,
+        sectionAccessLevel: radiusLevel !== 'locked' ? radiusLevel : towersFinanceLevel,
         items: [
           {
-            key: 'rad_pppoe',
-            id: 'radius_pppoe',
-            labelAr: 'مشتركي PPPoE',
-            labelEn: 'PPPoE Subscribers',
-            authorized: radiusAuth,
-          },
-          {
-            key: 'rad_vouchers',
-            id: 'radius_vouchers',
-            labelAr: 'بطاقات الهوتسبوت QR / PIN',
-            labelEn: 'Hotspot Vouchers QR / PIN',
-            authorized: radiusAuth,
+            key: 'rad_setup',
+            id: 'radius_setup',
+            labelAr: 'نظرة عامة وربط الراديوس',
+            labelEn: 'Overview & NAS Setup',
+            accessLevel: radiusLevel,
           },
           {
             key: 'rad_profiles',
             id: 'radius_profiles',
-            labelAr: 'الباقات والسرعات',
-            labelEn: 'Speed Profiles & Plans',
-            authorized: radiusAuth,
+            labelAr: 'البروفايلات والباقات',
+            labelEn: 'Profiles & Packages',
+            accessLevel: radiusLevel,
           },
           {
-            key: 'rad_setup',
-            id: 'radius_setup',
-            labelAr: 'إعداد الربط بالراديوس',
-            labelEn: 'RADIUS NAS Setup',
-            authorized: radiusAuth,
+            key: 'rad_vouchers',
+            id: 'radius_vouchers',
+            labelAr: 'بطاقات الهوتسبوت ومصمم الطباعة QR/PIN/User+Pass',
+            labelEn: 'Hotspot Vouchers & Print Studio',
+            accessLevel: radiusLevel,
+          },
+          {
+            key: 'rad_pppoe',
+            id: 'radius_pppoe',
+            labelAr: 'مشتركو المنازل والـ PPPoE',
+            labelEn: 'Home PPPoE Subscribers',
+            accessLevel: radiusLevel,
+          },
+          {
+            key: 'rad_resellers',
+            id: 'radius_resellers',
+            labelAr: 'الموزعون ونقاط البيع',
+            labelEn: 'Resellers & POS',
+            accessLevel: radiusLevel,
+          },
+          {
+            key: 'rad_reports',
+            id: 'radius_reports',
+            labelAr: 'سجل الجلسات والتقارير المالية',
+            labelEn: 'Sessions & Financial Reports',
+            accessLevel: radiusLevel,
           },
           {
             key: 'rad_finance',
             id: 'finance',
             labelAr: 'الفوترة والمالية',
             labelEn: 'Billing & Finance POS',
-            authorized: radiusAuth || towersFinanceAuth,
+            accessLevel: effectiveRadiusFinanceLevel,
           },
           {
-            key: 'rad_resellers',
-            id: 'radius_resellers',
-            matchModules: ['radius_reports', 'towers'],
-            labelAr: 'الموزعون والتقارير والأبراج',
-            labelEn: 'Resellers, Reports & Towers',
-            authorized: radiusAuth,
+            key: 'rad_towers',
+            id: 'towers',
+            labelAr: 'الأبراج والبطارية',
+            labelEn: 'Towers & Battery Guard',
+            accessLevel: effectiveRadiusFinanceLevel,
           },
           ...(isMasterDistributor
             ? [
@@ -474,7 +612,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   id: 'radius_branches' as ModuleId,
                   labelAr: 'إدارة فروع الموزع',
                   labelEn: 'Distributor Branches',
-                  authorized: radiusAuth,
+                  accessLevel: radiusLevel,
                 },
               ]
             : []),
@@ -486,32 +624,32 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Cloud Agent & VPN',
         icon: <Server className="h-4 w-4 shrink-0" />,
         accent: 'sky',
-        sectionAuthorized: true,
+        sectionAccessLevel: 'full',
         items: [
           {
             key: 'conn_agent',
             id: 'connection',
             connectivityTab: 'cloud_agent',
-            labelAr: 'ربط السيرفر (Cloud Agent)',
-            labelEn: 'Server & Cloud Agent',
-            authorized: true,
+            labelAr: 'ربط السيرفر السحابي',
+            labelEn: 'Cloud Server Agent',
+            accessLevel: 'full',
           },
           {
             key: 'conn_vpn',
             id: 'connection',
             connectivityTab: 'vpn_tunnel',
             matchModules: ['vpn_l2tp'],
-            labelAr: 'نفق الـ VPN (WireGuard/L2TP)',
-            labelEn: 'VPN Tunnel (WireGuard/L2TP)',
-            authorized: true,
+            labelAr: 'ربط VPN لميكروتك',
+            labelEn: 'MikroTik VPN Tunnel',
+            accessLevel: 'full',
           },
           {
             key: 'conn_cpe',
             id: 'connection',
             connectivityTab: 'cpe_portal',
-            labelAr: 'إدارة راوترات الزبائن (/cpe-ui)',
-            labelEn: 'Customer Routers (/cpe-ui)',
-            authorized: true,
+            labelAr: 'بوابة إدارة راوترات الزبائن',
+            labelEn: 'Customer CPE Portal (/cpe-ui)',
+            accessLevel: 'full',
           },
         ],
       },
@@ -521,21 +659,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'User Guide & AI Architect',
         icon: <BookOpen className="h-4 w-4 shrink-0" />,
         accent: 'cyan',
-        sectionAuthorized: true,
+        sectionAccessLevel: 'full',
         items: [
           {
             key: 'acad_guide',
             id: 'guide',
             labelAr: 'الدليل التعليمي الشامل',
             labelEn: 'Illustrated User Guide',
-            authorized: true,
+            accessLevel: 'full',
           },
           {
             key: 'acad_ai',
             id: 'ai_assistant',
             labelAr: 'المساعد الذكي AI',
             labelEn: 'Senior AI Architect',
-            authorized: true,
+            accessLevel: 'full',
           },
         ],
       },
@@ -548,7 +686,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         titleEn: 'Permissions & RBAC',
         icon: <Lock className="h-4 w-4 shrink-0" />,
         accent: 'rose',
-        sectionAuthorized: true,
+        sectionAccessLevel: 'full',
         items: isSuperAdmin
           ? [
               {
@@ -556,7 +694,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 id: 'admin',
                 labelAr: 'إدارة الموزعين الرئيسيين',
                 labelEn: 'Master Distributors Admin',
-                authorized: true,
+                accessLevel: 'full',
                 showLockBadge: true,
               },
               {
@@ -564,7 +702,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 id: 'rbac_center',
                 labelAr: 'مصفوفة الصلاحيات والقفل',
                 labelEn: 'Permissions Matrix',
-                authorized: true,
+                accessLevel: 'full',
                 showLockBadge: true,
               },
             ]
@@ -574,7 +712,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 id: 'rbac_center',
                 labelAr: 'تفويض صلاحيات الحسابات الفرعية',
                 labelEn: 'Sub-Account Permissions',
-                authorized: true,
+                accessLevel: 'full',
                 showLockBadge: true,
               },
             ],
@@ -585,36 +723,34 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   }, [user]);
 
   const isNavItemActive = (item: DropdownNavItem): boolean => {
-    const matchesPrimary =
-      item.id === activeModule ||
-      Boolean(item.matchModules && item.matchModules.includes(activeModule));
-    if (!matchesPrimary) return false;
-
     if (item.nocTab) {
       if (activeModule === 'topology') return item.id === 'topology';
-      return item.id === 'noc' && activeNocTab === item.nocTab;
+      return activeModule === 'noc' && activeNocTab === item.nocTab;
     }
-    if (item.mikrotikTab && activeModule === 'mikrotik_workspace') {
-      return activeMikrotikTab === item.mikrotikTab;
+    if (item.ftthTab) {
+      return activeModule === 'ftth_core' && activeFtthTab === item.ftthTab;
     }
-    if (item.ciscoTab && activeModule === 'cisco') {
-      return activeCiscoTab === item.ciscoTab;
+    if (item.connectivityTab) {
+      if (activeModule === 'vpn_l2tp') return item.connectivityTab === 'vpn_tunnel';
+      return activeModule === 'connection' && activeConnectivityTab === item.connectivityTab;
     }
-    if (
-      item.multiVendorTab &&
-      (activeModule === 'ubiquiti_pro' ||
-        activeModule === 'pfsense_pro' ||
-        activeModule === 'huawei_zte_pro')
-    ) {
-      return activeMultiVendorTab === item.multiVendorTab;
+    if (item.multiVendorTab) {
+      return item.id === activeModule && activeMultiVendorTab === item.multiVendorTab;
     }
-    if (item.ftthTab && activeModule === 'ftth_core') {
-      return activeFtthTab === item.ftthTab;
+    if (item.ciscoTab) {
+      if (activeModule === 'cisco') return activeCiscoTab === item.ciscoTab;
+      return item.id === activeModule;
     }
-    if (item.connectivityTab && activeModule === 'connection') {
-      return activeConnectivityTab === item.connectivityTab;
+    if (item.mikrotikTab) {
+      if (activeModule === 'mikrotik_workspace') {
+        return activeMikrotikTab === item.mikrotikTab;
+      }
+      return item.id === activeModule;
     }
-    return true;
+    return (
+      item.id === activeModule ||
+      Boolean(item.matchModules && item.matchModules.includes(activeModule))
+    );
   };
 
   const activeSectionKey = useMemo(() => {
@@ -773,11 +909,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-2 p-3 overflow-y-auto" aria-label="Primary Navigation">
+        <nav className="flex-1 space-y-2 p-3 pb-24 overflow-y-auto" aria-label="Primary Navigation">
           {accordionSections.map((section) => {
             const sectionActive = activeSectionKey === section.sectionKey;
             const isOpen = Boolean(openSections[section.sectionKey]);
             const title = isAr ? section.titleAr : section.titleEn;
+            const sectionLocked = section.sectionAccessLevel === 'locked';
+            const sectionViewOnly = section.sectionAccessLevel === 'view_only';
 
             if (!showExpandedLabels) {
               const firstItem = section.items[0];
@@ -792,7 +930,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   className={`flex w-full items-center justify-center rounded-xl p-2.5 min-h-[42px] transition cursor-pointer ${getSectionHeaderClasses(
                     section.accent,
                     sectionActive
-                  )} ${!section.sectionAuthorized ? 'opacity-75' : ''}`}
+                  )} ${sectionLocked ? 'opacity-75' : ''}`}
                 >
                   <span className={getIconTone(section.accent, sectionActive)}>{section.icon}</span>
                 </button>
@@ -810,19 +948,28 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 min-h-[42px] transition cursor-pointer ${getSectionHeaderClasses(
                     section.accent,
                     sectionActive
-                  )} ${!section.sectionAuthorized ? 'opacity-80' : ''}`}
+                  )} ${sectionLocked ? 'opacity-80' : ''}`}
                 >
                   <span className={getIconTone(section.accent, sectionActive)}>{section.icon}</span>
                   <span className="min-w-0 flex-1 text-start truncate text-xs font-extrabold">
                     {title}
                   </span>
-                  {!section.sectionAuthorized && (
+                  {sectionLocked && (
                     <span
                       data-testid={`sidebar-lock-${section.sectionKey}`}
                       title={isAr ? 'مقفل حسب الصلاحيات' : 'Locked by RBAC'}
                       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-500 dark:text-rose-400"
                     >
                       <Lock className="h-3 w-3" />
+                    </span>
+                  )}
+                  {sectionViewOnly && (
+                    <span
+                      data-testid={`sidebar-viewonly-section-${section.sectionKey}`}
+                      title={isAr ? 'مشاهدة فقط' : 'View-Only'}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                    >
+                      <Eye className="h-3 w-3" />
                     </span>
                   )}
                   <ChevronDown
@@ -839,6 +986,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     {section.items.map((item) => {
                       const active = isNavItemActive(item);
                       const label = isAr ? item.labelAr : item.labelEn;
+                      const isLocked = item.accessLevel === 'locked';
+                      const isViewOnly = item.accessLevel === 'view_only';
                       return (
                         <button
                           key={item.key}
@@ -850,16 +999,23 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                             active
                               ? 'bg-sky-100 text-sky-900 border border-sky-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/60 shadow-sm'
                               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white border border-transparent'
-                          } ${!item.authorized ? 'opacity-75' : ''}`}
+                          } ${isLocked ? 'opacity-75' : ''}`}
                         >
                           <span className="truncate">{label}</span>
-                          {(!item.authorized || item.showLockBadge) && (
+                          {isLocked ? (
                             <Lock
-                              className={`h-3 w-3 shrink-0 ${
-                                item.authorized ? 'text-amber-500 dark:text-amber-400' : 'text-rose-500 dark:text-rose-400'
-                              }`}
+                              className="h-3 w-3 shrink-0 text-rose-500 dark:text-rose-400"
+                              aria-label={isAr ? 'مقفل' : 'Locked'}
                             />
-                          )}
+                          ) : isViewOnly ? (
+                            <Eye
+                              data-testid={`sidebar-viewonly-${item.key}`}
+                              className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400"
+                              aria-label={isAr ? 'مشاهدة فقط' : 'View-Only'}
+                            />
+                          ) : item.showLockBadge ? (
+                            <Lock className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" />
+                          ) : null}
                         </button>
                       );
                     })}

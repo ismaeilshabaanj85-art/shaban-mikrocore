@@ -3,9 +3,7 @@ import {
   Cloud,
   ExternalLink,
   Globe,
-  KeyRound,
   Lock,
-  PlugZap,
   Router as RouterIcon,
   ShieldCheck,
 } from 'lucide-react';
@@ -72,7 +70,6 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
   publicInfo,
   onPublicInfoUpdated,
   initialSubTab = 'cloud_agent',
-  onSubTabChange,
 }) => {
   const isAr = lang === 'ar';
   const [subTab, setSubTab] = useState<UnifiedConnectivitySubTab>(initialSubTab);
@@ -108,36 +105,10 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
     openCustomerRouterPortal(user.tenantUuid, ip, uname);
   };
 
-  const tabs: Array<{
-    id: UnifiedConnectivitySubTab;
-    labelAr: string;
-    labelEn: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'cloud_agent',
-      labelAr: 'ربط السيرفر والوكيل السحابي (Cloud Agent)',
-      labelEn: 'Cloud Agent & 1-Click VPN',
-      icon: <PlugZap className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'vpn_tunnel',
-      labelAr: 'نفق WireGuard & L2TP الآمن (APK / PC)',
-      labelEn: 'WireGuard & L2TP Tunnel',
-      icon: <KeyRound className="h-3.5 w-3.5 shrink-0" />,
-    },
-    {
-      id: 'cpe_portal',
-      labelAr: 'بوابة راوترات العملاء السحابية (/cpe-ui)',
-      labelEn: 'Cloud CPE Router Portal (/cpe-ui)',
-      icon: <Globe className="h-3.5 w-3.5 shrink-0" />,
-    },
-  ];
-
   return (
     <div className="space-y-5" data-testid="workspace-unified-connectivity">
-      {/* Header + 3 Strictly Isolated Sub-Tabs */}
-      <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
+      {/* Header */}
+      <div className="noc-glass rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-300 shrink-0">
@@ -165,37 +136,6 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
               TR-069 ACS
             </span>
           </div>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label={isAr ? 'أقسام الربط السحابي والـ VPN' : 'Unified Connectivity Tabs'}
-          className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
-        >
-          {tabs.map((t) => {
-            const active = subTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`connectivity-subtab-${t.id}`}
-                onClick={() => {
-                  setSubTab(t.id);
-                  onSubTabChange?.(t.id);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'border-cyan-400 bg-cyan-400 text-slate-950 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
-                    : 'border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-cyan-400/40 hover:text-white'
-                }`}
-              >
-                {t.icon}
-                <span>{isAr ? t.labelAr : t.labelEn}</span>
-              </button>
-            );
-          })}
         </div>
       </div>
 

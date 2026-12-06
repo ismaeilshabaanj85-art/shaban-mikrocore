@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Eye,
   GitBranch,
   Lock,
   ShieldCheck,
@@ -26,7 +27,7 @@ import {
 } from '../../utils/firebaseCloud';
 import {
   RBAC_GROUP_DEFINITIONS,
-  isModuleGroupAuthorized,
+  getModuleGroupAccessLevel,
 } from '../../utils/rbac';
 import { loadSystemRadiusSettings, loadTenantRadiusData } from '../../utils/storage';
 import { SuperAdminPanel } from '../SuperAdminPanel';
@@ -172,14 +173,16 @@ export const PermissionsLockModule: React.FC<PermissionsLockModuleProps> = ({
         {/* Module Lock Matrix */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
           {RBAC_GROUP_DEFINITIONS.map((group) => {
-            const unlocked = isModuleGroupAuthorized(user, group.key);
+            const level = getModuleGroupAccessLevel(user, group.key);
             return (
               <div
                 key={group.key}
                 data-testid={`rbac-matrix-card-${group.key}`}
                 className={`rounded-xl border p-3.5 flex items-center justify-between gap-2.5 ${
-                  unlocked
+                  level === 'full'
                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
+                    : level === 'view_only'
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-100'
                     : 'border-rose-500/35 bg-rose-500/10 text-rose-100 opacity-85'
                 }`}
               >
@@ -187,11 +190,15 @@ export const PermissionsLockModule: React.FC<PermissionsLockModuleProps> = ({
                   <p className="text-xs font-extrabold truncate">
                     {isAr ? group.labelAr : group.labelEn}
                   </p>
-                  <p className="text-[11px] mt-0.5 opacity-80">
-                    {unlocked
+                  <p className="text-[11px] mt-0.5 opacity-85">
+                    {level === 'full'
                       ? isAr
-                        ? 'مفعّل ومفتوح للحساب'
-                        : 'Authorized & Unlocked'
+                        ? 'كامل الصلاحيات ✅'
+                        : 'Full Access ✅'
+                      : level === 'view_only'
+                      ? isAr
+                        ? 'مشاهدة فقط — بدون تعديل 👁️'
+                        : 'View-Only (No Edits) 👁️'
                       : isAr
                       ? 'مقفل 🔒 من الإدارة'
                       : 'Locked 🔒 by Tier Admin'}
@@ -199,12 +206,20 @@ export const PermissionsLockModule: React.FC<PermissionsLockModuleProps> = ({
                 </div>
                 <span
                   className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                    unlocked
+                    level === 'full'
                       ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                      : level === 'view_only'
+                      ? 'border-amber-400/40 bg-amber-500/20 text-amber-300'
                       : 'border-rose-400/40 bg-rose-500/20 text-rose-300'
                   }`}
                 >
-                  {unlocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  {level === 'full' ? (
+                    <Unlock className="h-4 w-4" />
+                  ) : level === 'view_only' ? (
+                    <Eye className="h-4 w-4" />
+                  ) : (
+                    <Lock className="h-4 w-4" />
+                  )}
                 </span>
               </div>
             );
@@ -228,6 +243,7 @@ export const PermissionsLockModule: React.FC<PermissionsLockModuleProps> = ({
             parentTenantUuid={user.tenantUuid}
             parentExpiryDate={user.expiryDate}
             parentAllowedModules={user.allowedModules}
+            parentModulePermissions={user.modulePermissions}
             masterPlans={masterPlans}
             radiusSettings={radiusSettings}
             branches={branches}

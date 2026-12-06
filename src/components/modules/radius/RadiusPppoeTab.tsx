@@ -50,6 +50,7 @@ interface RadiusPppoeTabProps {
   liveInventory: RouterCloudInventory | null;
   activeSessions?: RouterActiveSession[];
   onOpenCustomerRouter?: (target: CustomerRouterTarget) => void;
+  readOnly?: boolean;
 }
 
 export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
@@ -64,6 +65,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   liveInventory,
   activeSessions = [],
   onOpenCustomerRouter,
+  readOnly = false,
 }) => {
   const pppoePlans = useMemo(
     () => plans.filter((p) => p.serviceMode === 'pppoe' || p.serviceMode === 'both'),
@@ -111,6 +113,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(clientName);
     const cleanUser = sanitizeInput(username).replace(/\s+/g, '_');
     if (!cleanName || !cleanUser || !selectedPlan) {
@@ -166,6 +169,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleEdit = (sub: RadiusPppoeSubscriber) => {
+    if (readOnly) return;
     setEditingId(sub.id);
     setClientName(sub.clientName);
     setUsername(sub.username);
@@ -178,6 +182,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleRenew30Days = (sub: RadiusPppoeSubscriber) => {
+    if (readOnly) return;
     const today = new Date().toISOString().slice(0, 10);
     const base = sub.expiryDate > today ? sub.expiryDate : today;
     const d = new Date(`${base}T00:00:00Z`);
@@ -201,6 +206,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleGrace24h = (sub: RadiusPppoeSubscriber) => {
+    if (readOnly) return;
     const graceUntil = new Date(Date.now() + 24 * 3600_000).toISOString();
     onSaveSubscribers(
       subscribers.map((s) =>
@@ -217,6 +223,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleUnlockMac = (sub: RadiusPppoeSubscriber) => {
+    if (readOnly) return;
     onSaveSubscribers(
       subscribers.map((s) =>
         s.id === sub.id ? { ...s, macAddress: '', macLocked: false } : s
@@ -232,6 +239,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleKickOrDisable = async (sub: RadiusPppoeSubscriber) => {
+    if (readOnly) return;
     const nextDisabled = !sub.disabled;
     onSaveSubscribers(
       subscribers.map((s) =>
@@ -260,6 +268,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   };
 
   const handleImportFromRouter = async () => {
+    if (readOnly) return;
     setImporting(true);
     setNotice(null);
 
@@ -352,6 +361,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
   return (
     <div className="space-y-5">
       {/* Add / Edit PPPoE Subscriber Form */}
+      {!readOnly && (
       <form onSubmit={handleSave} className="noc-glass rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
@@ -543,6 +553,7 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
           </div>
         </div>
       </form>
+      )}
 
       {/* Subscribers Table */}
       <div className="noc-glass rounded-2xl overflow-hidden">
@@ -748,64 +759,68 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                               </span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleEdit(sub)}
-                            title={lang === 'ar' ? 'تعديل ✏️' : 'Edit ✏️'}
-                            aria-label={`Edit ${sub.username}`}
-                            className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-cyan-300 hover:border-cyan-400/50 cursor-pointer"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRenew30Days(sub)}
-                            title={lang === 'ar' ? 'تجديد +30 يوم 🔄' : 'Renew +30 Days 🔄'}
-                            aria-label={`Renew 30d ${sub.username}`}
-                            className="flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                          >
-                            <CalendarPlus className="h-3.5 w-3.5" />
-                            <span>+30</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleGrace24h(sub)}
-                            title={lang === 'ar' ? 'مهلة طوارئ 24 ساعة ⏳' : 'Emergency 24h Grace ⏳'}
-                            aria-label={`Grace 24h ${sub.username}`}
-                            className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-1.5 text-amber-300 hover:bg-amber-500/20 cursor-pointer"
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUnlockMac(sub)}
-                            title={lang === 'ar' ? 'فك قفل الماك 🔓' : 'Unlock MAC 🔓'}
-                            aria-label={`Unlock MAC ${sub.username}`}
-                            className="rounded-lg border border-indigo-500/35 bg-indigo-500/10 p-1.5 text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
-                          >
-                            <Unlock className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleKickOrDisable(sub)}
-                            title={
-                              sub.disabled
-                                ? lang === 'ar'
-                                  ? 'إعادة تفعيل'
-                                  : 'Enable'
-                                : lang === 'ar'
-                                ? 'فصل وتعطيل فوري 🛑'
-                                : 'Instant Kick/Disable 🛑'
-                            }
-                            aria-label={`Kick or disable ${sub.username}`}
-                            className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                          >
-                            {sub.disabled ? (
-                              <RefreshCw className="h-3.5 w-3.5" />
-                            ) : (
-                              <Ban className="h-3.5 w-3.5" />
-                            )}
-                          </button>
+                          {!readOnly && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleEdit(sub)}
+                                title={lang === 'ar' ? 'تعديل ✏️' : 'Edit ✏️'}
+                                aria-label={`Edit ${sub.username}`}
+                                className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-cyan-300 hover:border-cyan-400/50 cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRenew30Days(sub)}
+                                title={lang === 'ar' ? 'تجديد +30 يوم 🔄' : 'Renew +30 Days 🔄'}
+                                aria-label={`Renew 30d ${sub.username}`}
+                                className="flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                              >
+                                <CalendarPlus className="h-3.5 w-3.5" />
+                                <span>+30</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleGrace24h(sub)}
+                                title={lang === 'ar' ? 'مهلة طوارئ 24 ساعة ⏳' : 'Emergency 24h Grace ⏳'}
+                                aria-label={`Grace 24h ${sub.username}`}
+                                className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-1.5 text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUnlockMac(sub)}
+                                title={lang === 'ar' ? 'فك قفل الماك 🔓' : 'Unlock MAC 🔓'}
+                                aria-label={`Unlock MAC ${sub.username}`}
+                                className="rounded-lg border border-indigo-500/35 bg-indigo-500/10 p-1.5 text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+                              >
+                                <Unlock className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleKickOrDisable(sub)}
+                                title={
+                                  sub.disabled
+                                    ? lang === 'ar'
+                                      ? 'إعادة تفعيل'
+                                      : 'Enable'
+                                    : lang === 'ar'
+                                    ? 'فصل وتعطيل فوري 🛑'
+                                    : 'Instant Kick/Disable 🛑'
+                                }
+                                aria-label={`Kick or disable ${sub.username}`}
+                                className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                              >
+                                {sub.disabled ? (
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Ban className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </>
+                          )}
                           <a
                             href={buildSubscriberWhatsAppReminderUrl(sub, networkTitle)}
                             target="_blank"
@@ -816,16 +831,18 @@ export const RadiusPppoeTab: React.FC<RadiusPppoeTabProps> = ({
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
                           </a>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSaveSubscribers(subscribers.filter((s) => s.id !== sub.id))
-                            }
-                            aria-label={`Delete ${sub.username}`}
-                            className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSaveSubscribers(subscribers.filter((s) => s.id !== sub.id))
+                              }
+                              aria-label={`Delete ${sub.username}`}
+                              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

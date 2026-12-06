@@ -24,6 +24,9 @@ export const ALL_RBAC_MODULE_GROUPS: RbacModuleGroup[] = [
   'huawei_zte',
 ];
 
+export type ModuleAccessLevel = 'full' | 'view_only' | 'locked';
+export type RbacPermissionsMap = Partial<Record<RbacModuleGroup, ModuleAccessLevel>>;
+
 export type ModuleId =
   | 'noc'
   | 'mikrotik_lab'
@@ -86,6 +89,7 @@ export interface CustomerAccount {
   customerName: string;
   accountType?: AccountType;
   allowedModules?: string[];
+  modulePermissions?: RbacPermissionsMap;
   maxRouters: number;
   expiryDate: string; // YYYY-MM-DD
   status: 'active' | 'suspended';
@@ -104,6 +108,7 @@ export interface SessionUser {
   branchId?: string;
   branchName?: string;
   allowedModules?: string[];
+  modulePermissions?: RbacPermissionsMap;
   maxRouters: number;
   expiryDate?: string;
   lastActivityAt?: number;
@@ -727,6 +732,7 @@ export interface SubResellerAuthRecord {
   branchId: string;
   status: 'active' | 'paused';
   allowedModules?: string[];
+  modulePermissions?: RbacPermissionsMap;
   expiryDate?: string;
   createdAt: string;
 }
@@ -738,6 +744,7 @@ export interface RadiusSubBranch {
   parentTenantUuid: string;
   status: 'active' | 'paused';
   allowedModules?: string[];
+  modulePermissions?: RbacPermissionsMap;
   bound_router_serial?: string;
   routerId?: string;
   setup?: RadiusSetupState;

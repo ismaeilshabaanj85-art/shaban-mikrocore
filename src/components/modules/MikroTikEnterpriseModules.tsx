@@ -104,7 +104,8 @@ interface MikroTikEnterpriseModulesProps {
   liveTelemetry: RouterCloudTelemetry | null;
   dailyTraffic: DailyTrafficSample;
   onResetDailyTraffic: () => void;
-  onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 function useCopyState() {
@@ -139,6 +140,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   dailyTraffic,
   onResetDailyTraffic,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const { copiedKey, copyText } = useCopyState();
   const [busyKey, setBusyKey] = useState<string>('');
@@ -440,6 +442,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
     msgAr: string,
     msgEn: string
   ) => {
+    if (readOnly) return;
     setBusyKey(key);
     setFeedback({
       ok: true,
@@ -478,6 +481,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   };
 
   const handleFetchPublicIp = async () => {
+    if (readOnly) return;
     setFetchingIp(true);
     setFeedback({
       ok: true,
@@ -586,19 +590,21 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={fetchingIp}
-            onClick={handleFetchPublicIp}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            <RefreshCw className={`h-4 w-4 ${fetchingIp ? 'animate-spin' : ''}`} />
-            <span>
-              {lang === 'ar'
-                ? 'جلب الآيبي الخارجي للسيرفر الآن 🌐'
-                : 'Fetch Server Public IP Now 🌐'}
-            </span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={fetchingIp}
+              onClick={handleFetchPublicIp}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`h-4 w-4 ${fetchingIp ? 'animate-spin' : ''}`} />
+              <span>
+                {lang === 'ar'
+                  ? 'جلب الآيبي الخارجي للسيرفر الآن 🌐'
+                  : 'Fetch Server Public IP Now 🌐'}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-xs text-cyan-100 leading-relaxed space-y-1.5">
@@ -745,7 +751,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -1692,7 +1699,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -1742,7 +1750,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         {feedbackBanner}
 
         <div className="noc-glass rounded-2xl p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <fieldset disabled={readOnly} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 border-0 p-0 m-0">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
                 {lang === 'ar' ? 'منفذ LAN / Bridge' : 'LAN Bridge'}
@@ -1803,47 +1811,49 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-amber-300"
               />
             </div>
-          </div>
+          </fieldset>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="button"
-              disabled={busyKey === 'starlink_on'}
-              onClick={() =>
-                pushRouterCommand(
-                  'starlink_on',
-                  enableCmd,
-                  'تم تفعيل توفير ذروة الستارلينك المجدول (7م–12م)',
-                  'Enabled scheduled Starlink peak quota saver'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>
-                {lang === 'ar'
-                  ? 'تفعيل توفير ذروة الستارلينك 🚀'
-                  : 'Activate Starlink Peak Saver 🚀'}
-              </span>
-            </button>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={busyKey === 'starlink_on'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'starlink_on',
+                    enableCmd,
+                    'تم تفعيل توفير ذروة الستارلينك المجدول (7م–12م)',
+                    'Enabled scheduled Starlink peak quota saver'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'تفعيل توفير ذروة الستارلينك 🚀'
+                    : 'Activate Starlink Peak Saver 🚀'}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyKey === 'starlink_off'}
-              onClick={() =>
-                pushRouterCommand(
-                  'starlink_off',
-                  disableCmd,
-                  'تم إيقاف توفير الذروة وإزالة قواعد MikroCore_StarlinkSaver',
-                  'Disabled peak saver and removed MikroCore_StarlinkSaver rules'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Square className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'إيقاف توفير الذروة 🛑' : 'Disable Peak Saver 🛑'}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busyKey === 'starlink_off'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'starlink_off',
+                    disableCmd,
+                    'تم إيقاف توفير الذروة وإزالة قواعد MikroCore_StarlinkSaver',
+                    'Disabled peak saver and removed MikroCore_StarlinkSaver rules'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Square className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'إيقاف توفير الذروة 🛑' : 'Disable Peak Saver 🛑'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <CodeTerminalBox
@@ -1854,7 +1864,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -1895,7 +1906,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         {feedbackBanner}
 
         <div className="noc-glass rounded-2xl p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <fieldset disabled={readOnly} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 border-0 p-0 m-0">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
                 {lang === 'ar' ? 'نوع الخدمة' : 'Service Type'}
@@ -1959,47 +1970,49 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 <option value="monthly">{lang === 'ar' ? 'شهري (كل 30 يوم 00:00)' : 'Monthly (Day 1 · 00:00)'}</option>
               </select>
             </div>
-          </div>
+          </fieldset>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="button"
-              disabled={busyKey === 'qg_on'}
-              onClick={() =>
-                pushRouterCommand(
-                  'qg_on',
-                  enableCmd,
-                  'تم تفعيل حارس الحصص والتصفير التلقائي',
-                  'Enabled Smart Quota Guard & Auto Reset'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>
-                {lang === 'ar'
-                  ? 'تفعيل حارس الحصص والتصفير 🚀'
-                  : 'Enable Quota Guard & Reset 🚀'}
-              </span>
-            </button>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={busyKey === 'qg_on'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'qg_on',
+                    enableCmd,
+                    'تم تفعيل حارس الحصص والتصفير التلقائي',
+                    'Enabled Smart Quota Guard & Auto Reset'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'تفعيل حارس الحصص والتصفير 🚀'
+                    : 'Enable Quota Guard & Reset 🚀'}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyKey === 'qg_off'}
-              onClick={() =>
-                pushRouterCommand(
-                  'qg_off',
-                  disableCmd,
-                  'تم إيقاف حارس الحصص وإزالة المجدول الخاص به فقط',
-                  'Disabled Quota Guard cleanly'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Square className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'إيقاف الحارس 🛑' : 'Disable Guard 🛑'}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busyKey === 'qg_off'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'qg_off',
+                    disableCmd,
+                    'تم إيقاف حارس الحصص وإزالة المجدول الخاص به فقط',
+                    'Disabled Quota Guard cleanly'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Square className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'إيقاف الحارس 🛑' : 'Disable Guard 🛑'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <CodeTerminalBox
@@ -2010,7 +2023,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -2044,7 +2058,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         {feedbackBanner}
 
         <div className="noc-glass rounded-2xl p-5 space-y-4">
-          <div className="max-w-sm">
+          <fieldset disabled={readOnly} className="max-w-sm border-0 p-0 m-0">
             <label className="mb-1 block text-[11px] text-slate-400">
               {lang === 'ar' ? 'اسم الجسر الرئيسي (Bridge)' : 'Target LAN Bridge'}
             </label>
@@ -2055,43 +2069,45 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
               dir="ltr"
               className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
             />
-          </div>
+          </fieldset>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={busyKey === 'loop_on'}
-              onClick={() =>
-                pushRouterCommand(
-                  'loop_on',
-                  enableCmd,
-                  'تم تفعيل الحماية من الحلقات وعواصف البث على المنافذ والجسر',
-                  'Enabled Loop Protect & Broadcast Storm Guard'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تفعيل الحماية من الحلقات 🚀' : 'Enable Loop Protect 🚀'}</span>
-            </button>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busyKey === 'loop_on'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'loop_on',
+                    enableCmd,
+                    'تم تفعيل الحماية من الحلقات وعواصف البث على المنافذ والجسر',
+                    'Enabled Loop Protect & Broadcast Storm Guard'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>{lang === 'ar' ? 'تفعيل الحماية من الحلقات 🚀' : 'Enable Loop Protect 🚀'}</span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyKey === 'loop_off'}
-              onClick={() =>
-                pushRouterCommand(
-                  'loop_off',
-                  disableCmd,
-                  'تم إيقاف الحماية من الحلقات وإزالة قواعد MikroCore_LoopProtect',
-                  'Disabled Loop Protect cleanly'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Square className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'إيقاف الحماية 🛑' : 'Disable Protection 🛑'}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busyKey === 'loop_off'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'loop_off',
+                    disableCmd,
+                    'تم إيقاف الحماية من الحلقات وإزالة قواعد MikroCore_LoopProtect',
+                    'Disabled Loop Protect cleanly'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Square className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'إيقاف الحماية 🛑' : 'Disable Protection 🛑'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <CodeTerminalBox
@@ -2102,7 +2118,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -2140,7 +2157,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
         {feedbackBanner}
 
         <div className="noc-glass rounded-2xl p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-xl">
+          <fieldset disabled={readOnly} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-xl border-0 p-0 m-0">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
                 {lang === 'ar' ? 'استثناء آيبي الإدارة (اختياري)' : 'Exempt Admin IP (Optional)'}
@@ -2166,47 +2183,49 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-amber-300 tabular-nums"
               />
             </div>
-          </div>
+          </fieldset>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={busyKey === 'maint_on'}
-              onClick={() =>
-                pushRouterCommand(
-                  'maint_on',
-                  enableCmd,
-                  'تم تفعيل وضع الصيانة الطارئة',
-                  'Activated Emergency Maintenance Mode'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <Construction className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تفعيل وضع الصيانة 🚧' : 'Enable Maintenance Mode 🚧'}</span>
-            </button>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busyKey === 'maint_on'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'maint_on',
+                    enableCmd,
+                    'تم تفعيل وضع الصيانة الطارئة',
+                    'Activated Emergency Maintenance Mode'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <Construction className="h-4 w-4" />
+                <span>{lang === 'ar' ? 'تفعيل وضع الصيانة 🚧' : 'Enable Maintenance Mode 🚧'}</span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyKey === 'maint_off'}
-              onClick={() =>
-                pushRouterCommand(
-                  'maint_off',
-                  disableCmd,
-                  'تم إنهاء وضع الصيانة وإعادة الخدمة للمشتركين بنجاح ✅',
-                  'Ended maintenance mode and restored service ✅'
-                )
-              }
-              className="flex items-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-4 py-2.5 text-xs font-extrabold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>
-                {lang === 'ar'
-                  ? 'إنهاء الصيانة وإعادة الخدمة ✅'
-                  : 'End Maintenance & Restore Service ✅'}
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busyKey === 'maint_off'}
+                onClick={() =>
+                  pushRouterCommand(
+                    'maint_off',
+                    disableCmd,
+                    'تم إنهاء وضع الصيانة وإعادة الخدمة للمشتركين بنجاح ✅',
+                    'Ended maintenance mode and restored service ✅'
+                  )
+                }
+                className="flex items-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-4 py-2.5 text-xs font-extrabold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>
+                  {lang === 'ar'
+                    ? 'إنهاء الصيانة وإعادة الخدمة ✅'
+                    : 'End Maintenance & Restore Service ✅'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         <CodeTerminalBox
@@ -2217,7 +2236,8 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
           mode={mode}
           activeRouter={activeRouter}
           tenantUuid={tenantUuid}
-          onSaveToVault={onSaveToVault}
+          onSaveToVault={readOnly ? undefined : onSaveToVault}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -2280,14 +2300,16 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
             <Download className="h-3.5 w-3.5" />
             <span>{lang === 'ar' ? 'تصدير CSV' : 'Export CSV'}</span>
           </button>
-          <button
-            type="button"
-            onClick={onResetDailyTraffic}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-300 hover:border-rose-400 hover:text-rose-200 cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>{lang === 'ar' ? 'تصفير عداد اليوم' : 'Reset Today'}</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={onResetDailyTraffic}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-300 hover:border-rose-400 hover:text-rose-200 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{lang === 'ar' ? 'تصفير عداد اليوم' : 'Reset Today'}</span>
+            </button>
+          )}
         </div>
       </div>
 

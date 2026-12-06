@@ -21,11 +21,19 @@ import {
 } from './security';
 import {
   canAccessPermissionsPanel,
+  deriveAllowedModulesFromPermissions,
+  filterDelegatableModulePermissions,
   filterDelegatablePermissions,
   getFirstAuthorizedModule,
+  getModuleAccessLevel,
+  getModuleGroupAccessLevel,
+  intersectHierarchicalModulePermissions,
   intersectHierarchicalPermissions,
   isModuleAuthorized,
   isModuleGroupAuthorized,
+  isModuleGroupReadOnly,
+  isModuleReadOnly,
+  resolvePermissionsMap,
 } from './rbac';
 
 test('salted SHA-256 hashes and verifies credentials securely with unique random salts', async () => {
@@ -189,5 +197,60 @@ test('Permissions panel visibility is restricted exclusively to Super Admin and 
   assert.equal(isModuleAuthorized(subDistributor, 'admin'), false);
 });
 
+test('3-state RBAC supports full, view_only, and locked levels across modules and hierarchical delegation', () => {
+  const observerUser = {
+    role: 'customer' as const,
+    accountType: 'sub_reseller' as const,
+    branchId: 'obs_1',
+    allowedModules: ['radius', 'mikrotik', 'ftth'],
+    modulePermissions: {
+      radius: 'view_only' as const,
+      mikrotik: 'view_only' as const,
+      ftth: 'full' as const,
+      cisco: 'locked' as const,
+    },
+  };
 
+  assert.equal(getModuleAccessLevel(observerUser, 'radius_vouchers'), 'view_only');
+  assert.equal(isModuleAuthorized(observerUser, 'radius_vouchers'), true);
+  assert.equal(isModuleReadOnly(observerUser, 'radius_vouchers'), true);
+  assert.equal(isModuleReadOnly(observerUser, 'radius_reports'), true);
+  assert.equal(isModuleGroupReadOnly(observerUser, 'mikrotik'), true);
+  assert.equal(isModuleReadOnly(observerUser, 'daily_report'), true);
+  assert.equal(getModuleAccessLevel(observerUser, 'ftth_core'), 'full');
+  assert.equal(isModuleReadOnly(observerUser, 'ftth_core'), false);
+  assert.equal(getModuleAccessLevel(observerUser, 'cisco_vlans'), 'locked');
+  assert.equal(isModuleAuthorized(observerUser, 'cisco_vlans'), false);
+  assert.equal(isModuleReadOnly(observerUser, 'cisco_vlans'), false);
 
+  // Hierarchical capping prevents sub-account escalation above parent access level
+  const delegated = filterDelegatableModulePermissions(
+    { radius: 'view_only', mikrotik: 'full', cisco: 'locked', ftth: 'full' },
+    ['radius', 'mikrotik', 'ftth'],
+    { radius: 'full', mikrotik: 'view_only', cisco: 'full', ftth: 'locked' }
+  );
+  assert.equal(delegated.radius, 'view_only');
+  assert.equal(delegated.mikrotik, 'view_only');
+  assert.equal(delegated.cisco, 'locked');
+  assert.equal(delegated.ftth, 'locked');
+
+  const intersected = intersectHierarchicalModulePermissions({
+    parentModulePermissions: { radius: 'view_only', mikrotik: 'full', ftth: 'locked' },
+    parentAllowedModules: ['radius', 'mikrotik'],
+    childModulePermissions: { radius: 'full', mikrotik: 'view_only', ftth: 'full' },
+    childAllowedModules: ['radius', 'mikrotik', 'ftth'],
+  });
+  assert.equal(intersected.modulePermissions?.radius, 'view_only');
+  assert.equal(intersected.modulePermissions?.mikrotik, 'view_only');
+  assert.equal(intersected.modulePermissions?.ftth, 'locked');
+  assert.deepEqual(intersected.allowedModules?.includes('radius'), true);
+  assert.deepEqual(intersected.allowedModules?.includes('ftth'), false);
+
+  const resolved = resolvePermissionsMap({ radius: 'view_only' }, ['radius', 'ftth']);
+  assert.equal(resolved.radius, 'view_only');
+  assert.equal(resolved.ftth, 'full');
+  assert.equal(resolved.cisco, 'locked');
+  const derivedAllowed = deriveAllowedModulesFromPermissions(resolved);
+  assert.deepEqual(derivedAllowed, ['radius', 'ftth']);
+  assert.equal(getModuleGroupAccessLevel(observerUser, 'radius'), 'view_only');
+});

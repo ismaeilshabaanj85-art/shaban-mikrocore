@@ -30,13 +30,19 @@ import {
   AuditLogEntry,
   CustomerAccount,
   Language,
+  ModuleAccessLevel,
   RbacModuleGroup,
   SubscriptionSettings,
   SystemAiConfig,
   SystemRadiusSettings,
 } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
-import { RBAC_GROUP_DEFINITIONS, sanitizeAllowedModules } from '../utils/rbac';
+import {
+  RBAC_GROUP_DEFINITIONS,
+  createFullPermissionsMap,
+  deriveAllowedModulesFromPermissions,
+  resolvePermissionsMap,
+} from '../utils/rbac';
 import { generateUUID, sanitizeInput, sha256Hex } from '../utils/security';
 import {
   DEFAULT_SYSTEM_AI_CONFIG,
@@ -107,9 +113,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [password, setPassword] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [accountType, setAccountType] = useState<AccountType>('standard');
-  const [allowedModules, setAllowedModules] = useState<RbacModuleGroup[]>([
-    ...ALL_RBAC_MODULE_GROUPS,
-  ]);
+  const [modulePermissions, setModulePermissions] = useState<
+    Record<RbacModuleGroup, ModuleAccessLevel>
+  >(() => createFullPermissionsMap('full'));
   const [maxRouters, setMaxRouters] = useState(5);
   const [expiryDate, setExpiryDate] = useState(() => {
     const d = new Date();
@@ -431,14 +437,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setPassword('');
     setCustomerName('');
     setAccountType('standard');
-    setAllowedModules([...ALL_RBAC_MODULE_GROUPS]);
+    setModulePermissions(createFullPermissionsMap('full'));
     setMaxRouters(5);
   };
 
-  const toggleAllowedModule = (groupKey: RbacModuleGroup) => {
-    setAllowedModules((prev) =>
-      prev.includes(groupKey) ? prev.filter((g) => g !== groupKey) : [...prev, groupKey]
-    );
+  const setGroupAccessLevel = (groupKey: RbacModuleGroup, level: ModuleAccessLevel) => {
+    setModulePermissions((prev) => ({ ...prev, [groupKey]: level }));
   };
 
   const handleSaveCustomer = async (e: React.FormEvent) => {
@@ -483,13 +487,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           if (c.id !== editingId) return c;
           const nextHash = password ? await sha256Hex(password) : c.passwordHash;
           const extended = applySubscriptionExtension(c, expiryDate, todayYmd);
+          const nextAllowedModules = deriveAllowedModulesFromPermissions(modulePermissions);
           updatedAccount = {
             ...extended,
             username: cleanUser,
             customerName: cleanName,
             passwordHash: nextHash,
             accountType,
-            allowedModules: [...allowedModules],
+            allowedModules: nextAllowedModules,
+            modulePermissions: { ...modulePermissions },
             maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
           };
           return updatedAccount;
@@ -562,6 +568,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     const passwordHash = await sha256Hex(password);
     const resolvedAccountType: AccountType =
       accountType === 'reseller' ? 'reseller' : 'standard';
+    const nextAllowedModules = deriveAllowedModulesFromPermissions(modulePermissions);
     const newAccount: CustomerAccount = {
       id: generateUUID(),
       tenantUuid: generateUUID(),
@@ -569,7 +576,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       passwordHash,
       customerName: cleanName,
       accountType: resolvedAccountType,
-      allowedModules: [...allowedModules],
+      allowedModules: nextAllowedModules,
+      modulePermissions: { ...modulePermissions },
       maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
       expiryDate,
       status: 'active',
@@ -769,8 +777,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setUsername(account.username);
     setCustomerName(account.customerName);
     setAccountType(account.accountType === 'reseller' ? 'reseller' : 'standard');
-    setAllowedModules(
-      sanitizeAllowedModules(account.allowedModules) ?? [...ALL_RBAC_MODULE_GROUPS]
+    setModulePermissions(
+      resolvePermissionsMap(account.modulePermissions, account.allowedModules, 'full')
     );
     setMaxRouters(account.maxRouters);
     setExpiryDate(account.expiryDate);
@@ -1381,54 +1389,95 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             />
           </div>
 
-          <div className="md:col-span-3 lg:col-span-7 rounded-xl border border-slate-800 bg-slate-950/55 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="md:col-span-3 lg:col-span-7 rounded-xl border border-slate-800 bg-slate-950/55 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-cyan-300">
                 {lang === 'ar'
-                  ? 'مصفوفة الصلاحيات الممنوحة للحساب (RBAC Modules)'
-                  : 'Granted Module Permissions (RBAC)'}
+                  ? 'مصفوفة الصلاحيات الممنوحة للحساب (كامل ✅ / مشاهدة فقط 👁️ / مقفل 🔒)'
+                  : 'Granted Module Permissions (Full ✅ / View-Only 👁️ / Locked 🔒)'}
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setAllowedModules(
-                    allowedModules.length === ALL_RBAC_MODULE_GROUPS.length
-                      ? []
-                      : [...ALL_RBAC_MODULE_GROUPS]
-                  )
-                }
-                className="text-[11px] font-bold text-slate-400 hover:text-cyan-300 cursor-pointer"
-              >
-                {allowedModules.length === ALL_RBAC_MODULE_GROUPS.length
-                  ? lang === 'ar'
-                    ? 'إلغاء تحديد الكل'
-                    : 'Uncheck All'
-                  : lang === 'ar'
-                  ? 'تحديد كافة الأقسام'
-                  : 'Select All'}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setModulePermissions(createFullPermissionsMap('full'))}
+                  className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'الكل كامل ✅' : 'All Full ✅'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModulePermissions(createFullPermissionsMap('view_only'))}
+                  className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'الكل مشاهدة 👁️' : 'All View-Only 👁️'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModulePermissions(createFullPermissionsMap('locked'))}
+                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                >
+                  {lang === 'ar' ? 'قفل الكل 🔒' : 'Lock All 🔒'}
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {RBAC_GROUP_DEFINITIONS.map((grp) => {
-                const checked = allowedModules.includes(grp.key);
+                const level = modulePermissions[grp.key] ?? 'full';
                 return (
-                  <label
+                  <div
                     key={grp.key}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
-                      checked
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    data-testid={`admin-rbac-row-${grp.key}`}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      level === 'full'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                        : level === 'view_only'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleAllowedModule(grp.key)}
-                      data-testid={`admin-rbac-checkbox-${grp.key}`}
-                      className="accent-cyan-400"
-                    />
-                    <span>{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
-                  </label>
+                    <span className="truncate">{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(
+                        [
+                          {
+                            id: 'full',
+                            ar: 'كامل ✅',
+                            en: 'Full ✅',
+                            activeCls: 'bg-emerald-500 text-slate-950 border-emerald-400',
+                          },
+                          {
+                            id: 'view_only',
+                            ar: 'مشاهدة 👁️',
+                            en: 'View 👁️',
+                            activeCls: 'bg-amber-400 text-slate-950 border-amber-300',
+                          },
+                          {
+                            id: 'locked',
+                            ar: 'مقفل 🔒',
+                            en: 'Locked 🔒',
+                            activeCls: 'bg-rose-500 text-white border-rose-400',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const isSelected = level === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`admin-rbac-level-${grp.key}-${opt.id}`}
+                            onClick={() => setGroupAccessLevel(grp.key, opt.id)}
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition cursor-pointer ${
+                              isSelected
+                                ? opt.activeCls
+                                : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {lang === 'ar' ? opt.ar : opt.en}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </div>

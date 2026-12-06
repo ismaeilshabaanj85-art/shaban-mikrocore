@@ -44,6 +44,7 @@ interface FinancePosModuleProps {
   tenantUuid?: string;
   mode?: AppMode;
   networkTitle?: string;
+  readOnly?: boolean;
 }
 
 export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
@@ -60,6 +61,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
   tenantUuid,
   mode = 'sandbox',
   networkTitle = 'Shaban Fiber & Starlink',
+  readOnly = false,
 }) => {
   const [tab, setTab] = useState<'pos' | 'pppoe_billing' | 'accounting'>('pos');
   const [resellerName, setResellerName] = useState('');
@@ -104,6 +106,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
 
   const handleAddReseller = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const clean = sanitizeInput(resellerName);
     if (!clean) return;
     const item: ResellerAccount = {
@@ -125,6 +128,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
   };
 
   const handleAssignCardsToReseller = () => {
+    if (readOnly) return;
     const r = resellers.find((x) => x.id === selectedResellerId);
     if (!r) return;
     const gross = cardsQty * unitPriceUsd;
@@ -177,6 +181,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
   };
 
   const handleLogResellerPayment = () => {
+    if (readOnly) return;
     const r = resellers.find((x) => x.id === selectedResellerId);
     if (!r || paymentUsd <= 0) return;
     const paid = Math.min(r.currentDebtUsd, Number(paymentUsd));
@@ -211,6 +216,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
 
   const handleAddTransaction = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const usd = Number(toUsd(Number(txAmount) || 0, txCurrency).toFixed(2));
     const tx: FinanceTransaction = {
       id: generateUUID(),
@@ -388,6 +394,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
               </div>
             )}
 
+            {!readOnly && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">
@@ -454,9 +461,11 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
                 </button>
               </div>
             </div>
+            )}
           </div>
 
           {/* Add New Reseller */}
+          {!readOnly && (
           <form onSubmit={handleAddReseller} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
@@ -512,6 +521,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
               <span>{lang === 'ar' ? 'إضافة موزع' : 'Add Reseller'}</span>
             </button>
           </form>
+          )}
 
           {/* Resellers Table */}
           <div className="print-only-container noc-glass rounded-2xl overflow-hidden">
@@ -560,9 +570,10 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
                 </label>
                 <input
                   type="number"
+                  disabled={readOnly}
                   value={rates.SYP}
-                  onChange={(e) => onSaveRates({ ...rates, SYP: Number(e.target.value) || 1 })}
-                  className="w-36 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-300 tabular-nums"
+                  onChange={(e) => !readOnly && onSaveRates({ ...rates, SYP: Number(e.target.value) || 1 })}
+                  className="w-36 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-300 tabular-nums disabled:opacity-60"
                 />
               </div>
               <div>
@@ -572,9 +583,10 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
                 <input
                   type="number"
                   step={0.1}
+                  disabled={readOnly}
                   value={rates.TRY}
-                  onChange={(e) => onSaveRates({ ...rates, TRY: Number(e.target.value) || 1 })}
-                  className="w-36 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-emerald-300 tabular-nums"
+                  onChange={(e) => !readOnly && onSaveRates({ ...rates, TRY: Number(e.target.value) || 1 })}
+                  className="w-36 rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-emerald-300 tabular-nums disabled:opacity-60"
                 />
               </div>
             </div>
@@ -619,6 +631,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
           </div>
 
           {/* Log Transaction */}
+          {!readOnly && (
           <form onSubmit={handleAddTransaction} className="noc-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
             <select
               value={txType}
@@ -666,6 +679,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
               {lang === 'ar' ? 'تسجيل القيد' : 'Record Entry'}
             </button>
           </form>
+          )}
 
           {/* Transactions Table */}
           <div className="noc-glass rounded-2xl overflow-hidden max-h-72 overflow-y-auto">
@@ -745,10 +759,11 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
               </div>
             )}
 
+            {!readOnly && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!onSaveSubscribers) return;
+                if (readOnly || !onSaveSubscribers) return;
                 const cleanName = sanitizeInput(subName);
                 const cleanUser = sanitizeInput(subUser) || cleanName.replace(/\s+/g, '_').toLowerCase();
                 if (!cleanName || !cleanUser) return;
@@ -839,6 +854,7 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
                 <span>{lang === 'ar' ? 'إضافة مشترك' : 'Add Client'}</span>
               </button>
             </form>
+            )}
           </div>
 
           <div className="noc-glass rounded-2xl overflow-hidden">
@@ -920,98 +936,103 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
                                 <MessageCircle className="h-3.5 w-3.5" />
                                 <span>{lang === 'ar' ? 'تذكير واتساب 💬' : 'WhatsApp 💬'}</span>
                               </a>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!onSaveSubscribers) return;
-                                  const base = Math.max(Date.now(), new Date(sub.expiryDate).getTime());
-                                  const nextExpiry = new Date(base + 30 * 86400_000)
-                                    .toISOString()
-                                    .slice(0, 10);
-                                  onSaveSubscribers(
-                                    subscribers.map((s) =>
-                                      s.id === sub.id ? { ...s, expiryDate: nextExpiry } : s
-                                    )
-                                  );
-                                  onSaveTransactions([
-                                    {
-                                      id: generateUUID(),
-                                      date: new Date().toISOString().slice(0, 10),
-                                      type: 'income',
-                                      category: 'PPPoE Home',
-                                      description: `${sub.clientName} (${sub.pppoeUsername}) +30d`,
-                                      amount: sub.monthlyFeeUsd,
-                                      currency: 'USD',
-                                      amountUsd: sub.monthlyFeeUsd,
-                                    },
-                                    ...transactions,
-                                  ]);
-                                  setBillingNotice({
-                                    ok: true,
-                                    text:
-                                      lang === 'ar'
-                                        ? `تم تجديد اشتراك ${sub.clientName} لمدة 30 يوماً حتى ${nextExpiry} وتسجيل الإيراد.`
-                                        : `Renewed ${sub.clientName} for 30 days until ${nextExpiry} and logged revenue.`,
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-                              >
-                                <RefreshCw className="h-3 w-3" />
-                                <span>+30d</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={pushingSubId === sub.id}
-                                onClick={async () => {
-                                  const cmd = buildPppoeExpiryRedirectCommand(
-                                    sub.pppoeUsername,
-                                    billingRedirectIp,
-                                    activeRouter?.osVersion || 'v7'
-                                  );
-                                  if (mode !== 'live' || !tenantUuid || !activeRouter) {
-                                    setBillingNotice({
-                                      ok: true,
-                                      text:
-                                        lang === 'ar'
-                                          ? `تم تجهيز قاعدة تحويل صفحة انتهاء الاشتراك للمشترك ${sub.pppoeUsername} (${cmd.split('\n')[1]}).`
-                                          : `Prepared PPPoE expiry redirect command for ${sub.pppoeUsername}.`,
-                                    });
-                                    return;
-                                  }
-                                  setPushingSubId(sub.id);
-                                  const res = await cloudSendAndAwaitRouterCommand(
-                                    tenantUuid,
-                                    activeRouter.id,
-                                    cmd
-                                  );
-                                  setPushingSubId(null);
-                                  setBillingNotice({
-                                    ok: res.ok,
-                                    text: res.ok
-                                      ? lang === 'ar'
-                                        ? `تم تطبيق قاعدة تحويل انتهاء الاشتراك على الراوتر لحساب ${sub.pppoeUsername}! ✅`
-                                        : `Expiry redirect rule pushed for ${sub.pppoeUsername}! ✅`
-                                      : res.error || 'Push failed',
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
-                              >
-                                <Play className="h-3 w-3" />
-                                <span>
-                                  {lang === 'ar' ? 'تحويل الانتهاء 🚀' : 'Expiry Redirect 🚀'}
-                                </span>
-                              </button>
-                              {onSaveSubscribers && (
-                                <button
-                                  type="button"
-                                  aria-label="Delete Subscriber"
-                                  onClick={() =>
-                                    onSaveSubscribers(subscribers.filter((s) => s.id !== sub.id))
-                                  }
-                                  className="rounded-lg p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                              {!readOnly && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (readOnly || !onSaveSubscribers) return;
+                                      const base = Math.max(Date.now(), new Date(sub.expiryDate).getTime());
+                                      const nextExpiry = new Date(base + 30 * 86400_000)
+                                        .toISOString()
+                                        .slice(0, 10);
+                                      onSaveSubscribers(
+                                        subscribers.map((s) =>
+                                          s.id === sub.id ? { ...s, expiryDate: nextExpiry } : s
+                                        )
+                                      );
+                                      onSaveTransactions([
+                                        {
+                                          id: generateUUID(),
+                                          date: new Date().toISOString().slice(0, 10),
+                                          type: 'income',
+                                          category: 'PPPoE Home',
+                                          description: `${sub.clientName} (${sub.pppoeUsername}) +30d`,
+                                          amount: sub.monthlyFeeUsd,
+                                          currency: 'USD',
+                                          amountUsd: sub.monthlyFeeUsd,
+                                        },
+                                        ...transactions,
+                                      ]);
+                                      setBillingNotice({
+                                        ok: true,
+                                        text:
+                                          lang === 'ar'
+                                            ? `تم تجديد اشتراك ${sub.clientName} لمدة 30 يوماً حتى ${nextExpiry} وتسجيل الإيراد.`
+                                            : `Renewed ${sub.clientName} for 30 days until ${nextExpiry} and logged revenue.`,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                                  >
+                                    <RefreshCw className="h-3 w-3" />
+                                    <span>+30d</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={pushingSubId === sub.id}
+                                    onClick={async () => {
+                                      if (readOnly) return;
+                                      const cmd = buildPppoeExpiryRedirectCommand(
+                                        sub.pppoeUsername,
+                                        billingRedirectIp,
+                                        activeRouter?.osVersion || 'v7'
+                                      );
+                                      if (mode !== 'live' || !tenantUuid || !activeRouter) {
+                                        setBillingNotice({
+                                          ok: true,
+                                          text:
+                                            lang === 'ar'
+                                              ? `تم تجهيز قاعدة تحويل صفحة انتهاء الاشتراك للمشترك ${sub.pppoeUsername} (${cmd.split('\n')[1]}).`
+                                              : `Prepared PPPoE expiry redirect command for ${sub.pppoeUsername}.`,
+                                        });
+                                        return;
+                                      }
+                                      setPushingSubId(sub.id);
+                                      const res = await cloudSendAndAwaitRouterCommand(
+                                        tenantUuid,
+                                        activeRouter.id,
+                                        cmd
+                                      );
+                                      setPushingSubId(null);
+                                      setBillingNotice({
+                                        ok: res.ok,
+                                        text: res.ok
+                                          ? lang === 'ar'
+                                            ? `تم تطبيق قاعدة تحويل انتهاء الاشتراك على الراوتر لحساب ${sub.pppoeUsername}! ✅`
+                                            : `Expiry redirect rule pushed for ${sub.pppoeUsername}! ✅`
+                                          : res.error || 'Push failed',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Play className="h-3 w-3" />
+                                    <span>
+                                      {lang === 'ar' ? 'تحويل الانتهاء 🚀' : 'Expiry Redirect 🚀'}
+                                    </span>
+                                  </button>
+                                  {onSaveSubscribers && (
+                                    <button
+                                      type="button"
+                                      aria-label="Delete Subscriber"
+                                      onClick={() =>
+                                        onSaveSubscribers(subscribers.filter((s) => s.id !== sub.id))
+                                      }
+                                      className="rounded-lg p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           </td>

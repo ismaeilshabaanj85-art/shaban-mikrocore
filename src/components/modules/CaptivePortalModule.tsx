@@ -16,6 +16,7 @@ interface CaptivePortalModuleProps {
   lang: Language;
   portal: CaptivePortalConfig;
   onSavePortal: (portal: CaptivePortalConfig) => void;
+  readOnly?: boolean;
 }
 
 function buildLoginHtml(cfg: CaptivePortalConfig): string {
@@ -124,9 +125,15 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
   lang,
   portal,
   onSavePortal,
+  readOnly = false,
 }) => {
   const [speedTestMsg, setSpeedTestMsg] = useState('');
   const [downloaded, setDownloaded] = useState(false);
+
+  const safeSavePortal = (nextPortal: CaptivePortalConfig) => {
+    if (readOnly) return;
+    onSavePortal(nextPortal);
+  };
 
   const downloadFile = (filename: string, content: string) => {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -149,7 +156,8 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
   };
 
   const addPlan = () => {
-    onSavePortal({
+    if (readOnly) return;
+    safeSavePortal({
       ...portal,
       plans: [
         ...portal.plans,
@@ -209,7 +217,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Visual Editor Controls */}
-        <div className="noc-glass rounded-2xl p-5 space-y-4 lg:col-span-7">
+        <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 lg:col-span-7 disabled:opacity-80">
           {/* Portal Login Mode Toggle */}
           <div className="rounded-xl border border-cyan-500/25 bg-[#050A18]/80 p-3.5 space-y-2.5">
             <label className="block text-xs font-bold text-cyan-300">
@@ -218,7 +226,8 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => onSavePortal({ ...portal, loginMode: 'user_pass' })}
+                disabled={readOnly}
+                onClick={() => safeSavePortal({ ...portal, loginMode: 'user_pass' })}
                 className={`rounded-xl border px-3 py-2.5 text-start text-xs font-bold transition cursor-pointer ${
                   (portal.loginMode || 'user_pass') === 'user_pass'
                     ? 'border-cyan-400 bg-cyan-500/20 text-white shadow-[0_0_15px_rgba(0,229,255,0.18)]'
@@ -236,7 +245,8 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onSavePortal({ ...portal, loginMode: 'pin_only' })}
+                disabled={readOnly}
+                onClick={() => safeSavePortal({ ...portal, loginMode: 'pin_only' })}
                 className={`rounded-xl border px-3 py-2.5 text-start text-xs font-bold transition cursor-pointer ${
                   portal.loginMode === 'pin_only'
                     ? 'border-cyan-400 bg-cyan-500/20 text-white shadow-[0_0_15px_rgba(0,229,255,0.18)]'
@@ -379,14 +389,16 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               <span className="text-xs font-bold text-cyan-300">
                 {lang === 'ar' ? 'جدول أسعار الباقات' : 'Portal Pricing Cards'}
               </span>
-              <button
-                type="button"
-                onClick={addPlan}
-                className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'إضافة باقة' : 'Add Plan'}</span>
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={addPlan}
+                  className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{lang === 'ar' ? 'إضافة باقة' : 'Add Plan'}</span>
+                </button>
+              )}
             </div>
 
             {portal.plans.map((p, idx) => (
@@ -397,7 +409,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                   onChange={(e) => {
                     const next = [...portal.plans];
                     next[idx] = { ...p, name: e.target.value };
-                    onSavePortal({ ...portal, plans: next });
+                    safeSavePortal({ ...portal, plans: next });
                   }}
                   className="rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1.5 text-xs text-white"
                 />
@@ -407,7 +419,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                   onChange={(e) => {
                     const next = [...portal.plans];
                     next[idx] = { ...p, speed: e.target.value };
-                    onSavePortal({ ...portal, plans: next });
+                    safeSavePortal({ ...portal, plans: next });
                   }}
                   dir="ltr"
                   className="rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1.5 font-mono text-xs text-cyan-300"
@@ -418,7 +430,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                   onChange={(e) => {
                     const next = [...portal.plans];
                     next[idx] = { ...p, price: e.target.value };
-                    onSavePortal({ ...portal, plans: next });
+                    safeSavePortal({ ...portal, plans: next });
                   }}
                   className="rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1.5 font-mono text-xs text-emerald-300"
                 />
@@ -428,27 +440,29 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                   onChange={(e) => {
                     const next = [...portal.plans];
                     next[idx] = { ...p, duration: e.target.value };
-                    onSavePortal({ ...portal, plans: next });
+                    safeSavePortal({ ...portal, plans: next });
                   }}
                   className="rounded-lg border border-slate-700 bg-[#050A18] px-2.5 py-1.5 text-xs text-slate-300"
                 />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSavePortal({
-                      ...portal,
-                      plans: portal.plans.filter((item) => item.id !== p.id),
-                    })
-                  }
-                  className="rounded-lg border border-rose-500/30 p-1.5 text-rose-300 hover:bg-rose-500/15 justify-self-end cursor-pointer"
-                  aria-label={`Delete ${p.name}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      safeSavePortal({
+                        ...portal,
+                        plans: portal.plans.filter((item) => item.id !== p.id),
+                      })
+                    }
+                    className="rounded-lg border border-rose-500/30 p-1.5 text-rose-300 hover:bg-rose-500/15 justify-self-end cursor-pointer"
+                    aria-label={`Delete ${p.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
-        </div>
+        </fieldset>
 
         {/* Live Mobile Phone Preview */}
         <div className="lg:col-span-5 flex flex-col items-center">

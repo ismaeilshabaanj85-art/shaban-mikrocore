@@ -10,6 +10,7 @@ import {
   Cpu,
   Edit3,
   ExternalLink,
+  Eye,
   Globe,
   MapPin,
   MessageCircle,
@@ -19,12 +20,10 @@ import {
   RotateCcw,
   Search,
   Server,
-  Sparkles,
   Trash2,
   Users,
   Wifi,
   WifiOff,
-  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -74,6 +73,7 @@ interface FtthCoreModuleProps {
   initialTab?: FtthTab;
   forcedTab?: FtthTab;
   hideHeader?: boolean;
+  readOnly?: boolean;
   onTabChange?: (tab: FtthTab) => void;
   onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
 }
@@ -177,6 +177,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   initialTab,
   forcedTab,
   hideHeader = false,
+  readOnly = false,
   onTabChange,
   onSaveToVault,
 }) => {
@@ -445,6 +446,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleEditOlt = (olt: FtthOltDevice) => {
+    if (readOnly) return;
     setOltEditingId(olt.id);
     setOltName(olt.name);
     setOltVendor(olt.vendor);
@@ -458,6 +460,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleSaveOlt = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(oltName);
     const cleanIp = sanitizeInput(oltIp);
     const cleanUser = sanitizeInput(oltUser);
@@ -502,6 +505,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleDeleteOlt = async (olt: FtthOltDevice) => {
+    if (readOnly) return;
     setFtthData((prev) => {
       const nextOlts = { ...prev.olts };
       delete nextOlts[olt.id];
@@ -516,6 +520,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleAutoSyncOlt = async (olt: FtthOltDevice) => {
+    if (readOnly) return;
     setSyncingOltId(olt.id);
     const cmdRes = await cloudSendFtthOltCommand(tenantUuid, {
       id: `cmd_${Date.now()}`,
@@ -618,6 +623,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const openAuthorizeOntModal = (ont: FtthDiscoveredOnt) => {
+    if (readOnly) return;
     setAuthOntTarget(ont);
     setAuthFullName('');
     setAuthPhone('+9639');
@@ -634,7 +640,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleConfirmAuthorizeOnt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!authOntTarget) return;
+    if (readOnly || !authOntTarget) return;
     const cleanName = sanitizeInput(authFullName);
     const cleanUser = sanitizeInput(authPppUser).replace(/\s+/g, '_');
     if (!cleanName || !cleanUser) {
@@ -758,6 +764,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleSaveSubscriber = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = sanitizeInput(subName);
     const cleanPppUser = sanitizeInput(subPppUser).replace(/\s+/g, '_');
     const cleanOnt = sanitizeInput(subOntSerial).toUpperCase();
@@ -829,6 +836,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleEditSubscriber = (sub: FtthSubscriber) => {
+    if (readOnly) return;
     setSubEditingId(sub.id);
     setShowSubForm(true);
     setSubName(sub.fullName);
@@ -850,6 +858,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleDeleteSubscriber = async (sub: FtthSubscriber) => {
+    if (readOnly) return;
     setFtthData((prev) => {
       const next = { ...prev.subscribers };
       delete next[sub.id];
@@ -863,6 +872,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleOneClickProvision = async (sub: FtthSubscriber) => {
+    if (readOnly) return;
     setBusySubId(sub.id);
     const targetOlt = olts.find((o) => o.id === sub.oltId) || olts[0];
     const vendor: FtthOltVendor = targetOlt?.vendor || 'Huawei';
@@ -914,6 +924,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleRemoteRebootOnt = async (sub: FtthSubscriber) => {
+    if (readOnly) return;
     setBusySubId(sub.id);
     const targetOlt = olts.find((o) => o.id === sub.oltId) || olts[0];
     const res = await cloudSendFtthOltCommand(tenantUuid, {
@@ -938,6 +949,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const openWifiChangeModal = (sub: FtthSubscriber) => {
+    if (readOnly) return;
     setWifiModalSub(sub);
     setWifiSsid(`${sub.pppoeUsername}_5G`);
     setWifiPassword('');
@@ -945,7 +957,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleConfirmWifiChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wifiModalSub) return;
+    if (readOnly || !wifiModalSub) return;
     const cleanSsid = sanitizeInput(wifiSsid);
     const cleanPass = wifiPassword.trim();
     if (!cleanSsid || cleanPass.length < 8) {
@@ -1000,6 +1012,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleEditFatBox = (box: FtthFatBox) => {
+    if (readOnly) return;
     setFatEditingId(box.id);
     setFatCode(box.code);
     setFatName(box.name);
@@ -1011,6 +1024,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleSaveFatBox = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanCode = sanitizeInput(fatCode).toUpperCase();
     const cleanName = sanitizeInput(fatName);
     if (!cleanCode || !cleanName) {
@@ -1049,6 +1063,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleToggleFatPortFaulty = async (box: FtthFatBox, portNum: number) => {
+    if (readOnly) return;
     const current = Array.isArray(box.faultyPorts) ? box.faultyPorts : [];
     const isFaulty = current.includes(portNum);
     const nextFaulty = isFaulty
@@ -1073,6 +1088,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleDeleteFatBox = async (box: FtthFatBox) => {
+    if (readOnly) return;
     setFtthData((prev) => {
       const next = { ...prev.fat_boxes };
       delete next[box.id];
@@ -1096,6 +1112,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanDesc = sanitizeInput(ticketDesc);
     if (!cleanDesc) {
       setNotice({
@@ -1137,6 +1154,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleUpdateTicket = async (ticket: FtthFieldTicket, patch: Partial<FtthFieldTicket>) => {
+    if (readOnly) return;
     const updated: FtthFieldTicket = { ...ticket, ...patch };
     setFtthData((prev) => ({
       ...prev,
@@ -1146,6 +1164,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleCycleTicketStatus = async (ticket: FtthFieldTicket) => {
+    if (readOnly) return;
     const nextStatus: FtthFieldTicket['status'] =
       ticket.status === 'open'
         ? 'in_progress'
@@ -1156,6 +1175,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
   };
 
   const handleDeleteTicket = async (ticket: FtthFieldTicket) => {
+    if (readOnly) return;
     setFtthData((prev) => {
       const next = { ...prev.field_tickets };
       delete next[ticket.id];
@@ -1164,46 +1184,23 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     await cloudDeleteFtthItem(tenantUuid, 'field_tickets', ticket.id);
   };
 
-  const tabs: { id: FtthTab; label: string; icon: React.ReactNode; badge?: number }[] = [
-    {
-      id: 'olt_connect',
-      label: isAr ? 'إدارة OLT والاكتشاف التلقائي' : 'OLT Management & Discovery',
-      icon: <Cpu className="h-4 w-4" />,
-      badge: discoveredOnts.length || undefined,
-    },
-    {
-      id: 'subscribers',
-      label: isAr ? 'المشتركون والإشارات الضوئية' : 'FTTH Subscribers & Signals',
-      icon: <Users className="h-4 w-4" />,
-      badge: subscribers.length || undefined,
-    },
-    {
-      id: 'fat_boxes',
-      label: isAr ? 'علب التوزيع (FAT Boxes)' : 'FAT Distribution Boxes',
-      icon: <Box className="h-4 w-4" />,
-      badge: fatBoxes.length || undefined,
-    },
-    {
-      id: 'field_tickets',
-      label: isAr ? 'تذاكر الصيانة الميدانية' : 'Field Maintenance Tickets',
-      icon: <Wrench className="h-4 w-4" />,
-      badge: openTicketCount || undefined,
-    },
-    {
-      id: 'optical_budget',
-      label: isAr ? 'ميزانية الفقد الضوئي' : 'Optical Loss & Budget',
-      icon: <Calculator className="h-4 w-4" />,
-    },
-    {
-      id: 'visual_lab',
-      label: isAr ? 'المحاكي البصري التفاعلي (Visual Lab)' : 'Visual Packet Lab',
-      icon: <Sparkles className="h-4 w-4" />,
-    },
-  ];
-
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
+      {!hideHeader && readOnly && (
+        <div
+          data-testid="view-only-banner"
+          className="flex items-center gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <Eye className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+          <span>
+            {isAr
+              ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+              : '👁️ View-Only Mode — Editing and provisioning actions are disabled'}
+          </span>
+        </div>
+      )}
+
+      {/* Header Banner (Navigation driven by Sidebar) */}
       {!hideHeader && (
         <div className="noc-glass rounded-2xl p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1240,37 +1237,6 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                 {isAr ? 'تحديث البيانات' : 'Refresh Cloud'}
               </button>
             </div>
-          </div>
-
-          {/* 5 Enterprise Tabs */}
-          <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800/80 pt-4">
-            {tabs.map((tab) => {
-              const active = resolvedTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
-                    active
-                      ? 'bg-sky-400 text-slate-950 shadow-sm'
-                      : 'border border-slate-800 bg-[#060B19]/75 text-slate-300 hover:border-sky-500/40 hover:text-white'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                        active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
           </div>
         </div>
       )}
@@ -1312,26 +1278,28 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                     : 'Supports Huawei, ZTE, V-SOL, C-Data, and FiberHome via Telnet / SSH / SNMP.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (oltEditingId) resetOltForm();
-                  setShowOltForm((v) => !v);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {oltEditingId
-                  ? isAr
-                    ? 'إلغاء التعديل'
-                    : 'Cancel Edit'
-                  : isAr
-                  ? '+ ربط OLT جديد'
-                  : '+ Link New OLT'}
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (oltEditingId) resetOltForm();
+                    setShowOltForm((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {oltEditingId
+                    ? isAr
+                      ? 'إلغاء التعديل'
+                      : 'Cancel Edit'
+                    : isAr
+                    ? '+ ربط OLT جديد'
+                    : '+ Link New OLT'}
+                </button>
+              )}
             </div>
 
-            {showOltForm && (
+            {showOltForm && !readOnly && (
               <form
                 onSubmit={(e) => void handleSaveOlt(e)}
                 className="grid gap-3.5 rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 sm:grid-cols-2 lg:grid-cols-7"
@@ -1473,41 +1441,45 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                           {olt.localIp}:{olt.port} • user: {olt.username}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleEditOlt(olt)}
-                          title={isAr ? 'تعديل OLT' : 'Edit OLT'}
-                          className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-sky-400/50 hover:text-sky-300 transition cursor-pointer"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteOlt(olt)}
-                          title={isAr ? 'حذف OLT' : 'Delete OLT'}
-                          className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 transition cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {!readOnly && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditOlt(olt)}
+                            title={isAr ? 'تعديل OLT' : 'Edit OLT'}
+                            className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-sky-400/50 hover:text-sky-300 transition cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteOlt(olt)}
+                            title={isAr ? 'حذف OLT' : 'Delete OLT'}
+                            className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 transition cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleAutoSyncOlt(olt)}
-                      disabled={syncingOltId === olt.id}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer disabled:opacity-60"
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      {syncingOltId === olt.id
-                        ? isAr
-                          ? 'جاري سحب إشارات PON 1..8 واكتشاف ONTs...'
-                          : 'Syncing PON 1..8 & Discovering ONTs...'
-                        : isAr
-                        ? 'مزامنة تلقائية واكتشاف ONTs غير المفعّلة ⚡'
-                        : 'Auto-Sync & Discover Unconfigured ONTs ⚡'}
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAutoSyncOlt(olt)}
+                        disabled={syncingOltId === olt.id}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer disabled:opacity-60"
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        {syncingOltId === olt.id
+                          ? isAr
+                            ? 'جاري سحب إشارات PON 1..8 واكتشاف ONTs...'
+                            : 'Syncing PON 1..8 & Discovering ONTs...'
+                          : isAr
+                          ? 'مزامنة تلقائية واكتشاف ONTs غير المفعّلة ⚡'
+                          : 'Auto-Sync & Discover Unconfigured ONTs ⚡'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1628,14 +1600,16 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                             )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openAuthorizeOntModal(ont)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
-                        >
-                          <Zap className="h-3.5 w-3.5" />
-                          {isAr ? 'اعتماد وتفعيل ONT' : 'Authorize & Provision'}
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => openAuthorizeOntModal(ont)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            {isAr ? 'اعتماد وتفعيل ONT' : 'Authorize & Provision'}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -1653,7 +1627,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               mode={mode}
               activeRouter={activeRouter}
               tenantUuid={tenantUuid}
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
+              readOnly={readOnly}
             />
           )}
         </div>
@@ -1838,7 +1813,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
           </div>
 
           {/* Subscriber CRUD Form */}
-          <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
+          {!readOnly && (
+            <div className="noc-glass rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold text-white">
                 {subEditingId
@@ -2088,7 +2064,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                 </div>
               </form>
             )}
-          </div>
+            </div>
+          )}
 
           {/* Search + Status Filter + Subscribers Table / Cards */}
           <div className="noc-glass rounded-2xl p-5 space-y-4">
@@ -2244,35 +2221,39 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
 
                             <td className="px-3.5 py-3 align-top">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={busySubId === sub.id}
-                                  onClick={() => void handleOneClickProvision(sub)}
-                                  title={isAr ? 'تفعيل OLT + RADIUS' : 'One-Click Provision (OLT + RADIUS)'}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-400 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
-                                >
-                                  <Zap className="h-3 w-3" />
-                                  {isAr ? 'تجهيز' : 'Provision'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busySubId === sub.id}
-                                  onClick={() => void handleRemoteRebootOnt(sub)}
-                                  title={isAr ? 'إعادة تشغيل ONT' : 'Remote Reboot ONT'}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0D1528] px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  {isAr ? 'إعادة' : 'Reboot'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openWifiChangeModal(sub)}
-                                  title={isAr ? 'تغيير Wi-Fi عن بعد' : 'Change Wi-Fi SSID/Password'}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/20 transition cursor-pointer"
-                                >
-                                  <Wifi className="h-3 w-3" />
-                                  Wi-Fi
-                                </button>
+                                {!readOnly && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busySubId === sub.id}
+                                      onClick={() => void handleOneClickProvision(sub)}
+                                      title={isAr ? 'تفعيل OLT + RADIUS' : 'One-Click Provision (OLT + RADIUS)'}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-sky-400 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
+                                    >
+                                      <Zap className="h-3 w-3" />
+                                      {isAr ? 'تجهيز' : 'Provision'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busySubId === sub.id}
+                                      onClick={() => void handleRemoteRebootOnt(sub)}
+                                      title={isAr ? 'إعادة تشغيل ONT' : 'Remote Reboot ONT'}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0D1528] px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      {isAr ? 'إعادة' : 'Reboot'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openWifiChangeModal(sub)}
+                                      title={isAr ? 'تغيير Wi-Fi عن بعد' : 'Change Wi-Fi SSID/Password'}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/20 transition cursor-pointer"
+                                    >
+                                      <Wifi className="h-3 w-3" />
+                                      Wi-Fi
+                                    </button>
+                                  </>
+                                )}
                                 {canOpenCpe ? (
                                   <button
                                     type="button"
@@ -2312,20 +2293,24 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                   <MessageCircle className="h-3 w-3" />
                                   {isAr ? 'واتساب' : 'WhatsApp'}
                                 </a>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditSubscriber(sub)}
-                                  className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-sky-400/50 hover:text-sky-300 cursor-pointer"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteSubscriber(sub)}
-                                  className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {!readOnly && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditSubscriber(sub)}
+                                      className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-sky-400/50 hover:text-sky-300 cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteSubscriber(sub)}
+                                      className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -2398,50 +2383,58 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                                 <ExternalLink className="h-2.5 w-2.5" />
                               </a>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleEditSubscriber(sub)}
-                              className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-sky-300 cursor-pointer"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteSubscriber(sub)}
-                              className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {!readOnly && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditSubscriber(sub)}
+                                  className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-sky-300 cursor-pointer"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteSubscriber(sub)}
+                                  className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
 
                         <div className="flex flex-wrap gap-2 border-t border-slate-800/80 pt-3">
-                          <button
-                            type="button"
-                            disabled={busySubId === sub.id}
-                            onClick={() => void handleOneClickProvision(sub)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
-                          >
-                            <Zap className="h-3.5 w-3.5" />
-                            {isAr ? 'تجهيز فوري (OLT + RADIUS) ⚡' : '1-Click Provision ⚡'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busySubId === sub.id}
-                            onClick={() => void handleRemoteRebootOnt(sub)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            {isAr ? 'إعادة تشغيل ONT' : 'Reboot ONT'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openWifiChangeModal(sub)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/12 px-3 py-1.5 text-[11px] font-bold text-indigo-300 cursor-pointer"
-                          >
-                            <Wifi className="h-3.5 w-3.5" />
-                            {isAr ? 'تغيير Wi-Fi 📶' : 'Wi-Fi SSID/Pass 📶'}
-                          </button>
+                          {!readOnly && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busySubId === sub.id}
+                                onClick={() => void handleOneClickProvision(sub)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
+                              >
+                                <Zap className="h-3.5 w-3.5" />
+                                {isAr ? 'تجهيز فوري (OLT + RADIUS) ⚡' : '1-Click Provision ⚡'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busySubId === sub.id}
+                                onClick={() => void handleRemoteRebootOnt(sub)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                {isAr ? 'إعادة تشغيل ONT' : 'Reboot ONT'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openWifiChangeModal(sub)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/12 px-3 py-1.5 text-[11px] font-bold text-indigo-300 cursor-pointer"
+                              >
+                                <Wifi className="h-3.5 w-3.5" />
+                                {isAr ? 'تغيير Wi-Fi 📶' : 'Wi-Fi SSID/Pass 📶'}
+                              </button>
+                            </>
+                          )}
                           {canOpenCpe && (
                             <button
                               type="button"
@@ -2489,7 +2482,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               mode={mode}
               activeRouter={activeRouter}
               tenantUuid={tenantUuid}
-              onSaveToVault={onSaveToVault}
+              onSaveToVault={readOnly ? undefined : onSaveToVault}
+              readOnly={readOnly}
             />
           )}
         </div>
@@ -2513,103 +2507,107 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl border border-slate-800 bg-[#060B19]/75 p-1">
-              <button
-                type="button"
-                onClick={() => setFatPortClickMode('inspect')}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                  fatPortClickMode === 'inspect'
-                    ? 'bg-sky-400 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {isAr ? 'فحص / تعيين مشترك' : 'Assign / Inspect'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFatPortClickMode('toggle_fault')}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                  fatPortClickMode === 'toggle_fault'
-                    ? 'bg-rose-500 text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {isAr ? 'تحديد منفذ معطوب 🔴' : 'Mark Faulty Port 🔴'}
-              </button>
-            </div>
-          </div>
-
-          <form
-            onSubmit={(e) => void handleSaveFatBox(e)}
-            className="grid gap-3 rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 sm:grid-cols-2 lg:grid-cols-7"
-          >
-            <input
-              type="text"
-              dir="ltr"
-              value={fatCode}
-              onChange={(e) => setFatCode(e.target.value)}
-              placeholder="FAT-01"
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
-            />
-            <input
-              type="text"
-              value={fatName}
-              onChange={(e) => setFatName(e.target.value)}
-              placeholder={isAr ? 'الاسم (حي الميدان)' : 'Location Name'}
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs text-white"
-            />
-            <input
-              type="text"
-              value={fatAddress}
-              onChange={(e) => setFatAddress(e.target.value)}
-              placeholder={isAr ? 'العنوان التفصيلي' : 'Street Address'}
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs text-white"
-            />
-            <select
-              value={fatRatio}
-              onChange={(e) => setFatRatio(e.target.value as FtthSplitterRatio)}
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
-            >
-              <option value="1:4">1:4 Splitter (4 Ports)</option>
-              <option value="1:8">1:8 Splitter (8 Ports)</option>
-              <option value="1:16">1:16 Splitter (16 Ports)</option>
-              <option value="1:32">1:32 Splitter (32 Ports)</option>
-              <option value="1:64">1:64 Splitter (64 Ports)</option>
-            </select>
-            <input
-              type="text"
-              dir="ltr"
-              value={fatPonPort}
-              onChange={(e) => setFatPonPort(e.target.value)}
-              placeholder="0/1/0"
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
-            />
-            <input
-              type="text"
-              dir="ltr"
-              value={fatGps}
-              onChange={(e) => setFatGps(e.target.value)}
-              placeholder="36.2025, 37.1350"
-              className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
-            />
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                className="flex-1 rounded-xl bg-sky-400 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
-              >
-                {fatEditingId ? (isAr ? 'تحديث' : 'Update') : isAr ? '+ إضافة FAT' : '+ Add FAT'}
-              </button>
-              {fatEditingId && (
+            {!readOnly && (
+              <div className="inline-flex rounded-xl border border-slate-800 bg-[#060B19]/75 p-1">
                 <button
                   type="button"
-                  onClick={resetFatForm}
-                  className="rounded-xl border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+                  onClick={() => setFatPortClickMode('inspect')}
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                    fatPortClickMode === 'inspect'
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
                 >
-                  <X className="h-3.5 w-3.5" />
+                  {isAr ? 'فحص / تعيين مشترك' : 'Assign / Inspect'}
                 </button>
-              )}
-            </div>
-          </form>
+                <button
+                  type="button"
+                  onClick={() => setFatPortClickMode('toggle_fault')}
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                    fatPortClickMode === 'toggle_fault'
+                      ? 'bg-rose-500 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isAr ? 'تحديد منفذ معطوب 🔴' : 'Mark Faulty Port 🔴'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!readOnly && (
+            <form
+              onSubmit={(e) => void handleSaveFatBox(e)}
+              className="grid gap-3 rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 sm:grid-cols-2 lg:grid-cols-7"
+            >
+              <input
+                type="text"
+                dir="ltr"
+                value={fatCode}
+                onChange={(e) => setFatCode(e.target.value)}
+                placeholder="FAT-01"
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
+              />
+              <input
+                type="text"
+                value={fatName}
+                onChange={(e) => setFatName(e.target.value)}
+                placeholder={isAr ? 'الاسم (حي الميدان)' : 'Location Name'}
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={fatAddress}
+                onChange={(e) => setFatAddress(e.target.value)}
+                placeholder={isAr ? 'العنوان التفصيلي' : 'Street Address'}
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 text-xs text-white"
+              />
+              <select
+                value={fatRatio}
+                onChange={(e) => setFatRatio(e.target.value as FtthSplitterRatio)}
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
+              >
+                <option value="1:4">1:4 Splitter (4 Ports)</option>
+                <option value="1:8">1:8 Splitter (8 Ports)</option>
+                <option value="1:16">1:16 Splitter (16 Ports)</option>
+                <option value="1:32">1:32 Splitter (32 Ports)</option>
+                <option value="1:64">1:64 Splitter (64 Ports)</option>
+              </select>
+              <input
+                type="text"
+                dir="ltr"
+                value={fatPonPort}
+                onChange={(e) => setFatPonPort(e.target.value)}
+                placeholder="0/1/0"
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
+              />
+              <input
+                type="text"
+                dir="ltr"
+                value={fatGps}
+                onChange={(e) => setFatGps(e.target.value)}
+                placeholder="36.2025, 37.1350"
+                className="rounded-xl border border-slate-700/80 bg-[#0D1528] px-3 py-2 font-mono text-xs text-white"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-sky-400 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 transition cursor-pointer"
+                >
+                  {fatEditingId ? (isAr ? 'تحديث' : 'Update') : isAr ? '+ إضافة FAT' : '+ Add FAT'}
+                </button>
+                {fatEditingId && (
+                  <button
+                    type="button"
+                    onClick={resetFatForm}
+                    className="rounded-xl border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
 
           {/* Search & Summary Bar for FAT Boxes */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2707,20 +2705,24 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                             <MapPin className="h-3.5 w-3.5" />
                           </a>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleEditFatBox(box)}
-                          className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:text-sky-300 cursor-pointer"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteFatBox(box)}
-                          className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!readOnly && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleEditFatBox(box)}
+                              className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:text-sky-300 cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteFatBox(box)}
+                              className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -2740,7 +2742,9 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                           <button
                             key={portNum}
                             type="button"
+                            disabled={readOnly}
                             onClick={() => {
+                              if (readOnly) return;
                               if (fatPortClickMode === 'toggle_fault') {
                                 void handleToggleFatPortFaulty(box, portNum);
                                 return;
@@ -2798,7 +2802,9 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                               <button
                                 key={ls.id}
                                 type="button"
+                                disabled={readOnly}
                                 onClick={() => {
+                                  if (readOnly) return;
                                   handleEditSubscriber(ls);
                                   setActiveTab('subscribers');
                                 }}
@@ -2848,10 +2854,11 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
             </p>
           </div>
 
-          <form
-            onSubmit={(e) => void handleCreateTicket(e)}
-            className="grid gap-3 rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
+          {!readOnly && (
+            <form
+              onSubmit={(e) => void handleCreateTicket(e)}
+              className="grid gap-3 rounded-xl border border-slate-800/80 bg-[#060B19]/75 p-4 sm:grid-cols-2 lg:grid-cols-4"
+            >
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-slate-300">
                 {isAr ? 'نوع العطل' : 'Issue Type'}
@@ -2991,7 +2998,8 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                 {isAr ? '+ فتح تذكرة' : '+ Create Ticket'}
               </button>
             </div>
-          </form>
+            </form>
+          )}
 
           {fieldTickets.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">
@@ -3078,6 +3086,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                           type="number"
                           step="0.1"
                           dir="ltr"
+                          disabled={readOnly}
                           defaultValue={
                             tkt.postRepairDbm !== null && tkt.postRepairDbm !== undefined
                               ? String(tkt.postRepairDbm)
@@ -3085,29 +3094,33 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
                           }
                           placeholder="-19.5"
                           onBlur={(e) => {
+                            if (readOnly) return;
                             const val = e.target.value.trim();
                             const num = val ? Number(val) : null;
                             if (num !== tkt.postRepairDbm && (num === null || Number.isFinite(num))) {
                               void handleUpdateTicket(tkt, { postRepairDbm: num });
                             }
                           }}
-                          className="w-20 rounded-lg border border-slate-700/80 bg-[#0D1528] px-2 py-1 font-mono text-[11px] text-white"
+                          className="w-20 rounded-lg border border-slate-700/80 bg-[#0D1528] px-2 py-1 font-mono text-[11px] text-white disabled:opacity-60"
                         />
                       </div>
                       <button
                         type="button"
+                        disabled={readOnly}
                         onClick={() => void handleCycleTicketStatus(tkt)}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${statusBadge}`}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${readOnly ? 'opacity-80 cursor-default' : 'cursor-pointer'} ${statusBadge}`}
                       >
                         {statusLabel}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTicket(tkt)}
-                        className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTicket(tkt)}
+                          className="rounded-lg border border-slate-700/80 p-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -3325,7 +3338,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           MODAL 1: 1-CLICK AUTHORIZE & PROVISION DISCOVERED ONT
          ========================================================= */}
-      {authOntTarget && (
+      {authOntTarget && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
           <div className="noc-glass w-full max-w-2xl rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">
@@ -3500,7 +3513,7 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
       {/* =========================================================
           MODAL 2: REMOTE WI-FI SSID / PASSWORD CHANGE
          ========================================================= */}
-      {wifiModalSub && (
+      {wifiModalSub && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
           <div className="noc-glass w-full max-w-md rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">

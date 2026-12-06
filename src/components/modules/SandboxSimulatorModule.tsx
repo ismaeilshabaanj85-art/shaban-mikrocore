@@ -25,6 +25,7 @@ interface SandboxSimulatorModuleProps {
   pendingScript: string;
   onClearPendingScript: () => void;
   onPromoteToLive: (script: string) => void;
+  readOnly?: boolean;
 }
 
 interface ConsoleEntry {
@@ -43,6 +44,7 @@ export const SandboxSimulatorModule: React.FC<SandboxSimulatorModuleProps> = ({
   pendingScript,
   onClearPendingScript,
   onPromoteToLive,
+  readOnly = false,
 }) => {
   const [device, setDevice] = useState<'mikrotik' | 'cisco'>('mikrotik');
   const [commandInput, setCommandInput] = useState('/interface print');
@@ -137,16 +139,18 @@ export const SandboxSimulatorModule: React.FC<SandboxSimulatorModuleProps> = ({
             <span>{lang === 'ar' ? 'إعادة ضبط المعمل' : 'Reset Lab'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onPromoteToLive(commandInput)}
-            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
-          >
-            <Rocket className="h-4 w-4" />
-            <span>
-              {lang === 'ar' ? 'ترقية ونقل للراوتر الحقيقي' : 'Promote to Live Router'}
-            </span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onPromoteToLive(commandInput)}
+              className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
+            >
+              <Rocket className="h-4 w-4" />
+              <span>
+                {lang === 'ar' ? 'ترقية ونقل للراوتر الحقيقي' : 'Promote to Live Router'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 

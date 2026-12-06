@@ -5,21 +5,18 @@ import {
   Ban,
   Bell,
   Cpu,
+  Eye,
   Gauge,
   Globe,
   HardDriveDownload,
-  Network,
   Power,
-  Radar,
   RefreshCw,
   RotateCcw,
-  ScrollText,
   Search,
   ShieldAlert,
   Sparkles,
   Terminal,
   Trash2,
-  UserCheck,
   Users,
   Wifi,
   WifiOff,
@@ -85,7 +82,7 @@ interface LiveNocDashboardProps {
   initialTab?: NocTab;
   forcedTab?: NocTab;
   hideHeader?: boolean;
-  onTabChange?: (tab: NocTab) => void;
+  readOnly?: boolean;
   onInventoryUpdated?: (inv: RouterCloudInventory) => void;
   onQuickBackup: () => void;
 }
@@ -320,7 +317,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   initialTab,
   forcedTab,
   hideHeader = false,
-  onTabChange,
+  readOnly = false,
   onInventoryUpdated,
   onQuickBackup,
 }) => {
@@ -503,6 +500,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
     successEn: string,
     sandboxMutate?: () => void
   ) => {
+    if (readOnly) return;
     if (mode === 'sandbox') {
       sandboxMutate?.();
       appendLog(lang === 'ar' ? `${successAr} (محاكاة)` : `${successEn} (Sandbox)`);
@@ -590,6 +588,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   };
 
   const handleQuickBackup = () => {
+    if (readOnly) return;
     onQuickBackup();
     appendLog(
       lang === 'ar'
@@ -600,6 +599,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
 
   const handlePingTest = async () => {
     if (mode === 'live') {
+      if (readOnly) return;
       const safeTarget = pingTarget.replace(/[^a-zA-Z0-9.:-]/g, '') || '1.1.1.1';
       await sendCloudAction(
         'quick_ping',
@@ -615,6 +615,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   };
 
   const handleClearStaleSessions = async () => {
+    if (readOnly) return;
     await sendCloudAction(
       'clear_stale',
       '/ip hotspot active remove [find idle-time>15m]',
@@ -627,6 +628,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   };
 
   const handleSafeReboot = async () => {
+    if (readOnly) return;
     setRebootConfirm(false);
     await sendCloudAction(
       'safe_reboot',
@@ -664,7 +666,20 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
 
   return (
     <div className="space-y-5" data-testid={hideHeader ? 'noc-embedded-accounts' : 'workspace-noc-dashboard'}>
-      {/* Single-Level Standalone NOC Dashboard Sub-Tabs */}
+      {/* Header Card (Single-View Mode: navigation driven by Sidebar) */}
+      {!hideHeader && readOnly && (
+        <div
+          data-testid="view-only-banner"
+          className="flex items-center gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <Eye className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+          <span>
+            {lang === 'ar'
+              ? '👁️ وضع المشاهدة فقط — بدون تعديل'
+              : '👁️ View-Only Mode — Editing and router commands are disabled'}
+          </span>
+        </div>
+      )}
       {!hideHeader && (
         <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -714,123 +729,37 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleQuickBackup}
-                className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
-              >
-                <HardDriveDownload className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'نسخة احتياطية فورية' : 'Quick Backup'}</span>
-              </button>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleQuickBackup}
+                    className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    <HardDriveDownload className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'نسخة احتياطية فورية' : 'Quick Backup'}</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={handleClearStaleSessions}
-                className="flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'تنظيف الجلسات المعلقة' : 'Clear Stale Sessions'}</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={handleClearStaleSessions}
+                    className="flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'تنظيف الجلسات المعلقة' : 'Clear Stale Sessions'}</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setRebootConfirm(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'إعادة تشغيل آمنة' : 'Safe Reboot'}</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setRebootConfirm(true)}
+                    className="flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'إعادة تشغيل آمنة' : 'Safe Reboot'}</span>
+                  </button>
+                </>
+              )}
             </div>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label={lang === 'ar' ? 'أقسام لوحة التحكم والمراقبة' : 'NOC Dashboard Tabs'}
-            className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
-          >
-            {(
-              [
-                {
-                  id: 'overview' as NocTab,
-                  icon: Activity,
-                  labelAr: 'المؤشرات والأداء الحي',
-                  labelEn: 'Overview & KPIs',
-                },
-                {
-                  id: 'topology' as NocTab,
-                  icon: Network,
-                  labelAr: 'خريطة الشبكة الحية',
-                  labelEn: 'Live Topology Map',
-                },
-                {
-                  id: 'sessions' as NocTab,
-                  icon: Users,
-                  labelAr: 'المتصلون الآن',
-                  labelEn: 'Active Sessions',
-                  count: activeSessions.length,
-                },
-                {
-                  id: 'dishes' as NocTab,
-                  icon: Radar,
-                  labelAr: 'الصحون والأبراج',
-                  labelEn: 'Dishes & Neighbors',
-                  count: currentInventory.dishes.length,
-                },
-                {
-                  id: 'ips' as NocTab,
-                  icon: ShieldAlert,
-                  labelAr: 'الآيبيات وكاشف المتطفلين',
-                  labelEn: 'IP & Anti-Sniffer',
-                  count: currentInventory.ip_table.length,
-                },
-                {
-                  id: 'logs' as NocTab,
-                  icon: ScrollText,
-                  labelAr: 'السجلات والأوامر',
-                  labelEn: 'System Logs & Console',
-                  count: currentInventory.logs.length,
-                },
-              ] as Array<{
-                id: NocTab;
-                icon: React.ComponentType<{ className?: string }>;
-                labelAr: string;
-                labelEn: string;
-                count?: number;
-              }>
-            ).map((tabItem) => {
-              const Icon = tabItem.icon;
-              const isActive = resolvedTab === tabItem.id;
-              return (
-                <button
-                  key={tabItem.id}
-                  role="tab"
-                  aria-selected={isActive}
-                  data-testid={`noc-subtab-${tabItem.id}`}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tabItem.id);
-                    onTabChange?.(tabItem.id);
-                  }}
-                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 min-h-[40px] text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                    isActive
-                      ? 'bg-cyan-400 text-slate-950 shadow-sm'
-                      : 'border border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-cyan-500/40 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? tabItem.labelAr : tabItem.labelEn}</span>
-                  {typeof tabItem.count === 'number' && (
-                    <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        isActive ? 'text-slate-900' : 'text-cyan-300'
-                      }`}
-                    >
-                      ({tabItem.count})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
           </div>
         </div>
       )}
@@ -1053,7 +982,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handlePingTest}
-                    disabled={busyActionKey === 'quick_ping'}
+                    disabled={busyActionKey === 'quick_ping' || (readOnly && mode === 'live')}
                     className="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -1173,57 +1102,61 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                 <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={busyActionKey === `kick_${ses.user}`}
-                              onClick={() =>
-                                sendCloudAction(
-                                  `kick_${ses.user}`,
-                                  buildKickSessionCommand(ses.type, ses.user),
-                                  `تم طرد المشترك ${ses.user}`,
-                                  `Kicked session ${ses.user}`,
-                                  () => {
-                                    setSandboxSessions((prev) =>
-                                      prev.filter((item) => item.user !== ses.user)
-                                    );
+                            {!readOnly && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyActionKey === `kick_${ses.user}`}
+                                  onClick={() =>
+                                    sendCloudAction(
+                                      `kick_${ses.user}`,
+                                      buildKickSessionCommand(ses.type, ses.user),
+                                      `تم طرد المشترك ${ses.user}`,
+                                      `Kicked session ${ses.user}`,
+                                      () => {
+                                        setSandboxSessions((prev) =>
+                                          prev.filter((item) => item.user !== ses.user)
+                                        );
+                                      }
+                                    )
                                   }
-                                )
-                              }
-                              className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              {lang === 'ar' ? 'طرد (Kick)' : 'Kick'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyActionKey === `ban_${ses.mac}`}
-                              onClick={() =>
-                                sendCloudAction(
-                                  `ban_${ses.mac}`,
-                                  buildBanMacCommand(ses.mac, ses.user),
-                                  `تم حظر MAC (${ses.mac}) للمشترك ${ses.user}`,
-                                  `Banned MAC ${ses.mac} (${ses.user})`,
-                                  () => {
-                                    setSandboxSessions((prev) =>
-                                      prev.filter((item) => item.mac !== ses.mac)
-                                    );
+                                  className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                                >
+                                  {lang === 'ar' ? 'طرد (Kick)' : 'Kick'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyActionKey === `ban_${ses.mac}`}
+                                  onClick={() =>
+                                    sendCloudAction(
+                                      `ban_${ses.mac}`,
+                                      buildBanMacCommand(ses.mac, ses.user),
+                                      `تم حظر MAC (${ses.mac}) للمشترك ${ses.user}`,
+                                      `Banned MAC ${ses.mac} (${ses.user})`,
+                                      () => {
+                                        setSandboxSessions((prev) =>
+                                          prev.filter((item) => item.mac !== ses.mac)
+                                        );
+                                      }
+                                    )
                                   }
-                                )
-                              }
-                              className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              {lang === 'ar' ? 'حظر MAC' : 'Ban MAC'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSpeedModalSession(ses);
-                                setSpeedInput('4M/4M');
-                              }}
-                              className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              <Gauge className="h-3 w-3" />
-                              <span>{lang === 'ar' ? 'تحديد سرعة' : 'Speed Limit'}</span>
-                            </button>
+                                  className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                                >
+                                  {lang === 'ar' ? 'حظر MAC' : 'Ban MAC'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSpeedModalSession(ses);
+                                    setSpeedInput('4M/4M');
+                                  }}
+                                  className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Gauge className="h-3 w-3" />
+                                  <span>{lang === 'ar' ? 'تحديد سرعة' : 'Speed Limit'}</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1259,54 +1192,58 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                   <RefreshCw className={`h-3.5 w-3.5 ${syncingInventory ? 'animate-spin' : ''}`} />
                   <span>{lang === 'ar' ? 'تحديث القائمة الآن 🔄' : 'Refresh List Now 🔄'}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={busyActionKey === 'clean_expired'}
-                  onClick={() =>
-                    sendCloudAction(
-                      'clean_expired',
-                      buildCleanExpiredAccountsCommand(),
-                      'تم إرسال أمر تنظيف الحسابات المنتهية والمعطلة',
-                      'Cleaned expired and disabled accounts',
-                      () => {
-                        setSandboxInventory((prev) => ({
-                          ...prev,
-                          injected_accounts: prev.injected_accounts.filter((a) => !a.disabled),
-                        }));
+                {!readOnly && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyActionKey === 'clean_expired'}
+                      onClick={() =>
+                        sendCloudAction(
+                          'clean_expired',
+                          buildCleanExpiredAccountsCommand(),
+                          'تم إرسال أمر تنظيف الحسابات المنتهية والمعطلة',
+                          'Cleaned expired and disabled accounts',
+                          () => {
+                            setSandboxInventory((prev) => ({
+                              ...prev,
+                              injected_accounts: prev.injected_accounts.filter((a) => !a.disabled),
+                            }));
+                          }
+                        )
                       }
-                    )
-                  }
-                  className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? 'تنظيف المنتهية 🧹' : 'Clean Expired 🧹'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    busyActionKey === 'migrate_all_accounts' ||
-                    currentInventory.injected_accounts.length === 0
-                  }
-                  onClick={() =>
-                    sendCloudAction(
-                      'migrate_all_accounts',
-                      buildMigrateInjectedAccountsCommand(
-                        currentInventory.injected_accounts,
-                        activeRouter.osVersion
-                      ),
-                      `تم ترحيل ${currentInventory.injected_accounts.length} حساب إلى السيرفر النشط (${activeRouter.name})`,
-                      `Migrated ${currentInventory.injected_accounts.length} accounts to active router (${activeRouter.name})`
-                    )
-                  }
-                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>
-                    {lang === 'ar'
-                      ? 'ترحيل كل الحسابات للسيرفر النشط 🚀'
-                      : 'Migrate All Accounts to Active Router 🚀'}
-                  </span>
-                </button>
+                      className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{lang === 'ar' ? 'تنظيف المنتهية 🧹' : 'Clean Expired 🧹'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        busyActionKey === 'migrate_all_accounts' ||
+                        currentInventory.injected_accounts.length === 0
+                      }
+                      onClick={() =>
+                        sendCloudAction(
+                          'migrate_all_accounts',
+                          buildMigrateInjectedAccountsCommand(
+                            currentInventory.injected_accounts,
+                            activeRouter.osVersion
+                          ),
+                          `تم ترحيل ${currentInventory.injected_accounts.length} حساب إلى السيرفر النشط (${activeRouter.name})`,
+                          `Migrated ${currentInventory.injected_accounts.length} accounts to active router (${activeRouter.name})`
+                        )
+                      }
+                      className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'ar'
+                          ? 'ترحيل كل الحسابات للسيرفر النشط 🚀'
+                          : 'Migrate All Accounts to Active Router 🚀'}
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1327,7 +1264,9 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'النوع' : 'Type'}</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'الباقة' : 'Profile'}</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'الحالة' : 'State'}</th>
-                      <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                      {!readOnly && (
+                        <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -1359,69 +1298,71 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                               : '🟢 Active'}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                sendCloudAction(
-                                  `toggle_${acc.name}`,
-                                  buildToggleAccountCommand(acc.type, acc.name, !acc.disabled),
-                                  acc.disabled
-                                    ? `تم تفعيل الحساب ${acc.name}`
-                                    : `تم تعطيل الحساب ${acc.name}`,
-                                  acc.disabled
-                                    ? `Enabled account ${acc.name}`
-                                    : `Disabled account ${acc.name}`,
-                                  () => {
-                                    setSandboxInventory((prev) => ({
-                                      ...prev,
-                                      injected_accounts: prev.injected_accounts.map((item) =>
-                                        item.name === acc.name && item.type === acc.type
-                                          ? { ...item, disabled: !acc.disabled }
-                                          : item
-                                      ),
-                                    }));
-                                  }
-                                )
-                              }
-                              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-cyan-400 cursor-pointer whitespace-nowrap"
-                            >
-                              <Power className="h-3 w-3 text-cyan-400" />
-                              <span>
-                                {acc.disabled
-                                  ? lang === 'ar'
-                                    ? 'تفعيل'
-                                    : 'Enable'
-                                  : lang === 'ar'
-                                  ? 'تعطيل'
-                                  : 'Disable'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                sendCloudAction(
-                                  `del_${acc.name}`,
-                                  buildDeleteAccountCommand(acc.type, acc.name),
-                                  `تم حذف الحساب ${acc.name}`,
-                                  `Deleted account ${acc.name}`,
-                                  () => {
-                                    setSandboxInventory((prev) => ({
-                                      ...prev,
-                                      injected_accounts: prev.injected_accounts.filter(
-                                        (item) => !(item.name === acc.name && item.type === acc.type)
-                                      ),
-                                    }));
-                                  }
-                                )
-                              }
-                              className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-                            >
-                              {lang === 'ar' ? 'حذف' : 'Delete'}
-                            </button>
-                          </div>
-                        </td>
+                        {!readOnly && (
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  sendCloudAction(
+                                    `toggle_${acc.name}`,
+                                    buildToggleAccountCommand(acc.type, acc.name, !acc.disabled),
+                                    acc.disabled
+                                      ? `تم تفعيل الحساب ${acc.name}`
+                                      : `تم تعطيل الحساب ${acc.name}`,
+                                    acc.disabled
+                                      ? `Enabled account ${acc.name}`
+                                      : `Disabled account ${acc.name}`,
+                                    () => {
+                                      setSandboxInventory((prev) => ({
+                                        ...prev,
+                                        injected_accounts: prev.injected_accounts.map((item) =>
+                                          item.name === acc.name && item.type === acc.type
+                                            ? { ...item, disabled: !acc.disabled }
+                                            : item
+                                        ),
+                                      }));
+                                    }
+                                  )
+                                }
+                                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-cyan-400 cursor-pointer whitespace-nowrap"
+                              >
+                                <Power className="h-3 w-3 text-cyan-400" />
+                                <span>
+                                  {acc.disabled
+                                    ? lang === 'ar'
+                                      ? 'تفعيل'
+                                      : 'Enable'
+                                    : lang === 'ar'
+                                    ? 'تعطيل'
+                                    : 'Disable'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  sendCloudAction(
+                                    `del_${acc.name}`,
+                                    buildDeleteAccountCommand(acc.type, acc.name),
+                                    `تم حذف الحساب ${acc.name}`,
+                                    `Deleted account ${acc.name}`,
+                                    () => {
+                                      setSandboxInventory((prev) => ({
+                                        ...prev,
+                                        injected_accounts: prev.injected_accounts.filter(
+                                          (item) => !(item.name === acc.name && item.type === acc.type)
+                                        ),
+                                      }));
+                                    }
+                                  )
+                                }
+                                className="rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                              >
+                                {lang === 'ar' ? 'حذف' : 'Delete'}
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -1467,7 +1408,9 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                       <th className="px-3 py-2.5 text-start">MAC</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'المنفذ' : 'Interface'}</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'النظام' : 'Platform'}</th>
-                      <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'تحكم بالصحن' : 'Dish Control'}</th>
+                      {!readOnly && (
+                        <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'تحكم بالصحن' : 'Dish Control'}</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -1487,62 +1430,64 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                             {d.interface || '—'}
                           </td>
                           <td className="px-3 py-2.5 text-slate-300">{d.platform || '—'}</td>
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                disabled={!d.address}
-                                onClick={() =>
-                                  sendCloudAction(
-                                    `ping_dish_${d.address}`,
-                                    buildPingDishCommand(d.address),
-                                    `تم إرسال Ping إلى الصحن ${d.identity} (${d.address})`,
-                                    `Ping issued to ${d.identity} (${d.address})`
-                                  )
-                                }
-                                className="rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                              >
-                                Ping 📡
-                              </button>
-
-                              {confirmingReboot ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={busyActionKey === `reboot_dish_${dishKey}`}
-                                    onClick={() => {
-                                      setDishRebootConfirmKey(null);
-                                      sendCloudAction(
-                                        `reboot_dish_${dishKey}`,
-                                        buildRebootDishCommand(d.interface || 'ether1', d.identity || d.address),
-                                        `تم إرسال أمر إعادة تشغيل الصحن/المنفذ ${d.identity} (${d.interface})`,
-                                        `Sent PoE/interface reboot for ${d.identity} (${d.interface})`
-                                      );
-                                    }}
-                                    className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-400 cursor-pointer whitespace-nowrap"
-                                  >
-                                    {lang === 'ar' ? 'تأكيد 🔄' : 'Confirm 🔄'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setDishRebootConfirmKey(null)}
-                                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap"
-                                  >
-                                    {lang === 'ar' ? 'إلغاء' : 'Cancel'}
-                                  </button>
-                                </>
-                              ) : (
+                          {!readOnly && (
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={!d.interface && !d.address}
-                                  onClick={() => setDishRebootConfirmKey(dishKey)}
-                                  className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                  disabled={!d.address}
+                                  onClick={() =>
+                                    sendCloudAction(
+                                      `ping_dish_${d.address}`,
+                                      buildPingDishCommand(d.address),
+                                      `تم إرسال Ping إلى الصحن ${d.identity} (${d.address})`,
+                                      `Ping issued to ${d.identity} (${d.address})`
+                                    )
+                                  }
+                                  className="rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                                 >
-                                  Reboot 🔄
+                                  Ping 📡
                                 </button>
-                              )}
-                            </div>
-                          </td>
+
+                                {confirmingReboot ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busyActionKey === `reboot_dish_${dishKey}`}
+                                      onClick={() => {
+                                        setDishRebootConfirmKey(null);
+                                        sendCloudAction(
+                                          `reboot_dish_${dishKey}`,
+                                          buildRebootDishCommand(d.interface || 'ether1', d.identity || d.address),
+                                          `تم إرسال أمر إعادة تشغيل الصحن/المنفذ ${d.identity} (${d.interface})`,
+                                          `Sent PoE/interface reboot for ${d.identity} (${d.interface})`
+                                        );
+                                      }}
+                                      className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-400 cursor-pointer whitespace-nowrap"
+                                    >
+                                      {lang === 'ar' ? 'تأكيد 🔄' : 'Confirm 🔄'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDishRebootConfirmKey(null)}
+                                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap"
+                                    >
+                                      {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!d.interface && !d.address}
+                                    onClick={() => setDishRebootConfirmKey(dishKey)}
+                                    className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Reboot 🔄
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -1657,28 +1602,30 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                                   <span>{lang === 'ar' ? 'فتح الراوتر 🌐' : 'Open Router 🌐'}</span>
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={!entry.mac}
-                                onClick={() =>
-                                  sendCloudAction(
-                                    `block_ip_mac_${entry.mac}`,
-                                    buildBanMacCommand(entry.mac, entry.hostName || entry.address),
-                                    `تم حظر MAC المتطفل (${entry.mac})`,
-                                    `Blocked MAC ${entry.mac}`,
-                                    () => {
-                                      setSandboxInventory((prev) => ({
-                                        ...prev,
-                                        ip_table: prev.ip_table.filter((i) => i.mac !== entry.mac),
-                                      }));
-                                    }
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
-                              >
-                                <Ban className="h-3 w-3" />
-                                <span>{lang === 'ar' ? 'حظر MAC' : 'Block MAC'}</span>
-                              </button>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  disabled={!entry.mac}
+                                  onClick={() =>
+                                    sendCloudAction(
+                                      `block_ip_mac_${entry.mac}`,
+                                      buildBanMacCommand(entry.mac, entry.hostName || entry.address),
+                                      `تم حظر MAC المتطفل (${entry.mac})`,
+                                      `Blocked MAC ${entry.mac}`,
+                                      () => {
+                                        setSandboxInventory((prev) => ({
+                                          ...prev,
+                                          ip_table: prev.ip_table.filter((i) => i.mac !== entry.mac),
+                                        }));
+                                      }
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Ban className="h-3 w-3" />
+                                  <span>{lang === 'ar' ? 'حظر MAC' : 'Block MAC'}</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1772,7 +1719,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
       )}
 
       {/* Speed Limit Modal */}
-      {speedModalSession && (
+      {speedModalSession && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="noc-glass w-full max-w-sm rounded-2xl p-6 space-y-4">
             <h4 className="text-base font-bold text-white">
@@ -1837,7 +1784,7 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
         </div>
       )}
 
-      {rebootConfirm && (
+      {rebootConfirm && !readOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="noc-glass w-full max-w-sm rounded-2xl p-6">
             <h4 className="text-base font-bold text-white mb-2">

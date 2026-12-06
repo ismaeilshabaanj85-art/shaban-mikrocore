@@ -7,7 +7,6 @@ import {
   Loader2,
   Play,
   Send,
-  Sparkles,
 } from 'lucide-react';
 import {
   AppMode,
@@ -61,7 +60,6 @@ export const AcademyAndAiModule: React.FC<AcademyAndAiModuleProps> = ({
   onNavigateModule,
   onTestInSandbox,
   initialSubTab = 'guide',
-  onSubTabChange,
 }) => {
   const isAr = lang === 'ar';
   const [subTab, setSubTab] = useState<AcademySubTab>(initialSubTab);
@@ -206,8 +204,8 @@ export const AcademyAndAiModule: React.FC<AcademyAndAiModuleProps> = ({
 
   return (
     <div className="space-y-5" data-testid="workspace-academy-ai">
-      {/* Header + 2 Strictly Isolated Sub-Tabs */}
-      <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
+      {/* Header */}
+      <div className="noc-glass rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-indigo-400/35 bg-indigo-500/15 text-indigo-300 shrink-0">
@@ -225,50 +223,6 @@ export const AcademyAndAiModule: React.FC<AcademyAndAiModuleProps> = ({
                   : 'Step-by-step illustrated engineering guide paired with telemetry-aware Multi-Vendor AI.'}
               </p>
             </div>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label={isAr ? 'أقسام الدليل والمساعد الذكي' : 'Guide and AI Tabs'}
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'guide'}
-              data-testid="academy-subtab-guide"
-              onClick={() => {
-                setSubTab('guide');
-                onSubTabChange?.('guide');
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                subTab === 'guide'
-                  ? 'border-cyan-400 bg-cyan-400 text-slate-950'
-                  : 'border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-cyan-400/40'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>{isAr ? 'الدليل التعليمي المصوّر' : 'Illustrated User Guide'}</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'ai_architect'}
-              data-testid="academy-subtab-ai"
-              onClick={() => {
-                setSubTab('ai_architect');
-                onSubTabChange?.('ai_architect');
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                subTab === 'ai_architect'
-                  ? 'border-indigo-400 bg-indigo-400 text-slate-950'
-                  : 'border-slate-800 bg-[#060B19]/80 text-slate-300 hover:border-indigo-400/40'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{isAr ? 'المساعد الهندسي الذكي AI' : 'Senior AI Architect'}</span>
-            </button>
           </div>
         </div>
       </div>

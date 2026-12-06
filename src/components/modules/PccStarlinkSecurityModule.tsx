@@ -40,7 +40,8 @@ interface PccStarlinkSecurityModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid?: string;
-  onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps> = ({
@@ -49,6 +50,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
   activeRouter,
   tenantUuid,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [subTab, setSubTab] = useState<'pcc' | 'starlink' | 'shield' | 'safe_family' | 'carrier_ha'>('pcc');
   const [osVersion, setOsVersion] = useState<RouterOSVersion>(activeRouter.osVersion);
@@ -286,7 +288,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
 
       {subTab === 'pcc' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="mb-1 block text-xs text-slate-300">LAN Bridge</label>
@@ -325,7 +327,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 <span className="text-xs font-bold text-cyan-300">
                   {lang === 'ar' ? 'خطوط الإنترنت المدمجة (WANs)' : 'WAN Interfaces & Weights'}
                 </span>
-                {pcc.wans.length < 4 && (
+                {pcc.wans.length < 4 && !readOnly && (
                   <button
                     type="button"
                     onClick={addWanLink}
@@ -392,7 +394,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                     />
                   </div>
                   <div className="flex justify-end">
-                    {pcc.wans.length > 2 && (
+                    {pcc.wans.length > 2 && !readOnly && (
                       <button
                         type="button"
                         onClick={() =>
@@ -407,7 +409,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 </div>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -421,14 +423,15 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
             mode={mode}
             activeRouter={{ ...activeRouter, osVersion }}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
         </div>
       )}
 
       {subTab === 'starlink' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="mb-1 block text-xs text-slate-300">Starlink WAN Interface</label>
@@ -521,7 +524,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -535,14 +538,15 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
             mode={mode}
             activeRouter={{ ...activeRouter, osVersion }}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
         </div>
       )}
 
       {subTab === 'shield' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="mb-1 block text-xs text-slate-300">LAN Bridge</label>
@@ -637,7 +641,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 </span>
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -651,14 +655,15 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
             mode={mode}
             activeRouter={{ ...activeRouter, osVersion }}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
         </div>
       )}
 
       {subTab === 'safe_family' && (
         <div className="space-y-5">
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="h-5 w-5 text-emerald-400" />
@@ -756,7 +761,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 </span>
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <div className="xl:col-span-7">
@@ -772,7 +777,8 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 mode={mode}
                 activeRouter={{ ...activeRouter, osVersion }}
                 tenantUuid={tenantUuid}
-                onSaveToVault={onSaveToVault}
+                onSaveToVault={readOnly ? undefined : onSaveToVault}
+                readOnly={readOnly}
               />
             </div>
 
@@ -842,7 +848,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
       {subTab === 'carrier_ha' && (
         <div className="space-y-6">
           {/* CAKE / FQ-Codel Anti-Bufferbloat QoS */}
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-cyan-300 flex items-center gap-2">
@@ -919,7 +925,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 />
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -933,11 +939,12 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
             mode={mode}
             activeRouter={{ ...activeRouter, osVersion }}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
 
           {/* VRRP High-Availability Failover */}
-          <div className="noc-glass rounded-2xl p-5 space-y-4">
+          <fieldset disabled={readOnly} className="noc-glass rounded-2xl p-5 space-y-4 border-0 m-0">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-emerald-300">
@@ -1030,7 +1037,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 />
               </div>
             </div>
-          </div>
+          </fieldset>
 
           <CodeTerminalBox
             title={
@@ -1044,7 +1051,8 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
             mode={mode}
             activeRouter={{ ...activeRouter, osVersion }}
             tenantUuid={tenantUuid}
-            onSaveToVault={onSaveToVault}
+            onSaveToVault={readOnly ? undefined : onSaveToVault}
+            readOnly={readOnly}
           />
         </div>
       )}

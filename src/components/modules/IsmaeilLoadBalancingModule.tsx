@@ -27,7 +27,8 @@ interface IsmaeilLoadBalancingModuleProps {
   mode: AppMode;
   activeRouter: RouterProfile;
   tenantUuid: string;
-  onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  onSaveToVault?: (name: string, content: string, type: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProps> = ({
@@ -36,6 +37,7 @@ export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProp
   activeRouter,
   tenantUuid,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const [osVersion, setOsVersion] = useState<RouterOSVersion>(activeRouter.osVersion);
   const [wanCount, setWanCount] = useState<2 | 3>(2);
@@ -89,6 +91,7 @@ export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProp
   const rollbackScript = useMemo(() => buildIsmaeilLbDisableCommand(), []);
 
   const pushCommand = async (key: string, script: string, okAr: string, okEn: string) => {
+    if (readOnly) return;
     setBusyKey(key);
     setFeedback({
       ok: true,
@@ -239,6 +242,7 @@ export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProp
 
       {/* Simple Configuration Panel */}
       <div className="noc-glass rounded-2xl p-5 space-y-5">
+        <fieldset disabled={readOnly} className="space-y-5 border-0 p-0 m-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-300">
@@ -395,50 +399,54 @@ export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProp
           ))}
         </div>
 
-        {/* Apply & Safe Rollback Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button
-            type="button"
-            disabled={busyKey === 'lb_apply'}
-            onClick={() =>
-              pushCommand(
-                'lb_apply',
-                applyScript,
-                `تم تطبيق طريقة اسماعيل بالدمج على ${wanCount} خطوط`,
-                `Applied Ismaeil's Method Load Balancing across ${wanCount} WAN lines`
-              )
-            }
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-xs font-extrabold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            <Play className="h-4 w-4" />
-            <span>
-              {lang === 'ar'
-                ? 'تطبيق طريقة اسماعيل بالدمج 🚀'
-                : "Apply Ismaeil's Method 🚀"}
-            </span>
-          </button>
+        </fieldset>
 
-          <button
-            type="button"
-            disabled={busyKey === 'lb_rollback'}
-            onClick={() =>
-              pushCommand(
-                'lb_rollback',
-                rollbackScript,
-                'تم التراجع وحذف قواعد ومسارات Ismaeil_LB فقط بأمان',
-                'Rolled back and removed ONLY Ismaeil_LB items safely'
-              )
-            }
-            className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-5 py-3 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            <Square className="h-4 w-4" />
-            <span>
-              {lang === 'ar'
-                ? 'تراجع / إلغاء الدمج 🛑'
-                : 'Rollback / Remove Load Balancing 🛑'}
-            </span>
-          </button>
-        </div>
+        {/* Apply & Safe Rollback Action Buttons */}
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={busyKey === 'lb_apply'}
+              onClick={() =>
+                pushCommand(
+                  'lb_apply',
+                  applyScript,
+                  `تم تطبيق طريقة اسماعيل بالدمج على ${wanCount} خطوط`,
+                  `Applied Ismaeil's Method Load Balancing across ${wanCount} WAN lines`
+                )
+              }
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-xs font-extrabold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-4 w-4" />
+              <span>
+                {lang === 'ar'
+                  ? 'تطبيق طريقة اسماعيل بالدمج 🚀'
+                  : "Apply Ismaeil's Method 🚀"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyKey === 'lb_rollback'}
+              onClick={() =>
+                pushCommand(
+                  'lb_rollback',
+                  rollbackScript,
+                  'تم التراجع وحذف قواعد ومسارات Ismaeil_LB فقط بأمان',
+                  'Rolled back and removed ONLY Ismaeil_LB items safely'
+                )
+              }
+              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-5 py-3 text-xs font-extrabold text-rose-200 hover:bg-rose-500/25 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Square className="h-4 w-4" />
+              <span>
+                {lang === 'ar'
+                  ? 'تراجع / إلغاء الدمج 🛑'
+                  : 'Rollback / Remove Load Balancing 🛑'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Script Preview & Cloud/Vault Actions */}
@@ -454,7 +462,8 @@ export const IsmaeilLoadBalancingModule: React.FC<IsmaeilLoadBalancingModuleProp
         mode={mode}
         activeRouter={activeRouter}
         tenantUuid={tenantUuid}
-        onSaveToVault={onSaveToVault}
+        onSaveToVault={readOnly ? undefined : onSaveToVault}
+        readOnly={readOnly}
       />
     </div>
   );

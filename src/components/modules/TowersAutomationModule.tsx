@@ -68,6 +68,7 @@ interface TowersAutomationModuleProps {
   resellers: ResellerAccount[];
   onSaveResellers: (next: ResellerAccount[]) => void;
   onSaveToVault: (name: string, content: string, type?: 'rsc' | 'backup') => void;
+  readOnly?: boolean;
 }
 
 type SubTab = 'towers' | 'cpe' | 'telegram' | 'import' | 'audit';
@@ -90,6 +91,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
   resellers,
   onSaveResellers,
   onSaveToVault,
+  readOnly = false,
 }) => {
   const online = useOnlineStatus();
   const [tab, setTab] = useState<SubTab>('towers');
@@ -140,7 +142,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
 
   const handleAddTower = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!twName.trim() || !twIp.trim()) return;
+    if (readOnly || !twName.trim() || !twIp.trim()) return;
     const next: TowerNode = {
       id: generateUUID(),
       name: twName.trim(),
@@ -156,6 +158,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
   };
 
   const handlePingSweep = () => {
+    if (readOnly) return;
     const next = towers.map((tw) => {
       const jitter = Math.floor(Math.random() * 5) - 2;
       const pingMs = Math.max(1, tw.pingMs + jitter);
@@ -170,7 +173,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
 
   const handleAddCpe = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cpeModel.trim() || !cpeMac.trim()) return;
+    if (readOnly || !cpeModel.trim() || !cpeMac.trim()) return;
     const item: CpeDevice = {
       id: generateUUID(),
       model: cpeModel.trim(),
@@ -188,6 +191,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
   };
 
   const cycleCpeStatus = (id: string) => {
+    if (readOnly) return;
     const order: CpeDevice['status'][] = ['in_stock', 'loaned', 'sold'];
     onSaveCpes(
       cpes.map((c) => {
@@ -324,6 +328,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
   };
 
   const handleImportCsv = () => {
+    if (readOnly) return;
     const rows = csvText
       .split('\n')
       .map((r) => r.trim())
@@ -451,6 +456,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
       {/* TAB 1: TOWERS */}
       {tab === 'towers' && (
         <div className="space-y-5">
+          {!readOnly && (
           <div className="noc-glass rounded-2xl p-5 flex flex-wrap items-end justify-between gap-4">
             <form onSubmit={handleAddTower} className="grid grid-cols-1 sm:grid-cols-4 gap-3 flex-1">
               <div>
@@ -510,6 +516,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
               </div>
             </form>
           </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {towers.map((tw) => (
@@ -521,14 +528,16 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
                       {tw.ip} · {tw.type}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onSaveTowers(towers.filter((t) => t.id !== tw.id))}
-                    className="rounded-lg p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                    aria-label="Delete tower"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveTowers(towers.filter((t) => t.id !== tw.id))}
+                      className="rounded-lg p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                      aria-label="Delete tower"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center">
@@ -655,6 +664,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
       {/* TAB 2: CPE INVENTORY */}
       {tab === 'cpe' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {!readOnly && (
           <form onSubmit={handleAddCpe} className="lg:col-span-4 noc-glass rounded-2xl p-5 space-y-3.5">
             <h3 className="text-sm font-bold text-cyan-300">
               {lang === 'ar' ? 'إضافة جهاز لمستودع الشبكة' : 'Register CPE Hardware'}
@@ -728,8 +738,9 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
               {lang === 'ar' ? 'إضافة للجرد' : 'Add to Inventory'}
             </button>
           </form>
+          )}
 
-          <div className="lg:col-span-8 noc-glass rounded-2xl overflow-hidden">
+          <div className={`${readOnly ? 'lg:col-span-12' : 'lg:col-span-8'} noc-glass rounded-2xl overflow-hidden`}>
             <div className="border-b border-cyan-500/20 px-5 py-3 flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">
                 {lang === 'ar' ? `جرد أجهزة المشتركين (${cpes.length})` : `CPE Hardware List (${cpes.length})`}
@@ -786,14 +797,16 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
                         </button>
                       </td>
                       <td className="px-4 py-3 text-end">
-                        <button
-                          type="button"
-                          onClick={() => onSaveCpes(cpes.filter((item) => item.id !== c.id))}
-                          className="text-slate-500 hover:text-rose-400 cursor-pointer"
-                          aria-label="Delete CPE"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => onSaveCpes(cpes.filter((item) => item.id !== c.id))}
+                            className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                            aria-label="Delete CPE"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -958,43 +971,45 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={pushingBattery}
-                  onClick={async () => {
-                    const script = generateBatteryGuardScript({
-                      osVersion: activeRouter.osVersion,
-                      thresholdV: voltageThreshold,
-                      secondaryPorts: batteryPorts,
-                      botToken: telegram.botToken,
-                      chatId: telegram.adminChatId,
-                      routerName: activeRouter.name,
-                    });
-                    setPushingBattery(true);
-                    const res = await cloudSendAndAwaitRouterCommand(
-                      effectiveTenant,
-                      activeRouter.id,
-                      script
-                    );
-                    setPushingBattery(false);
-                    setBatteryPushMsg({
-                      ok: res.ok,
-                      text: res.ok
-                        ? lang === 'ar'
-                          ? 'تم إرسال حارس البطارية الذكي إلى قائمة تنفيذ الراوتر بنجاح! ✅'
-                          : 'Low-battery guard script pushed to router queue! ✅'
-                        : res.error || 'Failed to push battery guard',
-                    });
-                  }}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  <span>
-                    {lang === 'ar'
-                      ? 'إرسال حارس البطارية للراوتر 🚀'
-                      : 'Push Battery Guard to Router 🚀'}
-                  </span>
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={pushingBattery}
+                    onClick={async () => {
+                      const script = generateBatteryGuardScript({
+                        osVersion: activeRouter.osVersion,
+                        thresholdV: voltageThreshold,
+                        secondaryPorts: batteryPorts,
+                        botToken: telegram.botToken,
+                        chatId: telegram.adminChatId,
+                        routerName: activeRouter.name,
+                      });
+                      setPushingBattery(true);
+                      const res = await cloudSendAndAwaitRouterCommand(
+                        effectiveTenant,
+                        activeRouter.id,
+                        script
+                      );
+                      setPushingBattery(false);
+                      setBatteryPushMsg({
+                        ok: res.ok,
+                        text: res.ok
+                          ? lang === 'ar'
+                            ? 'تم إرسال حارس البطارية الذكي إلى قائمة تنفيذ الراوتر بنجاح! ✅'
+                            : 'Low-battery guard script pushed to router queue! ✅'
+                          : res.error || 'Failed to push battery guard',
+                      });
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'إرسال حارس البطارية للراوتر 🚀'
+                        : 'Push Battery Guard to Router 🚀'}
+                    </span>
+                  </button>
+                )}
                 {batteryPushMsg && (
                   <p className={`text-[11px] font-semibold ${batteryPushMsg.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
                     {batteryPushMsg.text}
@@ -1003,17 +1018,19 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                onSaveTelegram(telegram);
-                setTelegramSavedMsg(true);
-                setTimeout(() => setTelegramSavedMsg(false), 2500);
-              }}
-              className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 cursor-pointer"
-            >
-              {lang === 'ar' ? 'حفظ إعدادات البوت وحارس البطارية' : 'Save Bot & Battery Settings'}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveTelegram(telegram);
+                  setTelegramSavedMsg(true);
+                  setTimeout(() => setTelegramSavedMsg(false), 2500);
+                }}
+                className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 cursor-pointer"
+              >
+                {lang === 'ar' ? 'حفظ إعدادات البوت وحارس البطارية' : 'Save Bot & Battery Settings'}
+              </button>
+            )}
 
             {telegramSavedMsg && (
               <p className="text-xs text-emerald-300 flex items-center gap-1.5">
@@ -1104,13 +1121,19 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={handleImportCsv}
-              className="rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
-            >
-              {lang === 'ar' ? 'استيراد فوري للنظام' : 'Import CSV Now'}
-            </button>
+            {!readOnly ? (
+              <button
+                type="button"
+                onClick={handleImportCsv}
+                className="rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:brightness-110 cursor-pointer"
+              >
+                {lang === 'ar' ? 'استيراد فوري للنظام' : 'Import CSV Now'}
+              </button>
+            ) : (
+              <span className="text-xs font-semibold text-amber-300">
+                {lang === 'ar' ? 'الاستيراد معطل في وضع المشاهدة فقط' : 'Import disabled in View-Only mode'}
+              </span>
+            )}
             {importFeedback && (
               <span className="text-xs font-semibold text-emerald-300">{importFeedback}</span>
             )}
