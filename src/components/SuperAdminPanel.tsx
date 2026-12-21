@@ -32,17 +32,19 @@ import {
   Language,
   ModuleAccessLevel,
   RbacModuleGroup,
+  SubModulePermissionsMap,
   SubscriptionSettings,
   SystemAiConfig,
   SystemRadiusSettings,
 } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
 import {
-  RBAC_GROUP_DEFINITIONS,
   createFullPermissionsMap,
   deriveAllowedModulesFromPermissions,
   resolvePermissionsMap,
+  sanitizeSubModulePermissions,
 } from '../utils/rbac';
+import { GranularPermissionsMatrix } from './GranularPermissionsMatrix';
 import { generateUUID, sanitizeInput, sha256Hex } from '../utils/security';
 import {
   DEFAULT_SYSTEM_AI_CONFIG,
@@ -116,6 +118,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [modulePermissions, setModulePermissions] = useState<
     Record<RbacModuleGroup, ModuleAccessLevel>
   >(() => createFullPermissionsMap('full'));
+  const [subModulePermissions, setSubModulePermissions] = useState<SubModulePermissionsMap>({});
   const [maxRouters, setMaxRouters] = useState(5);
   const [expiryDate, setExpiryDate] = useState(() => {
     const d = new Date();
@@ -438,11 +441,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setCustomerName('');
     setAccountType('standard');
     setModulePermissions(createFullPermissionsMap('full'));
+    setSubModulePermissions({});
     setMaxRouters(5);
   };
 
   const setGroupAccessLevel = (groupKey: RbacModuleGroup, level: ModuleAccessLevel) => {
     setModulePermissions((prev) => ({ ...prev, [groupKey]: level }));
+  };
+
+  const setSubAccessLevel = (_groupKey: RbacModuleGroup, subKey: string, level: ModuleAccessLevel) => {
+    setSubModulePermissions((prev) => ({ ...prev, [subKey]: level }));
   };
 
   const handleSaveCustomer = async (e: React.FormEvent) => {
@@ -496,6 +504,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             accountType,
             allowedModules: nextAllowedModules,
             modulePermissions: { ...modulePermissions },
+            ...(sanitizeSubModulePermissions(subModulePermissions)
+              ? { subModulePermissions: sanitizeSubModulePermissions(subModulePermissions) }
+              : {}),
             maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
           };
           return updatedAccount;
@@ -578,6 +589,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       accountType: resolvedAccountType,
       allowedModules: nextAllowedModules,
       modulePermissions: { ...modulePermissions },
+      ...(sanitizeSubModulePermissions(subModulePermissions)
+        ? { subModulePermissions: sanitizeSubModulePermissions(subModulePermissions) }
+        : {}),
       maxRouters: Math.max(1, Math.min(500, Number(maxRouters) || 1)),
       expiryDate,
       status: 'active',
@@ -780,6 +794,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setModulePermissions(
       resolvePermissionsMap(account.modulePermissions, account.allowedModules, 'full')
     );
+    setSubModulePermissions(sanitizeSubModulePermissions(account.subModulePermissions) ?? {});
     setMaxRouters(account.maxRouters);
     setExpiryDate(account.expiryDate);
     setPassword('');
@@ -1420,67 +1435,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {RBAC_GROUP_DEFINITIONS.map((grp) => {
-                const level = modulePermissions[grp.key] ?? 'full';
-                return (
-                  <div
-                    key={grp.key}
-                    data-testid={`admin-rbac-row-${grp.key}`}
-                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                      level === 'full'
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
-                        : level === 'view_only'
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
-                        : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
-                    }`}
-                  >
-                    <span className="truncate">{lang === 'ar' ? grp.labelAr : grp.labelEn}</span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {(
-                        [
-                          {
-                            id: 'full',
-                            ar: 'كامل ✅',
-                            en: 'Full ✅',
-                            activeCls: 'bg-emerald-500 text-slate-950 border-emerald-400',
-                          },
-                          {
-                            id: 'view_only',
-                            ar: 'مشاهدة 👁️',
-                            en: 'View 👁️',
-                            activeCls: 'bg-amber-400 text-slate-950 border-amber-300',
-                          },
-                          {
-                            id: 'locked',
-                            ar: 'مقفل 🔒',
-                            en: 'Locked 🔒',
-                            activeCls: 'bg-rose-500 text-white border-rose-400',
-                          },
-                        ] as const
-                      ).map((opt) => {
-                        const isSelected = level === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`admin-rbac-level-${grp.key}-${opt.id}`}
-                            onClick={() => setGroupAccessLevel(grp.key, opt.id)}
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition cursor-pointer ${
-                              isSelected
-                                ? opt.activeCls
-                                : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {lang === 'ar' ? opt.ar : opt.en}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <GranularPermissionsMatrix
+              lang={lang}
+              groupPermissions={modulePermissions}
+              subPermissions={subModulePermissions}
+              onChangeGroupLevel={setGroupAccessLevel}
+              onChangeSubLevel={setSubAccessLevel}
+              testIdPrefix="admin-rbac"
+            />
           </div>
 
           <div className="md:col-span-3 lg:col-span-7 flex items-center gap-2">

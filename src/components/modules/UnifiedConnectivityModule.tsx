@@ -152,6 +152,7 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
           onSaveToVault={onSaveToVault}
           onSwitchToLiveMode={onSwitchToLiveMode}
           onTelemetryDetected={onTelemetryDetected}
+          liveTelemetry={liveTelemetry}
         />
       )}
 

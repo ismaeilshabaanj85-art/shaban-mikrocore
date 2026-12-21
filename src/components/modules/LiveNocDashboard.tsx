@@ -1408,15 +1408,18 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                       <th className="px-3 py-2.5 text-start">MAC</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'المنفذ' : 'Interface'}</th>
                       <th className="px-3 py-2.5 text-start">{lang === 'ar' ? 'النظام' : 'Platform'}</th>
-                      {!readOnly && (
-                        <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'تحكم بالصحن' : 'Dish Control'}</th>
-                      )}
+                      <th className="px-3 py-2.5 text-end">{lang === 'ar' ? 'فتح الجهاز والتحكم' : 'Open & Control'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
                     {currentInventory.dishes.map((d: RouterDishNeighbor, idx) => {
                       const dishKey = `${d.mac || d.address}-${idx}`;
                       const confirmingReboot = dishRebootConfirmKey === dishKey;
+                      const cleanAddr = String(d.address || '').trim();
+                      const hasValidIp =
+                        /^(?:\d{1,3}\.){3}\d{1,3}$/.test(cleanAddr) &&
+                        cleanAddr !== '0.0.0.0' &&
+                        cleanAddr.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
                       return (
                         <tr key={dishKey} className="hover:bg-cyan-500/5">
                           <td className="px-3 py-2.5 font-semibold text-white">{d.identity || '—'}</td>
@@ -1430,64 +1433,114 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
                             {d.interface || '—'}
                           </td>
                           <td className="px-3 py-2.5 text-slate-300">{d.platform || '—'}</td>
-                          {!readOnly && (
-                            <td className="px-3 py-2.5">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={!d.address}
-                                  onClick={() =>
-                                    sendCloudAction(
-                                      `ping_dish_${d.address}`,
-                                      buildPingDishCommand(d.address),
-                                      `تم إرسال Ping إلى الصحن ${d.identity} (${d.address})`,
-                                      `Ping issued to ${d.identity} (${d.address})`
-                                    )
-                                  }
-                                  className="rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                                >
-                                  Ping 📡
-                                </button>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!hasValidIp}
+                                data-testid={`neighbor-open-direct-${idx}`}
+                                onClick={() => {
+                                  if (!hasValidIp) return;
+                                  void ensureCpeProxyNatRuleOnce(effectiveTenant, activeRouter.id, {
+                                    waitMs: 0,
+                                    commandSender: cloudSendRouterCommand,
+                                  });
+                                  openCustomerRouterPortal(
+                                    effectiveTenant,
+                                    cleanAddr,
+                                    d.identity || ''
+                                  );
+                                }}
+                                title={
+                                  hasValidIp
+                                    ? lang === 'ar'
+                                      ? `فتح الجهاز (${cleanAddr}) عبر النفق السحابي 🌐`
+                                      : `Open Device (${cleanAddr}) via Cloud Portal 🌐`
+                                    : lang === 'ar'
+                                    ? 'لا يوجد عنوان IP صالح لهذا الجهاز'
+                                    : 'No valid IP address reported for this neighbor'
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                              >
+                                <Globe className="h-3 w-3" />
+                                <span>{lang === 'ar' ? 'فتح الجهاز 🌐' : 'Open Device 🌐'}</span>
+                              </button>
 
-                                {confirmingReboot ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={busyActionKey === `reboot_dish_${dishKey}`}
-                                      onClick={() => {
-                                        setDishRebootConfirmKey(null);
-                                        sendCloudAction(
-                                          `reboot_dish_${dishKey}`,
-                                          buildRebootDishCommand(d.interface || 'ether1', d.identity || d.address),
-                                          `تم إرسال أمر إعادة تشغيل الصحن/المنفذ ${d.identity} (${d.interface})`,
-                                          `Sent PoE/interface reboot for ${d.identity} (${d.interface})`
-                                        );
-                                      }}
-                                      className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-400 cursor-pointer whitespace-nowrap"
-                                    >
-                                      {lang === 'ar' ? 'تأكيد 🔄' : 'Confirm 🔄'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDishRebootConfirmKey(null)}
-                                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap"
-                                    >
-                                      {lang === 'ar' ? 'إلغاء' : 'Cancel'}
-                                    </button>
-                                  </>
-                                ) : (
+                              {hasValidIp && (
+                                <a
+                                  href={`http://${cleanAddr}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`neighbor-open-lan-${idx}`}
+                                  title={
+                                    lang === 'ar'
+                                      ? `فتح مباشر داخل الشبكة/VPN: http://${cleanAddr}`
+                                      : `Direct LAN/VPN link: http://${cleanAddr}`
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                                >
+                                  <span>HTTP ↗</span>
+                                </a>
+                              )}
+
+                              {!readOnly && (
+                                <>
                                   <button
                                     type="button"
-                                    disabled={!d.interface && !d.address}
-                                    onClick={() => setDishRebootConfirmKey(dishKey)}
-                                    className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                    disabled={!hasValidIp}
+                                    onClick={() =>
+                                      sendCloudAction(
+                                        `ping_dish_${cleanAddr}`,
+                                        buildPingDishCommand(cleanAddr),
+                                        `تم إرسال Ping إلى الصحن ${d.identity} (${cleanAddr})`,
+                                        `Ping issued to ${d.identity} (${cleanAddr})`
+                                      )
+                                    }
+                                    className="rounded-lg border border-cyan-500/35 bg-cyan-500/12 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                                   >
-                                    Reboot 🔄
+                                    Ping 📡
                                   </button>
-                                )}
-                              </div>
-                            </td>
-                          )}
+
+                                  {confirmingReboot ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busyActionKey === `reboot_dish_${dishKey}`}
+                                        onClick={() => {
+                                          setDishRebootConfirmKey(null);
+                                          sendCloudAction(
+                                            `reboot_dish_${dishKey}`,
+                                            buildRebootDishCommand(d.interface || 'ether1', d.identity || cleanAddr),
+                                            `تم إرسال أمر إعادة تشغيل الصحن/المنفذ ${d.identity} (${d.interface})`,
+                                            `Sent PoE/interface reboot for ${d.identity} (${d.interface})`
+                                          );
+                                        }}
+                                        className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-400 cursor-pointer whitespace-nowrap"
+                                      >
+                                        {lang === 'ar' ? 'تأكيد 🔄' : 'Confirm 🔄'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDishRebootConfirmKey(null)}
+                                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap"
+                                      >
+                                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={!d.interface && !hasValidIp}
+                                      onClick={() => setDishRebootConfirmKey(dishKey)}
+                                      className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                    >
+                                      Reboot 🔄
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}

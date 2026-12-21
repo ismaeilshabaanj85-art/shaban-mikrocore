@@ -13,6 +13,7 @@ interface BottomQuickNavProps {
 
 const MIKROTIK_QUICK_MODULES: ReadonlySet<ModuleId> = new Set([
   'mikrotik_workspace',
+  'tower_map',
   'mikrotik_lab',
   'wizard',
   'pcc_security',

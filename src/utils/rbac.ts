@@ -75,6 +75,99 @@ export const RBAC_GROUP_DEFINITIONS: RbacGroupDefinition[] = [
   },
 ];
 
+export interface RbacSubFeatureDefinition {
+  key: string;
+  labelAr: string;
+  labelEn: string;
+}
+
+export const RBAC_SUB_FEATURES: Record<RbacModuleGroup, RbacSubFeatureDefinition[]> = {
+  mikrotik: [
+    { key: 'mt_tower_map', labelAr: 'خريطة الأبراج والروابط 🛰️', labelEn: 'Tower Map & Links' },
+    { key: 'mt_ismaeil_lb', labelAr: 'طريقة إسماعيل بالدمج', labelEn: "Ismaeil's Method LB" },
+    { key: 'mt_pcc_security', labelAr: 'دمج الخطوط والحماية (PCC)', labelEn: 'Multi-WAN PCC & Shield' },
+    { key: 'mt_troubleshooter', labelAr: 'تعديلات ومساعدات + التيرمينال', labelEn: 'Troubleshooter & Terminal' },
+    { key: 'mt_public_ip', labelAr: 'جلب الآيبي العالمي', labelEn: 'Public IP & DDNS' },
+    { key: 'mt_starlink_quota', labelAr: 'حماية حصة الستارلينك', labelEn: 'Starlink Quota Saver' },
+    { key: 'mt_quota_guard', labelAr: 'حارس الحصص والتصغير التلقائي', labelEn: 'Smart Quota Guard' },
+    { key: 'mt_loop_protect', labelAr: 'الحماية من الحلقات وعواصف البث', labelEn: 'Loop & Storm Protect' },
+    { key: 'mt_maintenance_mode', labelAr: 'وضع الصيانة الطارئة', labelEn: 'Emergency Maintenance' },
+    { key: 'mt_portal', labelAr: 'مصمم صفحة الهوتسبوت', labelEn: 'Hotspot Portal Designer' },
+    { key: 'mt_sim', labelAr: 'محاكي ميكروتك البصري', labelEn: 'MikroTik Visual Lab' },
+    { key: 'mt_subscribers', labelAr: 'إدارة المشتركين والحسابات', labelEn: 'Subscribers & Accounts' },
+    { key: 'mt_wizard', labelAr: 'المعالج التلقائي (Zero-Touch)', labelEn: 'Zero-Touch Wizard' },
+    { key: 'mt_speedtest', labelAr: 'قياس السرعة وفحص الخطوط', labelEn: 'SpeedTest Pro' },
+  ],
+  radius: [
+    { key: 'rad_setup', labelAr: 'نظرة عامة وربط الراديوس', labelEn: 'Overview & RADIUS Setup' },
+    { key: 'rad_profiles', labelAr: 'البروفايلات والباقات', labelEn: 'Profiles & Packages' },
+    { key: 'rad_vouchers', labelAr: 'بطاقات الهوتسبوت ومصمم الطباعة', labelEn: 'Vouchers & Print Studio' },
+    { key: 'rad_pppoe', labelAr: 'مشتركو المنازل والـ PPPoE', labelEn: 'Home PPPoE Subscribers' },
+    { key: 'rad_resellers', labelAr: 'الموزعون ونقاط البيع', labelEn: 'Resellers & POS' },
+    { key: 'rad_branches', labelAr: 'الشبكات الفرعية والموزعون الفرعيون', labelEn: 'Sub-Branches & Permissions' },
+    { key: 'rad_reports', labelAr: 'سجل الجلسات والتقارير المالية', labelEn: 'Sessions & Financial Reports' },
+  ],
+  ftth: [
+    { key: 'ftth_olt', labelAr: 'إدارة OLT / ONU', labelEn: 'OLT / ONU Management' },
+    { key: 'ftth_fat', labelAr: 'علب التوزيع FAT Boxes', labelEn: 'FAT Distribution Boxes' },
+    { key: 'ftth_optical', labelAr: 'حاسبة الإشارة الضوئية', labelEn: 'Optical Budget Calculator' },
+    { key: 'ftth_sim', labelAr: 'محاكي FTTH الضوئي', labelEn: 'FTTH Visual Simulator' },
+  ],
+  cisco: [
+    { key: 'cisco_gen', labelAr: 'مولّد الأوامر', labelEn: 'CLI Command Generator' },
+    { key: 'cisco_vlan', labelAr: 'التوجيه والـ VLAN', labelEn: 'Routing & VLANs' },
+    { key: 'cisco_sim', labelAr: 'محاكي سيسكو البصري', labelEn: 'Cisco Visual Lab' },
+  ],
+  ubiquiti: [
+    { key: 'ubnt_setup', labelAr: 'البرمجة من الصفر', labelEn: 'EdgeOS / UniFi Setup' },
+    { key: 'ubnt_links', labelAr: 'الصحون والروابط', labelEn: 'Dishes & Wireless Links' },
+    { key: 'ubnt_sim', labelAr: 'محاكي يوبيكويتي والصحون', labelEn: 'Ubiquiti Visual Lab' },
+  ],
+  pfsense: [
+    { key: 'pf_multiwan', labelAr: 'سيرفر التوزيع والـ Multi-WAN', labelEn: 'Multi-WAN Load Balancing' },
+    { key: 'pf_fw', labelAr: 'الجدار الناري', labelEn: 'Firewall Rules' },
+    { key: 'pf_sim', labelAr: 'محاكي pfSense', labelEn: 'pfSense Visual Lab' },
+  ],
+  huawei_zte: [
+    { key: 'hz_olt', labelAr: 'برمجة OLT', labelEn: 'OLT Provisioning' },
+    { key: 'hz_dba', labelAr: 'بروفايلات DBA/Line/Service', labelEn: 'DBA / Line / Service Profiles' },
+    { key: 'hz_sim', labelAr: 'محاكي OLT', labelEn: 'OLT Visual Lab' },
+  ],
+  towers_finance: [
+    { key: 'tf_towers', labelAr: 'إدارة الأبراج والمعدات', labelEn: 'Towers & Hardware Stock' },
+    { key: 'tf_finance', labelAr: 'الصندوق والمحاسبة (POS)', labelEn: 'Finance & POS Ledger' },
+  ],
+};
+
+const ALL_SUB_FEATURE_KEYS: ReadonlySet<string> = new Set(
+  Object.values(RBAC_SUB_FEATURES).flatMap((list) => list.map((f) => f.key))
+);
+
+export function sanitizeSubModulePermissions(
+  raw: unknown
+): Partial<Record<string, ModuleAccessLevel>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<string, ModuleAccessLevel>> = {};
+  let count = 0;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ALL_SUB_FEATURE_KEYS.has(key)) continue;
+    if (val === 'full' || val === 'view_only' || val === 'locked') {
+      out[key] = val;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+export function resolveSubModuleLevel(
+  subMap: Partial<Record<string, ModuleAccessLevel>> | undefined,
+  parentGroupLevel: ModuleAccessLevel,
+  subKey: string
+): ModuleAccessLevel {
+  const requested = subMap?.[subKey] ?? parentGroupLevel;
+  return capAccessLevel(parentGroupLevel, requested);
+}
+
 const ACCESS_RANK: Record<ModuleAccessLevel, number> = {
   locked: 0,
   view_only: 1,

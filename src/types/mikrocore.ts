@@ -26,6 +26,7 @@ export const ALL_RBAC_MODULE_GROUPS: RbacModuleGroup[] = [
 
 export type ModuleAccessLevel = 'full' | 'view_only' | 'locked';
 export type RbacPermissionsMap = Partial<Record<RbacModuleGroup, ModuleAccessLevel>>;
+export type SubModulePermissionsMap = Partial<Record<string, ModuleAccessLevel>>;
 
 export type ModuleId =
   | 'noc'
@@ -70,6 +71,7 @@ export type ModuleId =
   | 'sandbox'
   | 'admin'
   | 'mikrotik_workspace'
+  | 'tower_map'
   | 'rbac_center'
   | 'ai_assistant';
 
@@ -90,6 +92,7 @@ export interface CustomerAccount {
   accountType?: AccountType;
   allowedModules?: string[];
   modulePermissions?: RbacPermissionsMap;
+  subModulePermissions?: SubModulePermissionsMap;
   maxRouters: number;
   expiryDate: string; // YYYY-MM-DD
   status: 'active' | 'suspended';
@@ -109,6 +112,7 @@ export interface SessionUser {
   branchName?: string;
   allowedModules?: string[];
   modulePermissions?: RbacPermissionsMap;
+  subModulePermissions?: SubModulePermissionsMap;
   maxRouters: number;
   expiryDate?: string;
   lastActivityAt?: number;
@@ -733,6 +737,7 @@ export interface SubResellerAuthRecord {
   status: 'active' | 'paused';
   allowedModules?: string[];
   modulePermissions?: RbacPermissionsMap;
+  subModulePermissions?: SubModulePermissionsMap;
   expiryDate?: string;
   createdAt: string;
 }
@@ -745,6 +750,7 @@ export interface RadiusSubBranch {
   status: 'active' | 'paused';
   allowedModules?: string[];
   modulePermissions?: RbacPermissionsMap;
+  subModulePermissions?: SubModulePermissionsMap;
   bound_router_serial?: string;
   routerId?: string;
   setup?: RadiusSetupState;

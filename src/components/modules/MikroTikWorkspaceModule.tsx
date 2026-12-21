@@ -33,10 +33,12 @@ import { PccStarlinkSecurityModule } from './PccStarlinkSecurityModule';
 import { SandboxSimulatorModule } from './SandboxSimulatorModule';
 import { SpeedTestProModule } from './SpeedTestProModule';
 import { TroubleshooterTerminalModule } from './TroubleshooterTerminalModule';
+import { IspTowerMapModule } from './IspTowerMapModule';
 import { ZeroTouchWizardModule } from './ZeroTouchWizardModule';
 
 export type MikroTikSubTab =
   | 'subscribers'
+  | 'tower_map'
   | 'load_balancing'
   | 'pcc_security'
   | 'wizard'
@@ -191,6 +193,14 @@ export const MikroTikWorkspaceModule: React.FC<MikroTikWorkspaceModuleProps> = (
           readOnly={readOnly}
           onInventoryUpdated={onInventoryUpdated}
           onQuickBackup={onQuickBackup}
+        />
+      )}
+
+      {subTab === 'tower_map' && (
+        <IspTowerMapModule
+          lang={lang}
+          tenantUuid={tenantUuid}
+          readOnly={readOnly}
         />
       )}
 

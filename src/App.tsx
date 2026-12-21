@@ -118,6 +118,7 @@ import {
 
 const MIKROTIK_WORKSPACE_MODULES: ReadonlySet<ModuleId> = new Set([
   'mikrotik_workspace',
+  'tower_map',
   'mikrotik_lab',
   'wizard',
   'pcc_security',
@@ -141,6 +142,8 @@ function resolveMikroTikSubTab(moduleId: ModuleId): {
   enterpriseTool?: MikroTikEnterpriseToolId;
 } {
   switch (moduleId) {
+    case 'tower_map':
+      return { subTab: 'tower_map' };
     case 'mikrotik_lab':
       return { subTab: 'visual_lab' };
     case 'ismaeil_lb':
@@ -974,7 +977,16 @@ export default function App() {
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 pb-24 overflow-x-hidden">
-          <div className="mx-auto max-w-6xl space-y-6">
+          {/* 260ms Fiber-Optic Tab Switch Pulse Indicator */}
+          <div
+            key={`pulse-${activeModule}-${mikrotikTab}-${nocTab}-${ciscoTab}-${multiVendorTab}-${connectivityTab}`}
+            aria-hidden="true"
+            className="fiber-pulse-progress"
+          />
+          <div
+            key={`view-${activeModule}-${mikrotikTab}-${nocTab}-${ciscoTab}-${multiVendorTab}-${connectivityTab}`}
+            className="mx-auto max-w-6xl space-y-6 mikrocore-view-enter"
+          >
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
                 role="status"

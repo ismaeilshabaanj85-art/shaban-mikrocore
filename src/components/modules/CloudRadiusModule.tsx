@@ -76,7 +76,11 @@ import {
   saveSystemRadiusSettings,
   saveTenantRadiusData,
 } from '../../utils/storage';
-import { isModuleGroupAuthorized, isModuleGroupReadOnly } from '../../utils/rbac';
+import {
+  canAccessPermissionsPanel,
+  isModuleGroupAuthorized,
+  isModuleGroupReadOnly,
+} from '../../utils/rbac';
 import { RadiusSetupTab } from './radius/RadiusSetupTab';
 import { RadiusProfilesTab } from './radius/RadiusProfilesTab';
 import { RadiusVouchersTab } from './radius/RadiusVouchersTab';
@@ -1248,15 +1252,65 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
       )}
 
       {activeTab === 'radius_resellers' && (
-        <RadiusResellersTab
-          lang={lang}
-          resellers={tenantData.resellers}
-          onSaveResellers={(next: RadiusReseller[]) => updateSection('resellers', next)}
-          plans={tenantData.plans}
-          vouchers={tenantData.vouchers}
-          onSaveVouchers={(next: RadiusVoucher[]) => updateSection('vouchers', next)}
-          readOnly={radiusReadOnly}
-        />
+        <div className="space-y-6">
+          <RadiusResellersTab
+            lang={lang}
+            resellers={tenantData.resellers}
+            onSaveResellers={(next: RadiusReseller[]) => updateSection('resellers', next)}
+            plans={tenantData.plans}
+            vouchers={tenantData.vouchers}
+            onSaveVouchers={(next: RadiusVoucher[]) => updateSection('vouchers', next)}
+            readOnly={radiusReadOnly}
+          />
+
+          {/* Direct synced Sub-Distributor Permissions section strictly hidden from regular users/customers */}
+          {canAccessPermissionsPanel(user) && (
+            <div
+              data-testid="radius-resellers-permissions-sync"
+              className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <GitBranch className="h-4.5 w-4.5 text-indigo-600" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'صلاحيات الموزعين والفرعيين (مزامنة فورية)'
+                        : 'Resellers & Sub-Branches Permissions (Live Sync)'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {lang === 'ar'
+                      ? 'متزامن مباشرة مع تبويب الصلاحيات — تحكّم بكل قسم وميزة فرعية (مفعّل ✅ / مشاهدة فقط 👁️ / مقفل 🔒).'
+                      : 'Synced directly with the main Permissions Center — control each module and sub-feature.'}
+                  </p>
+                </div>
+              </div>
+
+              <RadiusBranchesTab
+                lang={lang}
+                parentTenantUuid={tenantUuid}
+                parentExpiryDate={expiryDate}
+                masterPlans={tenantData.plans}
+                radiusSettings={radiusSettings}
+                branches={branches}
+                branchLiveStatuses={branchLiveStatuses}
+                parentAllowedModules={allowedModules}
+                parentModulePermissions={user?.modulePermissions}
+                onRefreshBranches={refreshBranchesAndLiveStatuses}
+                onBranchesChanged={setBranches}
+                onBranchLiveStatusUpdated={(bId, status) =>
+                  setBranchLiveStatuses((prev) => ({ ...prev, [bId]: status }))
+                }
+                onOpenBranchRadius={(bId) => {
+                  setSelectedBranchFilter(bId);
+                  onSelectTab('radius_vouchers');
+                }}
+                readOnly={radiusReadOnly}
+              />
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'radius_reports' && (

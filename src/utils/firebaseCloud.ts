@@ -4,6 +4,7 @@ import {
   RadiusSubBranch,
   RadiusTenantData,
   RbacPermissionsMap,
+  SubModulePermissionsMap,
   SubResellerAuthRecord,
 } from '../types/mikrocore';
 import {
@@ -17,7 +18,11 @@ import {
   sanitizeInput,
   verifySaltedSha256,
 } from './security';
-import { sanitizeAllowedModules, sanitizeModulePermissions } from './rbac';
+import {
+  sanitizeAllowedModules,
+  sanitizeModulePermissions,
+  sanitizeSubModulePermissions,
+} from './rbac';
 
 export const FIREBASE_RTDB_URL = 'https://shaban-mikrocore-default-rtdb.firebaseio.com';
 
@@ -37,6 +42,7 @@ export interface CloudTenantRecord {
   accountType?: AccountType;
   allowedModules?: string[];
   modulePermissions?: RbacPermissionsMap;
+  subModulePermissions?: SubModulePermissionsMap;
   createdAt: string;
   updatedAt?: number;
 }
@@ -47,6 +53,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
     account.accountType === 'reseller' ? 'reseller' : 'standard';
   const normalizedModules = sanitizeAllowedModules(account.allowedModules);
   const normalizedPerms = sanitizeModulePermissions(account.modulePermissions);
+  const normalizedSubPerms = sanitizeSubModulePermissions(account.subModulePermissions);
   return {
     id: account.id,
     uid: account.tenantUuid,
@@ -63,6 +70,7 @@ export function toCloudTenantRecord(account: CustomerAccount): CloudTenantRecord
     accountType: resolvedAccountType,
     ...(normalizedModules !== undefined ? { allowedModules: normalizedModules } : {}),
     ...(normalizedPerms !== undefined ? { modulePermissions: normalizedPerms } : {}),
+    ...(normalizedSubPerms !== undefined ? { subModulePermissions: normalizedSubPerms } : {}),
     createdAt: account.createdAt,
     updatedAt: Date.now(),
   };
@@ -86,6 +94,7 @@ export function fromCloudTenantRecord(
   const isSuspended = rec.isActive === false || rec.status === 'suspended';
   const allowedModules = sanitizeAllowedModules(rec.allowedModules);
   const modulePermissions = sanitizeModulePermissions(rec.modulePermissions);
+  const subModulePermissions = sanitizeSubModulePermissions(rec.subModulePermissions);
   return {
     id,
     tenantUuid: resolvedUuid,
@@ -98,6 +107,7 @@ export function fromCloudTenantRecord(
     accountType: rec.accountType === 'reseller' ? 'reseller' : 'standard',
     ...(allowedModules !== undefined ? { allowedModules } : {}),
     ...(modulePermissions !== undefined ? { modulePermissions } : {}),
+    ...(subModulePermissions !== undefined ? { subModulePermissions } : {}),
     createdAt: String(rec.createdAt || new Date().toISOString()),
   };
 }
@@ -192,11 +202,16 @@ export async function cloudFetchAllTenants(): Promise<{
         mapped.modulePermissions !== undefined
           ? mapped.modulePermissions
           : existing.modulePermissions;
+      const mergedSubPerms =
+        mapped.subModulePermissions !== undefined
+          ? mapped.subModulePermissions
+          : existing.subModulePermissions;
       byKey.set(dedupeKey, {
         ...existing,
         ...mapped,
         ...(mergedModules !== undefined ? { allowedModules: mergedModules } : {}),
         ...(mergedPerms !== undefined ? { modulePermissions: mergedPerms } : {}),
+        ...(mergedSubPerms !== undefined ? { subModulePermissions: mergedSubPerms } : {}),
         accountType:
           existing.accountType === 'reseller' || mapped.accountType === 'reseller'
             ? 'reseller'
@@ -2104,6 +2119,7 @@ function mapSubResellerRecord(
   }
   const allowedModules = sanitizeAllowedModules(raw.allowedModules);
   const modulePermissions = sanitizeModulePermissions(raw.modulePermissions);
+  const subModulePermissions = sanitizeSubModulePermissions(raw.subModulePermissions);
   return {
     username: sanitizeInput(String(raw.username || fallbackUsername)).toLowerCase(),
     passwordHash: String(raw.passwordHash),
@@ -2117,6 +2133,7 @@ function mapSubResellerRecord(
     expiryDate: typeof raw.expiryDate === 'string' && raw.expiryDate ? raw.expiryDate : undefined,
     ...(allowedModules !== undefined ? { allowedModules } : {}),
     ...(modulePermissions !== undefined ? { modulePermissions } : {}),
+    ...(subModulePermissions !== undefined ? { subModulePermissions } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
   };
 }
@@ -2223,6 +2240,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
   const parentTenantUuid = sanitizeCliToken(String(raw.parentTenantUuid || ''), 'parent');
   const allowedModules = sanitizeAllowedModules(raw.allowedModules);
   const modulePermissions = sanitizeModulePermissions(raw.modulePermissions);
+  const subModulePermissions = sanitizeSubModulePermissions(raw.subModulePermissions);
   return {
     branchId,
     parentTenantUuid,
@@ -2235,6 +2253,7 @@ function normalizeBranchRecord(raw: Partial<RadiusSubBranch>, fallbackBranchId: 
         : undefined,
     ...(allowedModules !== undefined ? { allowedModules } : {}),
     ...(modulePermissions !== undefined ? { modulePermissions } : {}),
+    ...(subModulePermissions !== undefined ? { subModulePermissions } : {}),
     createdAt: String(raw.createdAt || new Date().toISOString()),
     setup: raw.setup
       ? {

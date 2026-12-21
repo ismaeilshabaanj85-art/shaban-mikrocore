@@ -199,6 +199,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         sectionAccessLevel: mikrotikLevel,
         items: [
           {
+            key: 'mt_tower_map',
+            id: 'tower_map',
+            mikrotikTab: 'tower_map',
+            labelAr: 'خريطة الأبراج والروابط 🛰️',
+            labelEn: 'Tower Map & Links 🛰️',
+            accessLevel: mikrotikLevel,
+          },
+          {
             key: 'mt_ismaeil_lb',
             id: 'ismaeil_lb',
             mikrotikTab: 'load_balancing',

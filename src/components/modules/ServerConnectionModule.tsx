@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -51,6 +51,7 @@ interface ServerConnectionModuleProps {
   onSaveToVault: (name: string, content: string, type: 'rsc' | 'backup') => void;
   onSwitchToLiveMode?: () => void;
   onTelemetryDetected?: (telemetry: import('../../utils/firebaseCloud').RouterCloudTelemetry) => void;
+  liveTelemetry?: import('../../utils/firebaseCloud').RouterCloudTelemetry | null;
 }
 
 export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
@@ -64,8 +65,14 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   onSaveToVault,
   onSwitchToLiveMode,
   onTelemetryDetected,
+  liveTelemetry,
 }) => {
   const activeRouter = routers.find((r) => r.id === activeRouterId) || routers[0];
+  const activeRouterIdRef = useRef(activeRouter.id);
+  activeRouterIdRef.current = activeRouter.id;
+  const testReqIdRef = useRef(0);
+  const vpnReqIdRef = useRef(0);
+  const prevRouterIdRef = useRef(activeRouter.id);
 
   const [copiedUuid, setCopiedUuid] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -174,6 +181,28 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
     setTestResult(null);
   };
 
+  useEffect(() => {
+    if (prevRouterIdRef.current !== activeRouter.id) {
+      prevRouterIdRef.current = activeRouter.id;
+      testReqIdRef.current += 1;
+      vpnReqIdRef.current += 1;
+      setTesting(false);
+      setVpnBusy(null);
+      setVpnNotice(null);
+      syncFormToRouter(activeRouter);
+    }
+  }, [activeRouter]);
+
+  const isVpnInterfaceConnected = useMemo(() => {
+    const ifaces = liveTelemetry?.interfaces;
+    if (!Array.isArray(ifaces) || ifaces.length === 0) return false;
+    return ifaces.some(
+      (iface) =>
+        iface.running &&
+        /mikrocore[-_ ]?vpn|l2tp-out|wg[-_ ]?mikrocore/i.test(String(iface.name || ''))
+    );
+  }, [liveTelemetry]);
+
   const handleCopyUuid = async () => {
     try {
       await navigator.clipboard.writeText(user.tenantUuid);
@@ -252,6 +281,8 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   };
 
   const handleTestConnection = async () => {
+    const reqId = ++testReqIdRef.current;
+    const reqRouterId = activeRouter.id;
     setTesting(true);
     setTestResult(null);
 
@@ -269,7 +300,10 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
       useHttps: osVersion === 'v7' && resolvedPort !== 80,
     };
 
-    const cloudRes = await cloudFetchRouterTelemetry(user.tenantUuid, activeRouter.id);
+    const cloudRes = await cloudFetchRouterTelemetry(user.tenantUuid, reqRouterId);
+    if (reqId !== testReqIdRef.current || reqRouterId !== activeRouterIdRef.current) {
+      return;
+    }
     setTesting(false);
 
     if (cloudRes.ok && cloudRes.telemetry && cloudRes.isFresh) {
@@ -354,6 +388,9 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   const vpnDisconnectScript = buildTenantL2tpClientDisableCommand();
 
   const handleVpnAction = async (action: 'connect' | 'disconnect') => {
+    if (vpnBusy !== null) return;
+    const reqId = ++vpnReqIdRef.current;
+    const reqRouterId = activeRouter.id;
     const cmd = action === 'connect' ? vpnConnectScript : vpnDisconnectScript;
     setVpnBusy(action);
     setVpnNotice(null);
@@ -374,7 +411,10 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
       return;
     }
 
-    const res = await cloudSendRouterCommand(user.tenantUuid, activeRouter.id, cmd);
+    const res = await cloudSendRouterCommand(user.tenantUuid, reqRouterId, cmd);
+    if (reqId !== vpnReqIdRef.current || reqRouterId !== activeRouterIdRef.current) {
+      return;
+    }
     setVpnBusy(null);
 
     if (res.ok) {
@@ -726,9 +766,40 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
             </p>
           </div>
 
-          <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-300" dir="ltr">
-            RouterOS {osVersion.toUpperCase()} · {vpnIdentity.routerUser}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="vpn-live-status-badge"
+              className={`relative inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${
+                isVpnInterfaceConnected
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-rose-400/45 bg-rose-500/12 text-rose-300'
+              }`}
+            >
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                {isVpnInterfaceConnected && (
+                  <span className="vpn-radar-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                    isVpnInterfaceConnected ? 'bg-emerald-500' : 'bg-rose-500'
+                  }`}
+                />
+              </span>
+              <span>
+                {isVpnInterfaceConnected
+                  ? lang === 'ar'
+                    ? 'متصل بالـ VPN 🟢'
+                    : 'VPN Connected 🟢'
+                  : lang === 'ar'
+                  ? 'غير متصل 🔴'
+                  : 'Disconnected 🔴'}
+              </span>
+            </span>
+
+            <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-300" dir="ltr">
+              RouterOS {osVersion.toUpperCase()} · {vpnIdentity.routerUser}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

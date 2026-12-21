@@ -133,6 +133,20 @@ export const TopBar: React.FC<TopBarProps> = ({
                   : 'text-amber-600 dark:text-amber-400'
               }`}
             />
+            <span className="relative flex h-2 w-2 shrink-0">
+              {isConnectedLive && (
+                <span className="vpn-radar-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex h-2 w-2 rounded-full ${
+                  mode === 'sandbox'
+                    ? 'bg-sky-500'
+                    : isConnectedLive
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500'
+                }`}
+              />
+            </span>
             <span
               className={`font-bold ${
                 mode === 'sandbox'
