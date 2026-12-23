@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -34,6 +34,8 @@ export interface SilentVideoPlayerProps {
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.5] as const;
+const VIRTUAL_WIDTH = 900;
+const VIRTUAL_HEIGHT = 520;
 
 export function SilentVideoPlayer({
   tutorial,
@@ -43,12 +45,19 @@ export function SilentVideoPlayer({
   onOpenLibrary,
 }: SilentVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [stepElapsed, setStepElapsed] = useState(0);
   const [playing, setPlaying] = useState(autoPlay);
   const [speed, setSpeed] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number }>({
+    x: VIRTUAL_WIDTH * 0.54,
+    y: VIRTUAL_HEIGHT * 0.36,
+  });
 
   const steps = tutorial.steps;
   const safeStepIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
@@ -93,6 +102,83 @@ export function SilentVideoPlayer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  // Responsive auto-scale for fixed 900x520 virtual desktop canvas (zero clipping on Mobile APK & Desktop)
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const updateScale = (width: number) => {
+      const safeWidth = Math.max(240, width);
+      if (isFullscreen) {
+        const availH = Math.max(240, window.innerHeight - 230);
+        const fsScale = Math.min(safeWidth / VIRTUAL_WIDTH, availH / VIRTUAL_HEIGHT);
+        setScale(Math.max(0.25, fsScale));
+      } else {
+        setScale(Math.max(0.25, safeWidth / VIRTUAL_WIDTH));
+      }
+    };
+
+    updateScale(el.getBoundingClientRect().width || VIRTUAL_WIDTH);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateScale(entry.contentRect.width);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen]);
+
+  // Pixel-locked OS cursor target measurement inside the exact 900x520 virtual coordinate space
+  useLayoutEffect(() => {
+    const measureTarget = () => {
+      const canvasEl = canvasRef.current;
+      if (!canvasEl || !currentStep) return;
+
+      const fallbackX = Math.max(
+        16,
+        Math.min(VIRTUAL_WIDTH - 24, (currentStep.cursorX / 100) * VIRTUAL_WIDTH)
+      );
+      const fallbackY = Math.max(
+        16,
+        Math.min(VIRTUAL_HEIGHT - 24, (currentStep.cursorY / 100) * VIRTUAL_HEIGHT)
+      );
+
+      const safeId = currentStep.focusTargetId.replace(/"/g, '\\"');
+      const targetEl =
+        (canvasEl.querySelector(`[data-focus-target="${safeId}"]`) as HTMLElement | null) ||
+        (canvasEl.querySelector('[data-focus-target="btn-action"]') as HTMLElement | null) ||
+        (canvasEl.querySelector('[data-focus-target="f1"]') as HTMLElement | null) ||
+        (canvasEl.querySelector('[data-focus-target="row-1"]') as HTMLElement | null) ||
+        (canvasEl.querySelector('[data-focus-target]') as HTMLElement | null);
+
+      if (!targetEl) {
+        setCursorPos({ x: fallbackX, y: fallbackY });
+        return;
+      }
+
+      const canvasRect = canvasEl.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      const currentScale = canvasRect.width / VIRTUAL_WIDTH || scale || 1;
+      if (targetRect.width === 0 || targetRect.height === 0) {
+        setCursorPos({ x: fallbackX, y: fallbackY });
+        return;
+      }
+
+      const cx = (targetRect.left - canvasRect.left + targetRect.width * 0.5) / currentScale;
+      const cy = (targetRect.top - canvasRect.top + targetRect.height * 0.5) / currentScale;
+      setCursorPos({
+        x: Math.max(12, Math.min(VIRTUAL_WIDTH - 20, cx)),
+        y: Math.max(12, Math.min(VIRTUAL_HEIGHT - 20, cy)),
+      });
+    };
+
+    measureTarget();
+    const raf = window.requestAnimationFrame(measureTarget);
+    return () => window.cancelAnimationFrame(raf);
+  }, [tutorial.id, safeStepIndex, currentStep, scale]);
+
   const stepStartTimes = useMemo(() => {
     const starts: number[] = [];
     let acc = 0;
@@ -111,9 +197,9 @@ export function SilentVideoPlayer({
       ? Math.min(1, Math.max(0, stepElapsed / currentStep.durationSec))
       : 1;
 
-  // Click ripple animation triggers after pointer glides to target
-  const showClickRipple = playing && stepRatio >= 0.4 && stepRatio <= 0.78;
-  const isPressing = playing && stepRatio >= 0.46 && stepRatio <= 0.58;
+  // 2-phase interaction: Phase 1 smooth 500ms glide -> Phase 2 tactile press + expanding ripple
+  const isPressing = playing && stepElapsed >= 0.52 && stepElapsed <= 0.78;
+  const showClickRipple = playing && stepElapsed >= 0.52 && stepElapsed <= 1.38;
 
   const handleScrub = (nextSec: number) => {
     const clamped = Math.max(0, Math.min(totalSec, nextSec));
@@ -226,60 +312,106 @@ export function SilentVideoPlayer({
         </div>
       </div>
 
-      {/* Ultra-HD Official Firmware / Software Screen Clone Canvas (100% unclipped edge-to-edge) */}
-      <div className="relative bg-slate-950 p-2 sm:p-3">
-        <div className="relative mx-auto aspect-[16/9] max-h-[500px] w-full overflow-hidden rounded-xl border border-slate-700 shadow-2xl select-none bg-slate-900">
-          <AuthenticFirmwareClone
-            theme={tutorial.uiTheme}
-            tutorialId={tutorial.id}
-            step={currentStep}
-            stepIndex={safeStepIndex}
-            totalSteps={steps.length}
-            stepRatio={stepRatio}
-            playing={playing}
-            live={resolvedLive}
-          />
-
-          {/* Focus Callout Pill */}
+      {/* Ultra-HD 900x520 Virtual Desktop Canvas — Zero Clipping on Mobile APK & Desktop */}
+      <div className="relative bg-slate-950 p-1.5 sm:p-3">
+        <div
+          ref={viewportRef}
+          dir="ltr"
+          className="relative mx-auto w-full overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl select-none"
+        >
+          {/* Exact scaled wrapper preserving 900:520 aspect ratio with zero crop */}
           <div
-            dir="rtl"
-            className="pointer-events-none absolute bottom-2 start-2 z-20 inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-600/95 px-2.5 py-1 text-[10.5px] sm:text-[11px] font-extrabold text-white shadow-lg"
-          >
-            <span className="h-2 w-2 rounded-full bg-white animate-ping" />
-            <span>{currentStep.focusLabelAr}</span>
-          </div>
-
-          {/* Animated OS Mouse Cursor Arrow + Click Ripple Ring */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute z-30 transition-all duration-700 ease-out"
+            className="relative mx-auto overflow-hidden"
             style={{
-              left: `${currentStep.cursorX}%`,
-              top: `${currentStep.cursorY}%`,
-              transform: `translate(-10%, -10%) scale(${isPressing ? 0.88 : 1})`,
+              width: Math.round(VIRTUAL_WIDTH * scale),
+              height: Math.round(VIRTUAL_HEIGHT * scale),
             }}
           >
-            <div className="relative">
-              {showClickRipple && (
-                <>
-                  <span className="absolute -left-3 -top-3 h-7 w-7 rounded-full border-2 border-rose-400 bg-rose-500/25 animate-ping" />
-                  <span className="absolute -left-1.5 -top-1.5 h-4 w-4 rounded-full border border-white/90 bg-sky-400/40" />
-                </>
-              )}
-              <svg
-                viewBox="0 0 24 24"
-                className="relative h-6 w-6 sm:h-7 sm:w-7 drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]"
+            {/* Fixed 900x520 virtual desktop coordinate space */}
+            <div
+              ref={canvasRef}
+              dir="ltr"
+              className="absolute left-0 top-0 overflow-hidden"
+              style={{
+                width: VIRTUAL_WIDTH,
+                height: VIRTUAL_HEIGHT,
+                transform: `scale(${scale})`,
+                transformOrigin: 'top left',
+              }}
+            >
+              <AuthenticFirmwareClone
+                theme={tutorial.uiTheme}
+                tutorialId={tutorial.id}
+                step={currentStep}
+                stepIndex={safeStepIndex}
+                totalSteps={steps.length}
+                stepRatio={stepRatio}
+                playing={playing}
+                isPressing={isPressing}
+                live={resolvedLive}
+              />
+
+              {/* Pixel-Locked OS Mouse Pointer inside the SAME 900x520 coordinate space (tip exact at 0,0) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute z-40"
+                style={{
+                  left: `${cursorPos.x}px`,
+                  top: `${cursorPos.y}px`,
+                  transform: `scale(${isPressing ? 0.85 : 1})`,
+                  transformOrigin: '0 0',
+                  transition:
+                    'left 500ms cubic-bezier(0.22, 1, 0.36, 1), top 500ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               >
-                <path
-                  d="M4 2 L4 19 L8.8 14.8 L12.2 21.2 L15 19.7 L11.7 13.5 L18.2 13.2 Z"
-                  fill="#111827"
-                  stroke="#FFFFFF"
-                  strokeWidth="1.7"
-                  strokeLinejoin="round"
-                />
-              </svg>
+                {/* Click Ripple Rings centered on exact (0,0) pointer tip */}
+                {showClickRipple && (
+                  <>
+                    <span
+                      key={`r1-${safeStepIndex}`}
+                      className="pointer-events-none absolute left-0 top-0 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-[2.5px] border-[#2563EB] bg-[#2563EB]/20 animate-ping"
+                    />
+                    <span
+                      key={`r2-${safeStepIndex}`}
+                      className="pointer-events-none absolute left-0 top-0 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-sky-400/50"
+                    />
+                  </>
+                )}
+                {/* Crisp OS Pointer SVG with sharp vertex literally at (0, 0) */}
+                <svg
+                  width="22"
+                  height="26"
+                  viewBox="0 0 22 26"
+                  className="relative block overflow-visible drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+                >
+                  <path
+                    d="M0 0 L0 19 L5.2 14.5 L8.6 22 L11.5 20.6 L8.1 13.4 L14.8 13.1 Z"
+                    fill="#111827"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
             </div>
           </div>
+        </div>
+
+        {/* Crisp Arabic Focus Callout Strip beneath canvas so 100% of WinBox status bar stays unobstructed */}
+        <div
+          dir="rtl"
+          className="mt-1.5 flex items-center justify-between gap-2 px-1"
+        >
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-rose-400/70 bg-rose-600 px-2.5 py-1 text-[10.5px] sm:text-[11px] font-extrabold text-white shadow-sm">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-white animate-ping" />
+            <span className="truncate">{currentStep.focusLabelAr}</span>
+          </div>
+          <span
+            dir="ltr"
+            className="hidden sm:inline font-mono text-[10px] font-bold text-slate-400 shrink-0"
+          >
+            900×520 HD · {Math.round(scale * 100)}%
+          </span>
         </div>
       </div>
 

@@ -81,23 +81,26 @@ export interface FirmwareCloneProps {
   totalSteps: number;
   stepRatio: number; // 0..1 progress inside current step
   playing: boolean;
+  isPressing?: boolean;
   live: VideoPlayerLiveContext;
 }
 
 function getTypedSlice(text: string, ratio: number, playing: boolean): string {
   if (!playing && ratio === 0) return text;
-  const norm = Math.max(0, Math.min(1, (ratio - 0.08) / 0.62));
+  const norm = Math.max(0, Math.min(1, (ratio - 0.14) / 0.58));
   const len = Math.max(1, Math.round(text.length * (playing ? norm : Math.max(norm, 1))));
   return text.slice(0, len);
 }
 
 function isTypingActive(ratio: number, playing: boolean): boolean {
-  return playing && ratio >= 0.06 && ratio <= 0.85;
+  return playing && ratio >= 0.12 && ratio <= 0.85;
 }
 
-function getFocusRing(focused: boolean): string {
+function getFocusRing(focused: boolean, isPressing = false): string {
   if (!focused) return '';
-  return 'relative ring-2 sm:ring-[2.5px] ring-[#2563EB] shadow-[0_0_0_3px_rgba(37,99,235,0.28),0_0_20px_rgba(37,99,235,0.45)] z-10';
+  return `relative ring-[2px] ring-[#2563EB] shadow-[0_0_0_3px_rgba(37,99,235,0.28),0_0_18px_rgba(37,99,235,0.42)] z-10 transition-transform duration-150 ${
+    isPressing ? 'scale-[0.96]' : 'scale-100'
+  }`;
 }
 
 function BlinkingCaret() {
@@ -146,9 +149,9 @@ function ChromeBrowserFrame({
             <X className="h-2.5 w-2.5 text-slate-400 shrink-0" />
           </div>
           {/* Faded Secondary Tab */}
-          <div className="hidden sm:flex h-5 items-center gap-1 rounded-t-md px-2 text-[8.5px] font-medium text-slate-600 opacity-75">
+          <div className="flex h-5 items-center gap-1 rounded-t-md px-2 text-[8.5px] font-medium text-slate-600 opacity-75">
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 shrink-0" />
-            <span className="truncate max-w-[90px]">Shaban MikroCore</span>
+            <span className="truncate max-w-[110px]">Shaban MikroCore</span>
           </div>
           <Plus className="mb-1 h-3 w-3 text-slate-600 shrink-0" />
         </div>
@@ -189,13 +192,13 @@ function Windows11WinBoxFrame({
   return (
     <div
       dir="ltr"
-      className="flex h-full w-full flex-col bg-gradient-to-br from-[#DBEAFE] via-[#E2E8F0] to-[#CBD5E1] p-[3px] sm:p-1 overflow-hidden select-none"
+      className="flex h-full w-full flex-col bg-gradient-to-br from-[#DBEAFE] via-[#E2E8F0] to-[#CBD5E1] p-[4px] overflow-hidden select-none"
     >
-      <div className="flex flex-1 min-h-0 flex-col rounded-[6px] border border-[#94A3B8]/80 bg-white shadow-[0_12px_32px_rgba(15,23,42,0.28)] overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col rounded-[6px] border border-[#94A3B8]/80 bg-white shadow-[0_12px_32px_rgba(15,23,42,0.26)] overflow-hidden">
         {/* Windows 11 Native Window Title Strip */}
-        <div className="flex h-5 shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-2.5 text-[9px] text-slate-700">
+        <div className="flex h-[20px] shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-2.5 text-[9.5px] text-slate-700">
           <span className="font-semibold truncate">{title}</span>
-          <div className="flex items-center gap-2.5 shrink-0 text-slate-600">
+          <div className="flex items-center gap-3 shrink-0 text-slate-600">
             <Minus className="h-2.5 w-2.5" />
             <Square className="h-2 w-2" />
             <X className="h-2.5 w-2.5" />
@@ -243,9 +246,7 @@ const WINBOX4_MENU: WinBoxMenuEntry[] = [
 ];
 
 const WINBOX4_IP_CHILDREN: string[] = [
-  'ARP',
   'Addresses',
-  'DHCP Client',
   'DHCP Server',
   'DNS',
   'Firewall',
@@ -253,7 +254,6 @@ const WINBOX4_IP_CHILDREN: string[] = [
   'Neighbors',
   'Pool',
   'Routes',
-  'Services',
 ];
 
 function resolveWinbox4Active(step: TutorialStep): { main: string; sub?: string } {
@@ -279,7 +279,7 @@ function resolveWinbox4Active(step: TutorialStep): { main: string; sub?: string 
 function getWinbox4Tabs(active: { main: string; sub?: string }, step: TutorialStep): string[] {
   const b = step.breadcrumb.toLowerCase();
   if (active.main === 'Interfaces') {
-    return ['Interface', 'Interface List', 'Ethernet', 'Bonding', 'LTE'];
+    return ['Interface', 'Interface List', 'Ethernet', 'EoIP Tunnel', 'Bonding', 'LTE'];
   }
   if (active.main === 'IP' && active.sub === 'Firewall') {
     return ['Filter Rules', 'NAT', 'Mangle', 'Address Lists'];
@@ -294,6 +294,7 @@ function getWinbox4Tabs(active: { main: string; sub?: string }, step: TutorialSt
   if (b.includes('routes')) return ['Routes', 'Nexthops', 'Rules'];
   if (b.includes('neighbors')) return ['Neighbors', 'Discovery'];
   if (b.includes('addresses')) return ['Addresses', 'Pools'];
+  if (b.includes('arp')) return ['ARP'];
   return ['General', 'Advanced', 'Status'];
 }
 
@@ -303,7 +304,27 @@ function pickActiveTabIdx(tabs: string[], step: TutorialStep): number {
   return idx >= 0 ? idx : 0;
 }
 
-export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: FirmwareCloneProps) {
+function getWinbox4Flag(idx: number, rowText: string): { flag: string; colorClass: string } {
+  const t = rowText.toLowerCase();
+  if (t.includes('dynamic')) return { flag: 'D', colorClass: 'text-sky-700' };
+  if (t.includes('slave') || t.includes('ether')) return { flag: idx === 0 ? 'RS' : 'R', colorClass: 'text-emerald-700' };
+  const cycle = [
+    { flag: 'R', colorClass: 'text-emerald-700' },
+    { flag: 'RS', colorClass: 'text-emerald-700' },
+    { flag: 'S', colorClass: 'text-indigo-700' },
+    { flag: 'A', colorClass: 'text-blue-700' },
+    { flag: 'D', colorClass: 'text-sky-700' },
+  ];
+  return cycle[idx % cycle.length];
+}
+
+export function WinBox4OfficialScreen({
+  step,
+  stepRatio,
+  playing,
+  isPressing = false,
+  live,
+}: FirmwareCloneProps) {
   const active = resolveWinbox4Active(step);
   const tabs = getWinbox4Tabs(active, step);
   const activeTabIdx = pickActiveTabIdx(tabs, step);
@@ -314,6 +335,8 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
   const showFloatingDialog = Boolean(step.fields?.length) && !isTerminal;
   const headers = step.tableHeaders || ['Name', 'Type', 'Status'];
   const typing = isTypingActive(stepRatio, playing);
+  const ipChildren =
+    active.sub === 'ARP' ? ['ARP', ...WINBOX4_IP_CHILDREN] : WINBOX4_IP_CHILDREN;
 
   return (
     <Windows11WinBoxFrame title={`Windows 11 Desktop — WinBox 4 (${live.routerIdentity})`}>
@@ -322,10 +345,10 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
         className="flex h-full w-full flex-col bg-[#F8FAFC] text-[#0F172A] select-none overflow-hidden text-[11px]"
         style={{ fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
       >
-        {/* WinBox 4 Official Top Bar */}
-        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#FFFFFF] px-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0">
+        {/* WinBox 4 Official Top Bar (34px) */}
+        <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#FFFFFF] px-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0">
               <rect width="24" height="24" rx="5" fill="#2563EB" />
               <path
                 d="M5 7l3 10 4-6 4 6 3-10"
@@ -336,31 +359,34 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                 strokeLinejoin="round"
               />
             </svg>
-            <span className="text-[10.5px] font-bold text-slate-900 truncate">
+            <span className="text-[12px] font-bold text-[#0F172A] whitespace-nowrap">
               ismaeil@{live.routerIdentity} - WinBox
             </span>
-            <span className="hidden md:inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[9px] font-medium text-slate-600 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-[5px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] text-[10px] font-medium text-slate-600 shrink-0">
               Workspace: &lt;own&gt;
-              <ChevronDown className="h-2.5 w-2.5 opacity-60" />
+              <ChevronDown className="h-3 w-3 opacity-60" />
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[8.5px] font-bold text-emerald-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              RouterOS {live.routerVersion || '7.x'} available
+            <span className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
+              <Search className="h-3 w-3" />
             </span>
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
-              <Search className="h-2.5 w-2.5" />
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#16A34A] border border-[#15803D] px-2.5 py-[2.5px] text-[9.5px] font-bold text-white shadow-2xs whitespace-nowrap"
+              title={`RouterOS ${live.routerVersion || '7.x'}`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#DCFCE7]" />
+              RouterOS 7.x available
             </span>
-            <span className="hidden sm:inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
-              <Undo2 className="h-2.5 w-2.5" />
+            <span className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
+              <Undo2 className="h-3 w-3" />
             </span>
-            <span className="hidden sm:inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
-              <Redo2 className="h-2.5 w-2.5" />
+            <span className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border border-[#E2E8F0] bg-[#F8FAFC] text-slate-600">
+              <Redo2 className="h-3 w-3" />
             </span>
-            <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[9px] font-bold text-slate-800">
-              <ShieldCheck className="h-2.5 w-2.5 text-emerald-600" />
+            <span className="inline-flex items-center gap-1 rounded-[5px] border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-[3px] text-[10px] font-bold text-slate-800 whitespace-nowrap">
+              <ShieldCheck className="h-3 w-3 text-[#16A34A]" />
               Safe Mode
             </span>
           </div>
@@ -368,14 +394,25 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
 
         {/* Main Body */}
         <div className="flex flex-1 min-h-0">
-          {/* WinBox 4 Left Tree Sidebar */}
-          <div className="hidden sm:flex w-[126px] shrink-0 flex-col border-r border-[#E2E8F0] bg-[#F8FAFC] py-1 px-1 overflow-y-auto overflow-x-hidden">
+          {/* WinBox 4 Left Vertical Sidebar (ALWAYS visible, fits 100% with zero scroll) */}
+          <div className="flex w-[150px] shrink-0 flex-col border-r border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-[2px] overflow-hidden">
+            {/* Bold MIKROTIK Wordmark */}
+            <div className="flex h-[23px] shrink-0 items-center justify-between border-b border-[#E2E8F0] px-1.5 mb-[2px]">
+              <span
+                className="text-[12px] font-black uppercase tracking-[0.14em] text-[#0F172A] leading-none"
+                style={{ fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
+              >
+                MIKROTIK
+              </span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
+            </div>
+
             {WINBOX4_MENU.map(({ label, icon: Icon, isGroup }) => {
               const isMainActive = active.main === label;
               return (
                 <React.Fragment key={label}>
                   <div
-                    className={`flex items-center justify-between rounded-[4px] px-1.5 py-[1.8px] text-[9px] leading-tight shrink-0 ${
+                    className={`flex h-[13.5px] items-center justify-between rounded-[4px] px-1.5 text-[9.5px] leading-none shrink-0 ${
                       isMainActive
                         ? 'bg-[#DBEAFE] text-[#1D4ED8] font-bold'
                         : 'text-slate-700 font-medium'
@@ -383,28 +420,37 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <Icon
-                        className={`h-2.5 w-2.5 shrink-0 ${
+                        className={`h-[10px] w-[10px] shrink-0 ${
                           isMainActive ? 'text-[#2563EB]' : 'text-slate-500'
                         }`}
                       />
                       <span className="truncate">{label}</span>
                     </div>
-                    {isGroup && <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />}
+                    {isGroup && (
+                      <ChevronDown
+                        className={`h-2.5 w-2.5 shrink-0 opacity-60 transition-transform ${
+                          showIpExpanded ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      />
+                    )}
                   </div>
                   {label === 'IP' && showIpExpanded && (
-                    <div className="ml-2.5 my-0.5 border-l border-[#CBD5E1] pl-1 space-y-[1px] shrink-0">
-                      {WINBOX4_IP_CHILDREN.map((sub) => (
-                        <div
-                          key={sub}
-                          className={`rounded-[3px] px-1.5 py-[1px] text-[8.5px] truncate ${
-                            active.sub === sub
-                              ? 'bg-[#2563EB] text-white font-bold'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {sub}
-                        </div>
-                      ))}
+                    <div className="ml-[10px] my-[1px] border-l border-[#CBD5E1] pl-1 space-y-[0.5px] shrink-0">
+                      {ipChildren.map((sub) => {
+                        const subActive = active.sub === sub;
+                        return (
+                          <div
+                            key={sub}
+                            className={`flex h-[12px] items-center rounded-[3px] px-1.5 text-[9px] leading-none truncate ${
+                              subActive
+                                ? 'bg-[#2563EB] text-white font-bold'
+                                : 'text-slate-600 font-medium'
+                            }`}
+                          >
+                            {sub}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </React.Fragment>
@@ -415,14 +461,14 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
           {/* Workspace */}
           <div className="relative flex-1 min-w-0 flex flex-col bg-[#FFFFFF] overflow-hidden">
             <div className="flex flex-col border-b border-[#E2E8F0] bg-[#F8FAFC] shrink-0">
-              <div className="flex items-center justify-between px-3 py-1 text-[10px]">
-                <span className="font-bold text-slate-900 truncate">
+              <div className="flex items-center justify-between px-3 py-1.5 text-[11px]">
+                <span className="font-bold text-[#0F172A] truncate">
                   {resolveDynamicText(
                     step.windowTitle.replace(/^WinBox 4\s*—\s*|^Winbox\s*—\s*/i, ''),
                     live
                   )}
                 </span>
-                <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[8.5px] font-bold text-blue-700 shrink-0">
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[9px] font-bold text-blue-700 shrink-0">
                   {step.statusBadgeAr}
                 </span>
               </div>
@@ -431,7 +477,7 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                   {tabs.map((tab, i) => (
                     <span
                       key={tab}
-                      className={`rounded-t-[4px] border border-b-0 px-2 py-[2px] text-[9px] font-semibold shrink-0 ${
+                      className={`rounded-t-[4px] border border-b-0 px-2.5 py-[3px] text-[9.5px] font-semibold shrink-0 whitespace-nowrap ${
                         i === activeTabIdx
                           ? 'border-[#CBD5E1] bg-[#FFFFFF] text-[#2563EB] font-bold -mb-[1px]'
                           : 'border-transparent text-slate-500'
@@ -446,11 +492,13 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
 
             {isTerminal ? (
               <div
-                className={`flex-1 bg-[#0C111D] p-2.5 font-mono text-[10px] leading-relaxed text-[#A7F3D0] overflow-hidden ${getFocusRing(
-                  step.focusTargetId === 'term-line'
+                data-focus-target="term-line"
+                className={`flex-1 bg-[#0C111D] p-3 font-mono text-[10.5px] leading-relaxed text-[#A7F3D0] overflow-hidden ${getFocusRing(
+                  step.focusTargetId === 'term-line',
+                  isPressing
                 )}`}
               >
-                <div className="text-sky-400 text-[9px] mb-1 pb-1 border-b border-slate-800">
+                <div className="text-sky-400 text-[9.5px] mb-1.5 pb-1 border-b border-slate-800">
                   ismaeil@{live.routerIdentity} — RouterOS {live.routerVersion || '7.16'} Terminal
                 </div>
                 {(step.terminalLines || []).map((line, i) => {
@@ -469,41 +517,42 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
               </div>
             ) : (
               <div className="flex flex-1 min-h-0 flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1 text-[9px] shrink-0">
-                  <div className="flex items-center gap-1">
-                    <span className="inline-flex items-center gap-1 rounded-[4px] bg-[#2563EB] px-2 py-0.5 font-bold text-white">
-                      <Plus className="h-2.5 w-2.5" /> New
+                {/* WinBox 4 Action Toolbar (ALL items unconditionally visible) */}
+                <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#FFFFFF] px-3 py-1.5 text-[9.5px] shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-[4px] bg-[#2563EB] px-2.5 py-[3px] font-bold text-white whitespace-nowrap">
+                      <Plus className="h-3 w-3" /> New
                     </span>
-                    <span className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-semibold text-emerald-700">
-                      <Check className="h-2.5 w-2.5" /> Enable
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] font-semibold text-emerald-700 whitespace-nowrap">
+                      <Check className="h-3 w-3" /> Enable
                     </span>
-                    <span className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-semibold text-slate-600">
-                      <X className="h-2.5 w-2.5" /> Disable
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] font-semibold text-slate-600 whitespace-nowrap">
+                      <X className="h-3 w-3" /> Disable
                     </span>
-                    <span className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-semibold text-rose-600">
-                      <Trash2 className="h-2.5 w-2.5" /> Remove
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] font-semibold text-rose-600 whitespace-nowrap">
+                      <Trash2 className="h-3 w-3" /> Remove
                     </span>
-                    <span className="hidden md:inline-flex items-center gap-0.5 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-semibold text-amber-700">
-                      <Edit3 className="h-2.5 w-2.5" /> Comment
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] font-semibold text-amber-700 whitespace-nowrap">
+                      <Edit3 className="h-3 w-3" /> Comment
                     </span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <span className="hidden sm:inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-slate-500 font-mono text-[8.5px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] text-slate-500 font-mono text-[9px] whitespace-nowrap">
                       <Search className="h-2.5 w-2.5" /> Find
                     </span>
-                    <span className="hidden sm:inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-slate-600 text-[8.5px] font-semibold">
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-[3px] text-slate-700 text-[9px] font-semibold whitespace-nowrap">
                       <Filter className="h-2.5 w-2.5" /> Filter
                     </span>
                   </div>
                 </div>
 
-                <div className="relative flex-1 min-h-0 p-2 flex flex-col gap-1.5 bg-[#F8FAFC] overflow-hidden">
+                <div className="relative flex-1 min-h-0 p-2.5 flex flex-col gap-2 bg-[#F8FAFC] overflow-hidden">
                   {step.tableRows && step.tableRows.length > 0 && (
                     <div className="flex-1 min-h-0 rounded-[5px] border border-[#E2E8F0] bg-white overflow-hidden flex flex-col">
                       <div
-                        className="grid border-b border-[#E2E8F0] bg-[#F1F5F9] px-2 py-1 text-[9px] font-bold text-slate-600"
+                        className="grid border-b border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1.5 text-[9.5px] font-bold text-slate-600"
                         style={{
-                          gridTemplateColumns: `32px repeat(${headers.length}, minmax(0, 1fr)) 62px`,
+                          gridTemplateColumns: `42px repeat(${headers.length}, minmax(0, 1fr)) 74px`,
                         }}
                       >
                         <div>Flags</div>
@@ -514,32 +563,33 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                         ))}
                         <div className="text-right">Tx / Rx</div>
                       </div>
-                      <div className="divide-y divide-[#F1F5F9] text-[9.5px] font-mono">
+                      <div className="divide-y divide-[#F1F5F9] text-[10px] font-mono">
                         {step.tableRows.map((row, idx) => {
                           const focused = step.focusTargetId === row.id;
-                          const flag = idx === 0 ? 'RS' : idx === 1 ? 'AD' : 'R';
-                          const txRx = idx === 0 ? '48M/214M' : idx === 1 ? '22M/180M' : '4M/18M';
+                          const { flag, colorClass } = getWinbox4Flag(idx, row.cols.join(' '));
+                          const txRx = idx === 0 ? '48M/214M' : idx === 1 ? '22M/180M' : idx === 2 ? '4.2M/18M' : '1.1M/6.4M';
                           return (
                             <div
                               key={row.id}
-                              className={`grid items-center px-2 py-1.5 ${
+                              data-focus-target={row.id}
+                              className={`grid items-center px-2.5 py-1.5 ${
                                 focused
                                   ? 'bg-[#DBEAFE] text-[#1D4ED8] font-bold'
                                   : idx % 2 === 1
                                   ? 'bg-[#F8FAFC] text-slate-700'
                                   : 'bg-white text-slate-900'
-                              } ${getFocusRing(focused)}`}
+                              } ${getFocusRing(focused, isPressing)}`}
                               style={{
-                                gridTemplateColumns: `32px repeat(${headers.length}, minmax(0, 1fr)) 62px`,
+                                gridTemplateColumns: `42px repeat(${headers.length}, minmax(0, 1fr)) 74px`,
                               }}
                             >
-                              <div className="text-[8.5px] font-extrabold text-emerald-700">{flag}</div>
+                              <div className={`text-[9px] font-extrabold ${colorClass}`}>{flag}</div>
                               {row.cols.map((c, ci) => (
                                 <div key={`${row.id}-w4-${ci}`} className="truncate px-1">
                                   {resolveDynamicText(c, live)}
                                 </div>
                               ))}
-                              <div className="text-right text-[8.5px] text-slate-500">{txRx}</div>
+                              <div className="text-right text-[9px] text-slate-500">{txRx}</div>
                             </div>
                           );
                         })}
@@ -548,13 +598,13 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                   )}
 
                   {showFloatingDialog && (
-                    <div className="rounded-[6px] border border-[#CBD5E1] bg-white shadow-[0_10px_28px_rgba(15,23,42,0.16)] overflow-hidden">
-                      <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[9px] font-bold text-slate-700">
+                    <div className="rounded-[6px] border border-[#CBD5E1] bg-white shadow-[0_10px_28px_rgba(15,23,42,0.14)] overflow-hidden">
+                      <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-[9.5px] font-bold text-slate-700">
                         <span className="truncate">{step.breadcrumb}</span>
-                        <span className="text-[8.5px] text-slate-400">Modal</span>
+                        <span className="text-[8.5px] font-mono text-slate-400">WinBox 4 Dialog</span>
                       </div>
-                      <div className="flex gap-2 p-2">
-                        <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex gap-3 p-2.5">
+                        <div className="flex-1 min-w-0 space-y-1.5">
                           {(step.fields || []).map((f) => {
                             const focused = step.focusTargetId === f.id;
                             const val = resolveDynamicText(f.value, live);
@@ -562,14 +612,16 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                             return (
                               <div
                                 key={f.id}
-                                className="grid grid-cols-[112px_1fr] items-center gap-2 text-[9.5px]"
+                                className="grid grid-cols-[135px_1fr] items-center gap-2.5 text-[10px]"
                               >
                                 <span className="text-right font-semibold text-slate-600 truncate">
                                   {f.label}:
                                 </span>
                                 <div
-                                  className={`rounded-[4px] border border-[#CBD5E1] bg-[#FFFFFF] px-2 py-0.5 font-mono font-bold text-slate-900 truncate ${getFocusRing(
-                                    focused
+                                  data-focus-target={f.id}
+                                  className={`rounded-[4px] border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 py-1 font-mono font-bold text-slate-900 truncate ${getFocusRing(
+                                    focused,
+                                    isPressing
                                   )}`}
                                 >
                                   {shown}
@@ -579,18 +631,23 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                             );
                           })}
                         </div>
-                        <div className="hidden sm:flex w-14 shrink-0 flex-col gap-1">
+                        <div className="flex w-[72px] shrink-0 flex-col gap-1.5">
                           {['OK', 'Cancel', 'Apply'].map((b) => {
-                            const isPrimary =
-                              (b === 'Apply' || b === 'OK') && step.focusTargetId === 'btn-action';
+                            const isActionTarget =
+                              b === 'Apply'
+                                ? step.focusTargetId === 'btn-action'
+                                : b === 'OK' && step.focusTargetId === 'btn-ok';
                             return (
                               <span
                                 key={b}
-                                className={`rounded-[4px] border px-1 py-0.5 text-center text-[9px] font-bold ${
-                                  b === 'OK' || isPrimary
+                                data-focus-target={
+                                  b === 'Apply' ? 'btn-action' : b === 'OK' ? 'btn-ok' : undefined
+                                }
+                                className={`rounded-[4px] border px-2 py-1 text-center text-[9.5px] font-bold ${
+                                  b === 'OK' || isActionTarget
                                     ? 'border-[#2563EB] bg-[#2563EB] text-white'
                                     : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700'
-                                } ${isPrimary ? getFocusRing(true) : ''}`}
+                                } ${isActionTarget ? getFocusRing(true, isPressing) : ''}`}
                               >
                                 {b}
                               </span>
@@ -603,15 +660,17 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
 
                   {step.signalMeter && (
                     <div
-                      className={`rounded-[6px] border border-emerald-300 bg-emerald-50/90 p-2 flex items-center justify-between gap-2 ${getFocusRing(
-                        step.focusTargetId === 'signal_meter'
+                      data-focus-target="signal_meter"
+                      className={`rounded-[6px] border border-emerald-300 bg-emerald-50/90 p-2.5 flex items-center justify-between gap-2 ${getFocusRing(
+                        step.focusTargetId === 'signal_meter',
+                        isPressing
                       )}`}
                     >
                       <div>
-                        <p className="text-[9.5px] font-bold text-slate-700">
+                        <p className="text-[10px] font-bold text-slate-700">
                           {step.signalMeter.label}
                         </p>
-                        <p className="font-mono text-sm font-extrabold text-emerald-700 tabular-nums">
+                        <p className="font-mono text-base font-extrabold text-emerald-700 tabular-nums">
                           {Math.round(
                             step.signalMeter.fromPhyMbps +
                               (step.signalMeter.toPhyMbps - step.signalMeter.fromPhyMbps) *
@@ -620,7 +679,7 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
                           Mbps Combined
                         </p>
                       </div>
-                      <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[9px] font-bold text-white">
+                      <span className="rounded-full bg-emerald-600 px-3 py-1 text-[9.5px] font-bold text-white">
                         {step.signalMeter.freqLabel}
                       </span>
                     </div>
@@ -631,20 +690,22 @@ export function WinBox4OfficialScreen({ step, stepRatio, playing, live }: Firmwa
           </div>
         </div>
 
-        {/* WinBox 4 Bottom Telemetry Bar */}
-        <div className="flex h-5 shrink-0 items-center justify-between border-t border-[#E2E8F0] bg-[#FFFFFF] px-2.5 text-[8.5px] font-mono text-slate-600 tabular-nums">
-          <div className="flex items-center gap-3">
+        {/* WinBox 4 Authentic Bottom Status Bar (22px) */}
+        <div className="flex h-[22px] shrink-0 items-center justify-between border-t border-[#E2E8F0] bg-[#FFFFFF] px-3 text-[9.5px] font-mono text-slate-600 tabular-nums">
+          <div className="flex items-center gap-2.5">
             <span>
-              CPU: <strong className="text-slate-900">14%</strong>
+              CPU <strong className="text-[#0F172A]">30%</strong>
             </span>
+            <span className="text-slate-300">|</span>
             <span>
-              Memory: <strong className="text-slate-900">742 / 1024 MiB</strong>
+              <strong className="text-[#0F172A]">791.5 MiB</strong> / 1024.0 MiB
             </span>
-            <span className="hidden sm:inline">
-              Uptime: <strong className="text-slate-900">{live.uptime}</strong>
+            <span className="text-slate-300">|</span>
+            <span>
+              <strong className="text-[#0F172A]">4d 11:58:57</strong>
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1 text-slate-500">
               <Clock className="h-2.5 w-2.5" /> 14:22:08
             </span>
@@ -713,7 +774,13 @@ function AirOsArcGauge({
   );
 }
 
-export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: FirmwareCloneProps) {
+export function AirOs8OfficialScreen({
+  step,
+  stepRatio,
+  playing,
+  isPressing = false,
+  live,
+}: FirmwareCloneProps) {
   const meter = step.signalMeter;
   const isLogin =
     step.windowTitle.toLowerCase().includes('login') ||
@@ -750,12 +817,12 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
             <span className="rounded bg-[#1E2937] px-1.5 py-[1px] text-[8.5px] font-mono font-bold text-[#00A0DF]">
               WA.v8.7.11
             </span>
-            <span className="hidden sm:inline text-[8.5px] text-slate-400 truncate">
+            <span className="text-[8.5px] text-slate-400 truncate">
               PowerBeam 5AC Gen2
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-[8.5px] shrink-0">
-            <span className="hidden md:inline font-mono text-slate-400">
+            <span className="font-mono text-slate-400">
               Uptime <strong className="text-slate-200">{live.uptime}</strong>
             </span>
             <span className="inline-flex items-center gap-1 rounded border border-[#2B3544] bg-[#1B222C] px-1.5 py-0.5 text-slate-300">
@@ -785,8 +852,10 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
                   <div key={f.id} className="space-y-0.5">
                     <label className="text-[8.5px] text-slate-400 font-semibold">{f.label}</label>
                     <div
+                      data-focus-target={f.id}
                       className={`rounded border border-[#334155] bg-[#0B1117] px-2 py-1 font-mono text-white ${getFocusRing(
-                        focused
+                        focused,
+                        isPressing
                       )}`}
                     >
                       {focused ? getTypedSlice(f.value, stepRatio, playing) : f.value}
@@ -796,8 +865,10 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
                 );
               })}
               <div
+                data-focus-target="btn-action"
                 className={`rounded bg-[#00A0DF] py-1 text-center font-extrabold text-white ${getFocusRing(
-                  step.focusTargetId === 'btn-action'
+                  step.focusTargetId === 'btn-action',
+                  isPressing
                 )}`}
               >
                 {step.actionButtonText || 'Login'}
@@ -806,7 +877,7 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
           </div>
         ) : (
           <div className="flex flex-1 min-h-0">
-            <div className="hidden sm:flex w-14 shrink-0 flex-col items-center gap-1 border-r border-[#25303E] bg-[#1B222C] py-2 text-[8px] font-semibold">
+            <div className="flex w-16 shrink-0 flex-col items-center gap-1 border-r border-[#25303E] bg-[#1B222C] py-2 text-[8.5px] font-semibold">
               {[
                 { label: 'Dashboard', icon: Gauge, active: isDashboard },
                 { label: 'Wireless', icon: Radio, active: !isDashboard },
@@ -816,7 +887,7 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
               ].map(({ label, icon: Icon, active }) => (
                 <div
                   key={label}
-                  className={`flex w-12 flex-col items-center gap-0.5 rounded py-1 ${
+                  className={`flex w-14 flex-col items-center gap-0.5 rounded py-1.5 ${
                     active
                       ? 'bg-[#00A0DF]/20 text-[#00A0DF] border-l-2 border-[#00A0DF]'
                       : 'text-slate-400'
@@ -830,10 +901,12 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
 
             <div className="flex-1 min-w-0 flex flex-col">
               {isDashboard ? (
-                <div className="flex-1 p-2 sm:p-2.5 flex flex-col gap-1.5 overflow-hidden">
+                <div className="flex-1 p-2.5 flex flex-col gap-2 overflow-hidden">
                   <div
+                    data-focus-target="signal_meter"
                     className={`grid grid-cols-2 gap-2 ${getFocusRing(
-                      step.focusTargetId === 'signal_meter'
+                      step.focusTargetId === 'signal_meter',
+                      isPressing
                     )}`}
                   >
                     <AirOsArcGauge label="Local" dbm={localDbm} noiseFloor={noiseFloor} cinr={cinr} />
@@ -895,9 +968,10 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
                       return (
                         <div
                           key={f.id}
-                          className={`grid grid-cols-[140px_1fr] items-center gap-2 rounded-md border border-[#2B3544] px-2.5 py-1.5 ${
+                          data-focus-target={f.id}
+                          className={`grid grid-cols-[150px_1fr] items-center gap-2 rounded-md border border-[#2B3544] px-3 py-1.5 ${
                             focused ? 'bg-[#00A0DF]/15 border-[#00A0DF]' : 'bg-[#18202B]'
-                          } ${getFocusRing(focused)}`}
+                          } ${getFocusRing(focused, isPressing)}`}
                         >
                           <span className="text-slate-300 font-semibold truncate">{f.label}</span>
                           {isToggle ? (
@@ -915,12 +989,14 @@ export function AirOs8OfficialScreen({ step, stepRatio, playing, live }: Firmwar
                     })}
                   </div>
                   <div className="flex items-center justify-between border-t border-[#25303E] bg-[#14191F] px-3 py-1.5">
-                    <span className="text-[9px] text-slate-400">
+                    <span className="text-[9.5px] text-slate-400">
                       WPA2-AES · {live.routerIdentity}
                     </span>
                     <div
+                      data-focus-target="btn-action"
                       className={`rounded bg-[#00A0DF] px-4 py-1 text-[10px] font-extrabold text-white shadow ${getFocusRing(
-                        step.focusTargetId === 'btn-action'
+                        step.focusTargetId === 'btn-action',
+                        isPressing
                       )}`}
                     >
                       Save Changes
@@ -960,7 +1036,13 @@ function SegmentedSignalBar({ pct }: { pct: number }) {
   );
 }
 
-export function MimosaOfficialScreen({ step, stepRatio, playing, live }: FirmwareCloneProps) {
+export function MimosaOfficialScreen({
+  step,
+  stepRatio,
+  playing,
+  isPressing = false,
+  live,
+}: FirmwareCloneProps) {
   const meter = step.signalMeter;
   const isLogin = step.breadcrumb.toLowerCase().includes('login');
   const progress = playing ? Math.min(1, stepRatio * 1.2) : Math.max(0.92, stepRatio);
@@ -1013,8 +1095,10 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
                   <div key={f.id} className="space-y-0.5">
                     <label className="text-[8.5px] text-zinc-300">{f.label}</label>
                     <div
+                      data-focus-target={f.id}
                       className={`rounded border border-[#52525B] bg-[#18181B] px-2 py-1 font-mono ${getFocusRing(
-                        focused
+                        focused,
+                        isPressing
                       )}`}
                     >
                       {focused ? getTypedSlice(f.value, stepRatio, playing) : f.value}
@@ -1024,8 +1108,10 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
                 );
               })}
               <div
+                data-focus-target="btn-action"
                 className={`rounded bg-[#FF6B00] py-1 text-center font-extrabold text-white ${getFocusRing(
-                  step.focusTargetId === 'btn-action'
+                  step.focusTargetId === 'btn-action',
+                  isPressing
                 )}`}
               >
                 Sign In
@@ -1034,7 +1120,7 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
           </div>
         ) : (
           <div className="flex flex-1 min-h-0">
-            <div className="hidden sm:flex w-28 shrink-0 flex-col border-r border-zinc-700 bg-[#27272A] text-zinc-300 py-1.5 text-[9.5px]">
+            <div className="flex w-32 shrink-0 flex-col border-r border-zinc-700 bg-[#27272A] text-zinc-300 py-2 text-[10px]">
               {[
                 { label: 'Overview', indent: false },
                 { label: 'Wireless', indent: false },
@@ -1064,41 +1150,47 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
               })}
             </div>
 
-            <div className="flex-1 min-w-0 flex flex-col justify-between p-2.5 overflow-hidden">
+            <div className="flex-1 min-w-0 flex flex-col justify-between p-3 overflow-hidden">
               {meter ? (
-                <div className={`space-y-2 ${getFocusRing(step.focusTargetId === 'signal_meter')}`}>
-                  <div className="flex items-center justify-between text-[10px]">
+                <div
+                  data-focus-target="signal_meter"
+                  className={`space-y-2.5 ${getFocusRing(
+                    step.focusTargetId === 'signal_meter',
+                    isPressing
+                  )}`}
+                >
+                  <div className="flex items-center justify-between text-[10.5px]">
                     <span className="font-extrabold text-[#18181B]">Overview — RF Link Telemetry</span>
                     <span className="font-mono text-[#FF6B00] font-bold">{meter.freqLabel}</span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
-                    <div className="rounded-md border border-zinc-200 bg-white p-2 shadow-2xs">
-                      <p className="text-[8px] font-bold text-zinc-500 uppercase">PHY Rate</p>
-                      <p className="font-mono text-xs sm:text-sm font-extrabold text-emerald-600">
+                  <div className="grid grid-cols-4 gap-2 tabular-nums">
+                    <div className="rounded-md border border-zinc-200 bg-white p-2.5 shadow-2xs">
+                      <p className="text-[8.5px] font-bold text-zinc-500 uppercase">PHY Rate</p>
+                      <p className="font-mono text-sm font-extrabold text-emerald-600">
                         {phyMbps.toFixed(1)} Mbps
                       </p>
                     </div>
-                    <div className="rounded-md border border-zinc-200 bg-white p-2 shadow-2xs">
-                      <p className="text-[8px] font-bold text-zinc-500 uppercase">Signal</p>
-                      <p className="font-mono text-xs sm:text-sm font-extrabold text-emerald-600">
+                    <div className="rounded-md border border-zinc-200 bg-white p-2.5 shadow-2xs">
+                      <p className="text-[8.5px] font-bold text-zinc-500 uppercase">Signal</p>
+                      <p className="font-mono text-sm font-extrabold text-emerald-600">
                         {rxSignal} dBm 🟢
                       </p>
                     </div>
-                    <div className="rounded-md border border-zinc-200 bg-white p-2 shadow-2xs">
-                      <p className="text-[8px] font-bold text-zinc-500 uppercase">SNR</p>
-                      <p className="font-mono text-xs sm:text-sm font-extrabold text-zinc-900">
+                    <div className="rounded-md border border-zinc-200 bg-white p-2.5 shadow-2xs">
+                      <p className="text-[8.5px] font-bold text-zinc-500 uppercase">SNR</p>
+                      <p className="font-mono text-sm font-extrabold text-zinc-900">
                         42 dB
                       </p>
                     </div>
-                    <div className="rounded-md border border-zinc-200 bg-white p-2 shadow-2xs">
-                      <p className="text-[8px] font-bold text-zinc-500 uppercase">EVM</p>
-                      <p className="font-mono text-xs sm:text-sm font-extrabold text-emerald-600">
+                    <div className="rounded-md border border-zinc-200 bg-white p-2.5 shadow-2xs">
+                      <p className="text-[8.5px] font-bold text-zinc-500 uppercase">EVM</p>
+                      <p className="font-mono text-sm font-extrabold text-emerald-600">
                         -34 dB
                       </p>
                     </div>
                   </div>
-                  <div className="rounded-md border border-zinc-200 bg-white p-2 space-y-1">
-                    <div className="flex justify-between text-[9px] font-bold text-zinc-600">
+                  <div className="rounded-md border border-zinc-200 bg-white p-2.5 space-y-1.5">
+                    <div className="flex justify-between text-[9.5px] font-bold text-zinc-600">
                       <span>Segmented PHY / Signal Alignment</span>
                       <span className="font-mono text-emerald-600">Noise -93 dBm · Δ 0.8 dB</span>
                     </div>
@@ -1108,7 +1200,7 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
                   </div>
                 </div>
               ) : (
-                <div className="space-y-1.5 text-[9.5px]">
+                <div className="space-y-1.5 text-[10px]">
                   {(step.fields || []).map((f) => {
                     const focused = step.focusTargetId === f.id;
                     const isToggle = f.value.toLowerCase().includes('enabled');
@@ -1116,8 +1208,10 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
                     return (
                       <div
                         key={f.id}
-                        className={`grid grid-cols-[130px_1fr] items-center gap-2 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 ${getFocusRing(
-                          focused
+                        data-focus-target={f.id}
+                        className={`grid grid-cols-[150px_1fr] items-center gap-2 rounded-md border border-zinc-200 bg-white px-3 py-1.5 ${getFocusRing(
+                          focused,
+                          isPressing
                         )}`}
                       >
                         <span className="font-bold text-zinc-600 truncate">{f.label}</span>
@@ -1137,13 +1231,15 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
                 </div>
               )}
 
-              <div className="flex items-center justify-between border-t border-zinc-300 pt-1.5 mt-1.5">
-                <span className="text-[9px] font-mono text-zinc-500">
+              <div className="flex items-center justify-between border-t border-zinc-300 pt-2 mt-2">
+                <span className="text-[9.5px] font-mono text-zinc-500">
                   5620 MHz · 80 MHz · {live.serverIp}
                 </span>
                 <div
+                  data-focus-target="btn-action"
                   className={`rounded-md bg-[#FF6B00] px-4 py-1 text-[10px] font-extrabold text-white shadow-sm ${getFocusRing(
-                    step.focusTargetId === 'btn-action'
+                    step.focusTargetId === 'btn-action',
+                    isPressing
                   )}`}
                 >
                   Save Changes
@@ -1161,7 +1257,14 @@ export function MimosaOfficialScreen({ step, stepRatio, playing, live }: Firmwar
 /* 4. HUAWEI SmartAX OLT & pfSense / FTTH REPLICAS                            */
 /* -------------------------------------------------------------------------- */
 
-export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: FirmwareCloneProps) {
+export function OltAndNetCloneScreen({
+  theme,
+  step,
+  stepRatio,
+  playing,
+  isPressing = false,
+  live,
+}: FirmwareCloneProps) {
   const isPfSense =
     theme === 'pfsense' &&
     !step.windowTitle.toLowerCase().includes('huawei') &&
@@ -1188,7 +1291,7 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
           <div className="flex h-8 shrink-0 items-center justify-between bg-[#1B365D] px-3 text-white text-[9.5px] font-bold">
             <div className="flex items-center gap-3 min-w-0">
               <span className="font-black tracking-tight text-xs text-white">pfSense</span>
-              <div className="hidden sm:flex items-center gap-2 text-blue-100 font-semibold">
+              <div className="flex items-center gap-3 text-blue-100 font-semibold">
                 <span>System</span>
                 <span>Interfaces</span>
                 <span>Firewall</span>
@@ -1222,8 +1325,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
                     {step.tableRows.map((row) => (
                       <div
                         key={row.id}
+                        data-focus-target={row.id}
                         className={`grid px-2 py-1.5 text-[9.5px] font-mono border-b last:border-b-0 ${getFocusRing(
-                          step.focusTargetId === row.id
+                          step.focusTargetId === row.id,
+                          isPressing
                         )}`}
                         style={{
                           gridTemplateColumns: `repeat(${step.tableHeaders!.length}, minmax(0, 1fr))`,
@@ -1241,8 +1346,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
                   return (
                     <div
                       key={f.id}
-                      className={`grid grid-cols-[125px_1fr] items-center gap-2 text-[9.5px] ${getFocusRing(
-                        focused
+                      data-focus-target={f.id}
+                      className={`grid grid-cols-[135px_1fr] items-center gap-2 text-[9.5px] ${getFocusRing(
+                        focused,
+                        isPressing
                       )}`}
                     >
                       <span className="font-bold text-slate-700 text-right">{f.label}</span>
@@ -1289,8 +1396,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
       <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-2 overflow-hidden">
         {step.terminalLines && (
           <div
+            data-focus-target="term-line"
             className={`rounded border border-slate-700 bg-black p-2.5 font-mono text-[9.5px] text-emerald-300 leading-relaxed ${getFocusRing(
-              step.focusTargetId === 'term-line'
+              step.focusTargetId === 'term-line',
+              isPressing
             )}`}
           >
             {step.terminalLines.map((line, i) => (
@@ -1314,8 +1423,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
             {step.tableRows.map((row) => (
               <div
                 key={row.id}
+                data-focus-target={row.id}
                 className={`grid px-2 py-1.5 text-[9.5px] font-mono border-b border-slate-800 last:border-b-0 ${getFocusRing(
-                  step.focusTargetId === row.id
+                  step.focusTargetId === row.id,
+                  isPressing
                 )}`}
                 style={{ gridTemplateColumns: `repeat(${step.tableHeaders!.length}, minmax(0, 1fr))` }}
               >
@@ -1333,8 +1444,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
             {step.fields.map((f) => (
               <div
                 key={f.id}
+                data-focus-target={f.id}
                 className={`flex items-center justify-between rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[9.5px] ${getFocusRing(
-                  step.focusTargetId === f.id
+                  step.focusTargetId === f.id,
+                  isPressing
                 )}`}
               >
                 <span className="text-slate-300 font-bold">{f.label}</span>
@@ -1345,8 +1458,10 @@ export function OltAndNetCloneScreen({ theme, step, stepRatio, playing, live }: 
         )}
         {meter && (
           <div
+            data-focus-target="signal_meter"
             className={`rounded-lg border border-emerald-700/60 bg-slate-950 p-2.5 space-y-1.5 ${getFocusRing(
-              step.focusTargetId === 'signal_meter'
+              step.focusTargetId === 'signal_meter',
+              isPressing
             )}`}
           >
             <div className="flex justify-between text-[9.5px]">
@@ -1378,6 +1493,7 @@ export function ShabanCloudOfficialScreen({
   step,
   stepRatio,
   playing,
+  isPressing = false,
   live,
 }: FirmwareCloneProps) {
   const isVouchers = tutorialId === 'radius_vouchers_designer';
@@ -1419,7 +1535,7 @@ export function ShabanCloudOfficialScreen({
 
       <div className="flex flex-1 min-h-0">
         <div
-          className={`hidden sm:flex w-28 shrink-0 flex-col gap-1 border-e p-2 text-[9.5px] font-bold ${
+          className={`flex w-32 shrink-0 flex-col gap-1 border-e p-2 text-[9.5px] font-bold ${
             isCisco
               ? 'border-slate-800 bg-slate-950 text-slate-300'
               : 'border-slate-200 bg-slate-50 text-slate-700'
@@ -1470,11 +1586,12 @@ export function ShabanCloudOfficialScreen({
                   return (
                     <div
                       key={f.id}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-[10px] ${
+                      data-focus-target={f.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] ${
                         isCisco
                           ? 'border-slate-700 bg-slate-900 text-cyan-100'
                           : 'border-slate-200 bg-white text-slate-900 shadow-2xs'
-                      } ${getFocusRing(focused)}`}
+                      } ${getFocusRing(focused, isPressing)}`}
                     >
                       <span className="font-bold opacity-80 truncate">{f.label}</span>
                       <span className="font-mono font-extrabold truncate">
@@ -1494,7 +1611,7 @@ export function ShabanCloudOfficialScreen({
                 }`}
               >
                 <div
-                  className={`grid px-2.5 py-1 text-[9px] font-bold border-b ${
+                  className={`grid px-2.5 py-1.5 text-[9.5px] font-bold border-b ${
                     isCisco
                       ? 'border-slate-700 bg-slate-900 text-slate-300'
                       : 'border-slate-200 bg-slate-100 text-slate-700'
@@ -1512,9 +1629,10 @@ export function ShabanCloudOfficialScreen({
                 {step.tableRows.map((row) => (
                   <div
                     key={row.id}
-                    className={`grid px-2.5 py-1 text-[9.5px] font-semibold border-b last:border-b-0 ${
+                    data-focus-target={row.id}
+                    className={`grid px-2.5 py-1.5 text-[10px] font-semibold border-b last:border-b-0 ${
                       isCisco ? 'border-slate-800' : 'border-slate-100'
-                    } ${getFocusRing(step.focusTargetId === row.id)}`}
+                    } ${getFocusRing(step.focusTargetId === row.id, isPressing)}`}
                     style={{
                       gridTemplateColumns: `repeat(${step.tableHeaders!.length}, minmax(0, 1fr))`,
                     }}
@@ -1531,8 +1649,10 @@ export function ShabanCloudOfficialScreen({
 
             {step.terminalLines && (
               <div
-                className={`rounded-lg border border-slate-700 bg-black p-2 font-mono text-[9.5px] text-emerald-300 leading-relaxed ${getFocusRing(
-                  step.focusTargetId === 'term-line'
+                data-focus-target="term-line"
+                className={`rounded-lg border border-slate-700 bg-black p-2.5 font-mono text-[10px] text-emerald-300 leading-relaxed ${getFocusRing(
+                  step.focusTargetId === 'term-line',
+                  isPressing
                 )}`}
               >
                 {step.terminalLines.map((line, i) => (
@@ -1545,15 +1665,17 @@ export function ShabanCloudOfficialScreen({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-200/40 pt-1 text-[9px]">
+          <div className="flex items-center justify-between border-t border-slate-200/40 pt-1.5 text-[9.5px]">
             <span className="inline-flex items-center gap-1 opacity-70 font-mono">
-              <Activity className="h-2.5 w-2.5" />
+              <Activity className="h-3 w-3" />
               {live.routerIdentity} · {live.interfaces[0] || 'WAN1'}
             </span>
             {step.actionButtonText && (
               <div
-                className={`rounded-lg bg-emerald-600 px-3 py-1 text-[9.5px] font-extrabold text-white shadow ${getFocusRing(
-                  step.focusTargetId === 'btn-action'
+                data-focus-target="btn-action"
+                className={`rounded-lg bg-emerald-600 px-3.5 py-1 text-[10px] font-extrabold text-white shadow ${getFocusRing(
+                  step.focusTargetId === 'btn-action',
+                  isPressing
                 )}`}
               >
                 {step.actionButtonText}
