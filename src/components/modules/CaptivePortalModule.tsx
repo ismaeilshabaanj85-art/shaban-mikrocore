@@ -19,12 +19,34 @@ interface CaptivePortalModuleProps {
   readOnly?: boolean;
 }
 
+function escapeHtml(raw: string): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeHexColor(raw: string, fallback: string): string {
+  const trimmed = String(raw ?? '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(trimmed) ? trimmed : fallback;
+}
+
 function buildLoginHtml(cfg: CaptivePortalConfig): string {
   const loginMode = cfg.loginMode || 'user_pass';
+  const safeBg = sanitizeHexColor(cfg.bgColor, '#050A18');
+  const safePrimary = sanitizeHexColor(cfg.primaryColor, '#00E5FF');
+  const safeTitle = escapeHtml(cfg.networkTitle);
+  const safeSub = escapeHtml(cfg.subtitle);
+  const safePromo = escapeHtml(cfg.promoBanner);
+  const safePhone1 = escapeHtml(cfg.supportPhone1);
+  const safePhone2 = escapeHtml(cfg.supportPhone2);
+
   const plansHtml = cfg.plans
     .map(
       (p) =>
-        `<div class="plan"><strong>${p.name}</strong><span>${p.speed}</span><em>${p.price} / ${p.duration}</em></div>`
+        `<div class="plan"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.speed)}</span><em>${escapeHtml(p.price)} / ${escapeHtml(p.duration)}</em></div>`
     )
     .join('\n        ');
 
@@ -48,20 +70,24 @@ function buildLoginHtml(cfg: CaptivePortalConfig): string {
       <button type="submit">دخول للشبكة</button>
     </form>`;
 
+  const speedBtnHtml = cfg.showSpeedTestBtn
+    ? `\n    <a class="speed-btn" href="$(link-status)" rel="noopener">فحص السرعة المحلي</a>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${cfg.networkTitle} — Login</title>
+  <title>${safeTitle} — Login</title>
   <link rel="stylesheet" href="mikrocore-portal.css" />
 </head>
-<body style="background:${cfg.bgColor};--accent:${cfg.primaryColor};">
+<body style="background:${safeBg};--accent:${safePrimary};">
   <div class="card">
-    <h1>${cfg.networkTitle}</h1>
-    <p class="sub">${cfg.subtitle}</p>
-    ${cfg.promoBanner ? `<div class="promo">${cfg.promoBanner}</div>` : ''}
-${formHtml}
+    <h1>${safeTitle}</h1>
+    <p class="sub">${safeSub}</p>
+    ${safePromo ? `<div class="promo">${safePromo}</div>` : ''}
+${formHtml}${speedBtnHtml}
     $(if error)<p class="err">$(error)</p>$(endif)
     <div class="plans">
       <h3>الباقات المتوفرة</h3>
@@ -70,7 +96,7 @@ ${formHtml}
       </div>
     </div>
     <div class="footer">
-      <span>الدعم الفني: ${cfg.supportPhone1} · ${cfg.supportPhone2}</span>
+      <span>الدعم الفني: ${safePhone1} · ${safePhone2}</span>
     </div>
   </div>
 </body>
@@ -78,17 +104,20 @@ ${formHtml}
 }
 
 function buildStatusHtml(cfg: CaptivePortalConfig): string {
+  const safeBg = sanitizeHexColor(cfg.bgColor, '#050A18');
+  const safePrimary = sanitizeHexColor(cfg.primaryColor, '#00E5FF');
+  const safeTitle = escapeHtml(cfg.networkTitle);
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${cfg.networkTitle} — Status</title>
+  <title>${safeTitle} — Status</title>
   <link rel="stylesheet" href="mikrocore-portal.css" />
 </head>
-<body style="background:${cfg.bgColor};--accent:${cfg.primaryColor};">
+<body style="background:${safeBg};--accent:${safePrimary};">
   <div class="card">
-    <h1>أنت متصل الآن — ${cfg.networkTitle}</h1>
+    <h1>أنت متصل الآن — ${safeTitle}</h1>
     <p class="sub">المستخدم: $(username) · IP: $(ip)</p>
     <div class="plans">
       <div class="plan"><strong>المتبقي من الوقت</strong><span>$(session-time-left)</span></div>
@@ -103,20 +132,22 @@ function buildStatusHtml(cfg: CaptivePortalConfig): string {
 }
 
 function buildPortalCss(cfg: CaptivePortalConfig): string {
+  const safePrimary = sanitizeHexColor(cfg.primaryColor, '#00E5FF');
   return `*{box-sizing:border-box;font-family:system-ui,sans-serif}
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;color:#f8fafc}
-.card{width:100%;max-width:420px;background:rgba(15,23,42,0.92);border:1px solid ${cfg.primaryColor}44;border-radius:20px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,0.5)}
-h1{margin:0;font-size:22px;text-align:center;color:${cfg.primaryColor}}
+.card{width:100%;max-width:420px;background:rgba(15,23,42,0.92);border:1px solid ${safePrimary}44;border-radius:20px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,0.5)}
+h1{margin:0;font-size:22px;text-align:center;color:${safePrimary}}
 .sub{text-align:center;font-size:13px;color:#94a3b8;margin:6px 0 16px}
-.promo{background:${cfg.primaryColor}22;border:1px solid ${cfg.primaryColor}55;border-radius:12px;padding:10px;font-size:12px;text-align:center;margin-bottom:16px}
+.promo{background:${safePrimary}22;border:1px solid ${safePrimary}55;border-radius:12px;padding:10px;font-size:12px;text-align:center;margin-bottom:16px}
 label{display:block;font-size:12px;margin-bottom:6px;color:#cbd5e1}
 input{width:100%;padding:11px;border-radius:10px;border:1px solid #334155;background:#020617;color:#fff;margin-bottom:12px}
-button{width:100%;padding:12px;border:none;border-radius:12px;background:${cfg.primaryColor};color:#020617;font-weight:800;cursor:pointer}
+button{width:100%;padding:12px;border:none;border-radius:12px;background:${safePrimary};color:#020617;font-weight:800;cursor:pointer}
+.speed-btn{display:block;text-align:center;text-decoration:none;margin-top:10px;padding:9px;border-radius:12px;border:1px solid #334155;background:#020617;color:${safePrimary};font-size:12px;font-weight:700}
 .plans{margin-top:20px}.plans h3{font-size:13px;margin-bottom:8px;color:#cbd5e1}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .plan{background:#020617;border:1px solid #1e293b;border-radius:10px;padding:8px;text-align:center;font-size:11px}
 .plan strong,.plan span,.plan em{display:block;font-style:normal}
-.plan em{color:${cfg.primaryColor};margin-top:4px;font-weight:700}
+.plan em{color:${safePrimary};margin-top:4px;font-weight:700}
 .footer{margin-top:16px;text-align:center;font-size:11px;color:#64748b}
 .err{color:#fb7185;font-size:12px;text-align:center}`;
 }
@@ -144,7 +175,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExportAll = () => {
@@ -273,7 +304,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               <input
                 type="text"
                 value={portal.networkTitle}
-                onChange={(e) => onSavePortal({ ...portal, networkTitle: e.target.value })}
+                onChange={(e) => safeSavePortal({ ...portal, networkTitle: e.target.value })}
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white"
               />
             </div>
@@ -284,7 +315,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               <input
                 type="text"
                 value={portal.subtitle}
-                onChange={(e) => onSavePortal({ ...portal, subtitle: e.target.value })}
+                onChange={(e) => safeSavePortal({ ...portal, subtitle: e.target.value })}
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white"
               />
             </div>
@@ -296,13 +327,13 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                 <input
                   type="color"
                   value={portal.primaryColor}
-                  onChange={(e) => onSavePortal({ ...portal, primaryColor: e.target.value })}
+                  onChange={(e) => safeSavePortal({ ...portal, primaryColor: e.target.value })}
                   className="h-9 w-12 rounded-lg border border-slate-700 bg-transparent cursor-pointer"
                 />
                 <input
                   type="text"
                   value={portal.primaryColor}
-                  onChange={(e) => onSavePortal({ ...portal, primaryColor: e.target.value })}
+                  onChange={(e) => safeSavePortal({ ...portal, primaryColor: e.target.value })}
                   dir="ltr"
                   className="flex-1 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
                 />
@@ -316,13 +347,13 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
                 <input
                   type="color"
                   value={portal.bgColor}
-                  onChange={(e) => onSavePortal({ ...portal, bgColor: e.target.value })}
+                  onChange={(e) => safeSavePortal({ ...portal, bgColor: e.target.value })}
                   className="h-9 w-12 rounded-lg border border-slate-700 bg-transparent cursor-pointer"
                 />
                 <input
                   type="text"
                   value={portal.bgColor}
-                  onChange={(e) => onSavePortal({ ...portal, bgColor: e.target.value })}
+                  onChange={(e) => safeSavePortal({ ...portal, bgColor: e.target.value })}
                   dir="ltr"
                   className="flex-1 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
                 />
@@ -337,7 +368,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
             <input
               type="text"
               value={portal.promoBanner}
-              onChange={(e) => onSavePortal({ ...portal, promoBanner: e.target.value })}
+              onChange={(e) => safeSavePortal({ ...portal, promoBanner: e.target.value })}
               className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white"
             />
           </div>
@@ -350,7 +381,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               <input
                 type="text"
                 value={portal.supportPhone1}
-                onChange={(e) => onSavePortal({ ...portal, supportPhone1: e.target.value })}
+                onChange={(e) => safeSavePortal({ ...portal, supportPhone1: e.target.value })}
                 dir="ltr"
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
               />
@@ -362,7 +393,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
               <input
                 type="text"
                 value={portal.supportPhone2}
-                onChange={(e) => onSavePortal({ ...portal, supportPhone2: e.target.value })}
+                onChange={(e) => safeSavePortal({ ...portal, supportPhone2: e.target.value })}
                 dir="ltr"
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white"
               />
@@ -373,7 +404,7 @@ export const CaptivePortalModule: React.FC<CaptivePortalModuleProps> = ({
             <input
               type="checkbox"
               checked={portal.showSpeedTestBtn}
-              onChange={(e) => onSavePortal({ ...portal, showSpeedTestBtn: e.target.checked })}
+              onChange={(e) => safeSavePortal({ ...portal, showSpeedTestBtn: e.target.checked })}
               className="accent-cyan-400"
             />
             <span>

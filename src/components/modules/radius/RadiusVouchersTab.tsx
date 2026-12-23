@@ -104,7 +104,9 @@ export const RadiusVouchersTab: React.FC<RadiusVouchersTabProps> = ({
     if (readOnly || !selectedPlan) return;
 
     const assignedReseller =
-      paymentType === 'debt' ? resellers.find((r) => r.id === resellerId) : undefined;
+      paymentType === 'debt'
+        ? resellers.find((r) => r.id === resellerId) || resellers[0]
+        : undefined;
 
     const existingCodes = new Set(vouchers.map((v) => v.code));
     const generated = generateRadiusVoucherBatch({

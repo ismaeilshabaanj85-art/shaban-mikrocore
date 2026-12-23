@@ -30,9 +30,23 @@ export const RadiusReportsTab: React.FC<RadiusReportsTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [period, setPeriod] = useState<'daily' | 'monthly'>('daily');
 
+  const periodVouchers = useMemo(() => {
+    const now = Date.now();
+    const todayYmd = new Date(now).toISOString().slice(0, 10);
+    const thirtyDaysAgoMs = now - 30 * 86_400_000;
+    return vouchers.filter((v) => {
+      if (!v.createdAt) return period === 'monthly';
+      if (period === 'daily') {
+        return v.createdAt.slice(0, 10) === todayYmd;
+      }
+      const createdMs = Date.parse(v.createdAt);
+      return Number.isNaN(createdMs) ? true : createdMs >= thirtyDaysAgoMs;
+    });
+  }, [vouchers, period]);
+
   const kpis = useMemo(
-    () => computeRadiusKpis({ vouchers, subscribers, sessions }),
-    [vouchers, subscribers, sessions]
+    () => computeRadiusKpis({ vouchers: periodVouchers, subscribers, sessions }),
+    [periodVouchers, subscribers, sessions]
   );
 
   const filteredSessions = useMemo(() => {
@@ -56,11 +70,21 @@ export const RadiusReportsTab: React.FC<RadiusReportsTabProps> = ({
   const currencies: CurrencyCode[] = ['USD', 'SYP', 'TRY'];
 
   const handleExportCsv = () => {
+    const csvCell = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const header = 'Username,Service,IP,MAC,Status,RX_Bytes,TX_Bytes,Duration_Sec,StartTime\n';
     const rows = filteredSessions
-      .map(
-        (s) =>
-          `${s.username},${s.service},${s.ipAddress},${s.macAddress},${s.status},${s.rxBytes},${s.txBytes},${s.durationSeconds},${s.startTime}`
+      .map((s) =>
+        [
+          csvCell(s.username),
+          csvCell(s.service),
+          csvCell(s.ipAddress),
+          csvCell(s.macAddress),
+          csvCell(s.status),
+          s.rxBytes,
+          s.txBytes,
+          s.durationSeconds,
+          csvCell(s.startTime),
+        ].join(',')
       )
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8' });
@@ -71,7 +95,7 @@ export const RadiusReportsTab: React.FC<RadiusReportsTabProps> = ({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -209,40 +233,50 @@ export const RadiusReportsTab: React.FC<RadiusReportsTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {filteredSessions.map((s) => (
-                <tr key={s.id} className="hover:bg-indigo-500/5">
-                  <td className="px-4 py-2.5 font-mono font-bold text-cyan-300" dir="ltr">
-                    {s.username}
-                  </td>
-                  <td className="px-4 py-2.5 uppercase font-mono text-[11px] text-indigo-300">
-                    {s.service}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-[11px] text-slate-300" dir="ltr">
-                    {s.ipAddress} · {s.macAddress}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-emerald-300 tabular-nums" dir="ltr">
-                    ↓ {formatGb(s.rxBytes)} / ↑ {formatGb(s.txBytes)}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-slate-300 tabular-nums" dir="ltr">
-                    {Math.round(s.durationSeconds / 60)}m
-                  </td>
-                  <td className="px-4 py-2.5 text-end">
-                    <span
-                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
-                        s.status === 'online'
-                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                          : 'border-slate-700 bg-slate-900 text-slate-400'
-                      }`}
-                    >
-                      {s.status === 'online'
-                        ? lang === 'ar'
-                          ? 'نشط 🟢'
-                          : 'Online 🟢'
-                        : s.terminateCause || (lang === 'ar' ? 'مغلق' : 'Closed')}
-                    </span>
+              {filteredSessions.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">
+                    {lang === 'ar'
+                      ? 'لا توجد جلسات مطابقة للبحث أو الفلتر الحالي.'
+                      : 'No sessions match the current search or filter.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredSessions.map((s) => (
+                  <tr key={s.id} className="hover:bg-indigo-500/5">
+                    <td className="px-4 py-2.5 font-mono font-bold text-cyan-300" dir="ltr">
+                      {s.username}
+                    </td>
+                    <td className="px-4 py-2.5 uppercase font-mono text-[11px] text-indigo-300">
+                      {s.service}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-300" dir="ltr">
+                      {s.ipAddress} · {s.macAddress}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-emerald-300 tabular-nums" dir="ltr">
+                      ↓ {formatGb(s.rxBytes)} / ↑ {formatGb(s.txBytes)}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-300 tabular-nums" dir="ltr">
+                      {Math.round(s.durationSeconds / 60)}m
+                    </td>
+                    <td className="px-4 py-2.5 text-end">
+                      <span
+                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                          s.status === 'online'
+                            ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                            : 'border-slate-700 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {s.status === 'online'
+                          ? lang === 'ar'
+                            ? 'نشط 🟢'
+                            : 'Online 🟢'
+                          : s.terminateCause || (lang === 'ar' ? 'مغلق' : 'Closed')}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

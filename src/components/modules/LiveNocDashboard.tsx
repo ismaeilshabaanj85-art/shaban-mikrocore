@@ -641,12 +641,16 @@ export const LiveNocDashboard: React.FC<LiveNocDashboardProps> = ({
   const chartPaths = useMemo(() => {
     const w = 640;
     const h = 160;
-    const maxVal = Math.max(50, ...telemetry.history.map((p) => p.rx));
+    const safeVal = (val: number) => (Number.isFinite(val) && val > 0 ? val : 0);
+    const maxVal = Math.max(
+      50,
+      ...telemetry.history.map((p) => Math.max(safeVal(p.rx), safeVal(p.tx)))
+    );
     const toPts = (key: 'rx' | 'tx') =>
       telemetry.history
         .map((p, i) => {
           const x = (i / Math.max(1, telemetry.history.length - 1)) * w;
-          const y = h - (p[key] / maxVal) * (h - 20) - 10;
+          const y = h - (safeVal(p[key]) / maxVal) * (h - 20) - 10;
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         })
         .join(' ');

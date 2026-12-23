@@ -1941,7 +1941,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 min={1}
                 max={5000}
                 value={qgGb}
-                onChange={(e) => setQgGb(Number(e.target.value) || 5)}
+                onChange={(e) => setQgGb(Math.max(1, Number(e.target.value) || 5))}
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-cyan-300 tabular-nums"
               />
             </div>
@@ -2179,7 +2179,9 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                 min={1024}
                 max={65535}
                 value={maintPort}
-                onChange={(e) => setMaintPort(Number(e.target.value) || 8080)}
+                onChange={(e) =>
+                  setMaintPort(Math.max(1024, Math.min(65535, Number(e.target.value) || 8080)))
+                }
                 className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-amber-300 tabular-nums"
               />
             </div>
@@ -2257,9 +2259,19 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
   const budgetPct = Math.min(100, (totalGb / Math.max(1, dailyBudgetGb)) * 100);
 
   const handleExportDailyCsv = () => {
+    const csvCell = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const csv = [
       'Date,Router,Download_GB,Upload_GB,Total_GB,Peak_RX_Mbps,Peak_TX_Mbps,Daily_Budget_GB',
-      `${dailyTraffic.dateYmd},${activeRouter.name},${downGb.toFixed(2)},${upGb.toFixed(2)},${totalGb.toFixed(2)},${peakRx.toFixed(1)},${peakTx.toFixed(1)},${dailyBudgetGb}`,
+      [
+        csvCell(dailyTraffic.dateYmd),
+        csvCell(activeRouter.name),
+        downGb.toFixed(2),
+        upGb.toFixed(2),
+        totalGb.toFixed(2),
+        peakRx.toFixed(1),
+        peakTx.toFixed(1),
+        dailyBudgetGb,
+      ].join(','),
     ].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -2269,7 +2281,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

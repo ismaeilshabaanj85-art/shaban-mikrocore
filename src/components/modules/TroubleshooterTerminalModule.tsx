@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -46,6 +46,16 @@ export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModule
   const [rollbackSec, setRollbackSec] = useState(60);
   const [pushing, setPushing] = useState(false);
   const [execLog, setExecLog] = useState<string>('');
+  const rollbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rollbackTimerRef.current) {
+        clearInterval(rollbackTimerRef.current);
+        rollbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const scenario =
     DIAGNOSTIC_SCENARIOS.find((s) => s.id === selectedId) || DIAGNOSTIC_SCENARIOS[0];
@@ -81,10 +91,16 @@ export const TroubleshooterTerminalModule: React.FC<TroubleshooterTerminalModule
     setRollbackSec(60);
     setPushing(true);
 
-    const timer = setInterval(() => {
+    if (rollbackTimerRef.current) {
+      clearInterval(rollbackTimerRef.current);
+    }
+    rollbackTimerRef.current = setInterval(() => {
       setRollbackSec((prev) => {
         if (prev <= 1) {
-          clearInterval(timer);
+          if (rollbackTimerRef.current) {
+            clearInterval(rollbackTimerRef.current);
+            rollbackTimerRef.current = null;
+          }
           return 0;
         }
         return prev - 1;

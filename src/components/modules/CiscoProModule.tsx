@@ -331,7 +331,10 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                       value={v.id}
                       onChange={(e) => {
                         const next = [...config.vlans];
-                        next[idx] = { ...v, id: Number(e.target.value) };
+                        next[idx] = {
+                          ...v,
+                          id: Math.max(1, Math.min(4094, Number(e.target.value) || 1)),
+                        };
                         setConfig({ ...config, vlans: next });
                       }}
                       className="rounded-lg border border-slate-700 bg-[#050A18]/85 px-3 py-1.5 font-mono text-xs text-cyan-300 tabular-nums"
@@ -399,7 +402,12 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                   <input
                     type="number"
                     value={config.accessVlanId}
-                    onChange={(e) => setConfig({ ...config, accessVlanId: Number(e.target.value) })}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        accessVlanId: Math.max(1, Math.min(4094, Number(e.target.value) || 1)),
+                      })
+                    }
                     className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white tabular-nums"
                   />
                 </div>
@@ -418,7 +426,12 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                   <input
                     type="number"
                     value={config.nativeVlanId}
-                    onChange={(e) => setConfig({ ...config, nativeVlanId: Number(e.target.value) })}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        nativeVlanId: Math.max(1, Math.min(4094, Number(e.target.value) || 1)),
+                      })
+                    }
                     className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white tabular-nums"
                   />
                 </div>
@@ -861,8 +874,15 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                     <label className="mb-1 block text-[11px] text-slate-400">Local ASN</label>
                     <input
                       type="number"
+                      min={1}
+                      max={4294967295}
                       value={config.bgpAsn ?? 65010}
-                      onChange={(e) => setConfig({ ...config, bgpAsn: Number(e.target.value) })}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          bgpAsn: Math.max(1, Math.min(4294967295, Number(e.target.value) || 65010)),
+                        })
+                      }
                       className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-300 tabular-nums"
                     />
                   </div>
@@ -880,8 +900,15 @@ export const CiscoProModule: React.FC<CiscoProModuleProps> = ({
                     <label className="mb-1 block text-[11px] text-slate-400">Remote ASN</label>
                     <input
                       type="number"
+                      min={1}
+                      max={4294967295}
                       value={config.bgpRemoteAsn ?? 65001}
-                      onChange={(e) => setConfig({ ...config, bgpRemoteAsn: Number(e.target.value) })}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          bgpRemoteAsn: Math.max(1, Math.min(4294967295, Number(e.target.value) || 65001)),
+                        })
+                      }
                       className="w-full rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-white tabular-nums"
                     />
                   </div>

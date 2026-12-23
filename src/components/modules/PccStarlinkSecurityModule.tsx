@@ -176,7 +176,7 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -457,8 +457,11 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 <label className="mb-1 block text-xs text-slate-300">Down Bandwidth (Mbps)</label>
                 <input
                   type="number"
+                  min={1}
                   value={starlink.totalDownMbps}
-                  onChange={(e) => setStarlink({ ...starlink, totalDownMbps: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setStarlink({ ...starlink, totalDownMbps: Math.max(1, Number(e.target.value) || 1) })
+                  }
                   className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white tabular-nums"
                 />
               </div>
@@ -466,8 +469,11 @@ export const PccStarlinkSecurityModule: React.FC<PccStarlinkSecurityModuleProps>
                 <label className="mb-1 block text-xs text-slate-300">Up Bandwidth (Mbps)</label>
                 <input
                   type="number"
+                  min={1}
                   value={starlink.totalUpMbps}
-                  onChange={(e) => setStarlink({ ...starlink, totalUpMbps: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setStarlink({ ...starlink, totalUpMbps: Math.max(1, Number(e.target.value) || 1) })
+                  }
                   className="w-full rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-white tabular-nums"
                 />
               </div>
