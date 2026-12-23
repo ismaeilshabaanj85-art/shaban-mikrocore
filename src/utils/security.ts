@@ -1,5 +1,5 @@
 export const MAX_LOGIN_ATTEMPTS = 5;
-export const LOCKOUT_DURATION_MS = 60_000;
+export const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes
 
 export const ADMIN_MAX_LOGIN_ATTEMPTS = 3;
 export const ADMIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes

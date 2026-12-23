@@ -383,7 +383,8 @@ export function getModuleRbacGroup(
     moduleId === 'vault' ||
     moduleId === 'guide' ||
     moduleId === 'connection' ||
-    moduleId === 'ai_assistant'
+    moduleId === 'ai_assistant' ||
+    moduleId === 'video_library'
   ) {
     return 'public';
   }

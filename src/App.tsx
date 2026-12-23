@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Lock, ShieldAlert } from 'lucide-react';
+import { Film, Lock, ShieldAlert } from 'lucide-react';
 import {
   AppMode,
   AppTheme,
@@ -105,6 +105,9 @@ import {
 } from './components/modules/UnifiedConnectivityModule';
 import { PermissionsLockModule } from './components/modules/PermissionsLockModule';
 import { AcademyAndAiModule } from './components/modules/AcademyAndAiModule';
+import { VideoTutorialsLibraryModule } from './components/modules/VideoTutorialsLibraryModule';
+import { SilentVideoModal, VideoPlayerLiveContext } from './components/SilentVideoPlayer';
+import { getTutorialById, getTutorialIdForView } from './engine/videoTutorialsEngine';
 import {
   canAccessPermissionsPanel,
   getFirstAuthorizedModule,
@@ -252,6 +255,10 @@ export default function App() {
   const userForcedSandboxRef = useRef(false);
   const wasConnectedRef = useRef(false);
   const lastAlertKeysRef = useRef<string>('');
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const [videoLibraryInitialId, setVideoLibraryInitialId] = useState<string | undefined>(
+    undefined
+  );
 
   // Tenant-isolated state (Part 1)
   const [routers, setRouters] = useState<RouterProfile[]>(() =>
@@ -1065,6 +1072,64 @@ export default function App() {
               </div>
             )}
 
+            {moduleAuthorized && activeModule !== 'video_library' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
+                <div className="flex items-center gap-2 min-w-0 text-xs font-bold text-slate-700">
+                  <Film className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'ar'
+                      ? `شرح هذه الميزة: ${
+                          getTutorialById(
+                            getTutorialIdForView(activeModule, {
+                              mikrotikTab:
+                                activeModule === 'mikrotik_workspace'
+                                  ? mikrotikTab
+                                  : mikrotikRoute.subTab,
+                              ftthTab,
+                              connectivityTab,
+                              nocTab,
+                              ciscoTab,
+                              multiVendorTab,
+                            })
+                          ).titleAr
+                        }`
+                      : 'Interactive Silent HD Tutorial for this view'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setVideoModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <span>🎬 فيديو الشرح</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoLibraryInitialId(
+                        getTutorialIdForView(activeModule, {
+                          mikrotikTab:
+                            activeModule === 'mikrotik_workspace'
+                              ? mikrotikTab
+                              : mikrotikRoute.subTab,
+                          ftthTab,
+                          connectivityTab,
+                          nocTab,
+                          ciscoTab,
+                          multiVendorTab,
+                        })
+                      );
+                      setActiveModule('video_library');
+                    }}
+                    className="hidden sm:inline-flex items-center rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 cursor-pointer whitespace-nowrap"
+                  >
+                    {lang === 'ar' ? 'المكتبة الكاملة' : 'All Videos'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {moduleAuthorized && (activeModule === 'noc' || activeModule === 'topology') && (
               <LiveNocDashboard
                 lang={lang}
@@ -1430,6 +1495,31 @@ export default function App() {
                   }
                 />
               )}
+
+            {moduleAuthorized && activeModule === 'video_library' && (
+              <VideoTutorialsLibraryModule
+                user={user}
+                initialTutorialId={videoLibraryInitialId}
+                liveContext={
+                  {
+                    routerIdentity: activeRouter.name || 'MikroTik',
+                    routerModel: liveTelemetry?.board || activeRouter.model || 'RB4011iGS+',
+                    routerVersion: liveTelemetry?.version || activeRouter.osVersion || '7.15',
+                    interfaces:
+                      liveTelemetry?.interfaces && liveTelemetry.interfaces.length > 0
+                        ? liveTelemetry.interfaces.map((i) => i.name)
+                        : ['ether1-WAN1', 'ether2-WAN2', 'ether3-Tower', 'bridge-LAN'],
+                    serverIp: '204.152.220.44',
+                    vpnConnected: Boolean(mode === 'live' && liveTelemetry),
+                    uptime: liveTelemetry?.uptime || '14d 06:22:18',
+                    rxMbps: liveTelemetry ? Math.round((liveTelemetry.rxBps || 0) / 1_000_000) : 248,
+                    txMbps: liveTelemetry ? Math.round((liveTelemetry.txBps || 0) / 1_000_000) : 62,
+                    hotspotCount: liveTelemetry?.hotspot ?? 142,
+                    pppCount: liveTelemetry?.ppp ?? 42,
+                  } satisfies VideoPlayerLiveContext
+                }
+              />
+            )}
           </div>
         </main>
       </div>
@@ -1469,6 +1559,54 @@ export default function App() {
         onTestInSandbox={handleTestInSandbox}
       />
       <OfflineIndicator lang={lang} />
+      <SilentVideoModal
+        open={videoModalOpen}
+        tutorial={getTutorialById(
+          getTutorialIdForView(activeModule, {
+            mikrotikTab:
+              activeModule === 'mikrotik_workspace' ? mikrotikTab : mikrotikRoute.subTab,
+            ftthTab,
+            connectivityTab,
+            nocTab,
+            ciscoTab,
+            multiVendorTab,
+          })
+        )}
+        liveContext={
+          {
+            routerIdentity: activeRouter.name || 'MikroTik',
+            routerModel: liveTelemetry?.board || activeRouter.model || 'RB4011iGS+',
+            routerVersion: liveTelemetry?.version || activeRouter.osVersion || '7.15',
+            interfaces:
+              liveTelemetry?.interfaces && liveTelemetry.interfaces.length > 0
+                ? liveTelemetry.interfaces.map((i) => i.name)
+                : ['ether1-WAN1', 'ether2-WAN2', 'ether3-Tower', 'bridge-LAN'],
+            serverIp: '204.152.220.44',
+            vpnConnected: Boolean(mode === 'live' && liveTelemetry),
+            uptime: liveTelemetry?.uptime || '14d 06:22:18',
+            rxMbps: liveTelemetry ? Math.round((liveTelemetry.rxBps || 0) / 1_000_000) : 248,
+            txMbps: liveTelemetry ? Math.round((liveTelemetry.txBps || 0) / 1_000_000) : 62,
+            hotspotCount: liveTelemetry?.hotspot ?? 142,
+            pppCount: liveTelemetry?.ppp ?? 42,
+          } satisfies VideoPlayerLiveContext
+        }
+        onClose={() => setVideoModalOpen(false)}
+        onOpenLibrary={() => {
+          setVideoLibraryInitialId(
+            getTutorialIdForView(activeModule, {
+              mikrotikTab:
+                activeModule === 'mikrotik_workspace' ? mikrotikTab : mikrotikRoute.subTab,
+              ftthTab,
+              connectivityTab,
+              nocTab,
+              ciscoTab,
+              multiVendorTab,
+            })
+          );
+          setVideoModalOpen(false);
+          setActiveModule('video_library');
+        }}
+      />
     </div>
   );
 }

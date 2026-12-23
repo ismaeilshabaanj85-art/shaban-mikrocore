@@ -69,7 +69,7 @@ test('sanitizeCliToken strips shell/RouterOS injection characters', () => {
   assert.equal(sanitizeCliToken('   ', 'fallback'), 'fallback');
 });
 
-test('customer brute-force protection locks login for 60s after 5 failed attempts', () => {
+test('customer brute-force protection locks login for 5m after 5 failed attempts', () => {
   let state = { failedAttempts: 0, lockedUntil: null as number | null };
   const t0 = 1_000_000;
   for (let i = 0; i < 4; i++) {
@@ -78,9 +78,9 @@ test('customer brute-force protection locks login for 60s after 5 failed attempt
   }
   state = evaluateLoginFailure(state, t0);
   assert.equal(state.failedAttempts, 5);
-  assert.equal(state.lockedUntil, t0 + 60_000);
-  assert.equal(getRemainingLockoutSeconds(state, t0 + 15_000), 45);
-  assert.equal(getRemainingLockoutSeconds(state, t0 + 61_000), 0);
+  assert.equal(state.lockedUntil, t0 + 5 * 60 * 1000);
+  assert.equal(getRemainingLockoutSeconds(state, t0 + 15_000), 285);
+  assert.equal(getRemainingLockoutSeconds(state, t0 + 5 * 60 * 1000 + 1_000), 0);
 });
 
 test('admin brute-force protection locks for 15 minutes after 3 failed attempts and logs timestamps', () => {

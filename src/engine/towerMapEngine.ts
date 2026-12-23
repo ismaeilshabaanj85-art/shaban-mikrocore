@@ -1,4 +1,4 @@
-export type MapTileLayerId = 'hybrid' | 'satellite' | 'streets';
+export type MapTileLayerId = 'hybrid' | 'satellite' | 'esri_satellite' | 'streets';
 
 export type SectorBeamwidthDeg = 60 | 90 | 120 | 360;
 
@@ -110,8 +110,8 @@ export const SYRIA_QUICK_PLACES: SyriaPlaceResult[] = [
   { id: 'latakia', labelAr: 'اللاذقية', labelEn: 'Latakia', lat: 35.5317, lng: 35.7901, zoom: 13, source: 'preset' },
   { id: 'tartus', labelAr: 'طرطوس', labelEn: 'Tartus', lat: 34.8959, lng: 35.8867, zoom: 13, source: 'preset' },
   { id: 'idlib', labelAr: 'إدلب', labelEn: 'Idlib', lat: 35.9306, lng: 36.6339, zoom: 13, source: 'preset' },
-  { id: 'jisr_al_shughur', labelAr: 'جسر الشغور', labelEn: 'Jisr al-Shughur', lat: 35.8125, lng: 36.3175, zoom: 14, source: 'preset' },
-  { id: 'al_hamidiyah', labelAr: 'الحميدية', labelEn: 'Al-Hamidiyah', lat: 34.7119, lng: 35.9444, zoom: 15, source: 'preset' },
+  { id: 'jisr_al_shughur', labelAr: 'جسر الشغور', labelEn: 'Jisr al-Shughur', lat: 35.8142, lng: 36.3198, zoom: 14, source: 'preset' },
+  { id: 'al_hamidiyah', labelAr: 'الحميدية', labelEn: 'Al-Hamidiyah', lat: 35.8333, lng: 36.3333, zoom: 15, source: 'preset' },
   { id: 'daraa', labelAr: 'درعا', labelEn: 'Daraa', lat: 32.6189, lng: 36.1021, zoom: 13, source: 'preset' },
   { id: 'suwayda', labelAr: 'السويداء', labelEn: 'Suwayda', lat: 32.7089, lng: 36.5695, zoom: 13, source: 'preset' },
   { id: 'deir_ez_zor', labelAr: 'دير الزور', labelEn: 'Deir ez-Zor', lat: 35.3359, lng: 40.1408, zoom: 13, source: 'preset' },
@@ -212,6 +212,13 @@ export const GOOGLE_TILE_LAYERS: Record<
     labelEn: 'Google Satellite',
     url: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
     attribution: '© Google Maps Satellite',
+  },
+  esri_satellite: {
+    id: 'esri_satellite',
+    labelAr: 'قمر صناعي Esri HD',
+    labelEn: 'Esri HD Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: '© Esri World Imagery',
   },
   streets: {
     id: 'streets',

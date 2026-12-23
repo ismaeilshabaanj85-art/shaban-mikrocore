@@ -73,7 +73,8 @@ export type ModuleId =
   | 'mikrotik_workspace'
   | 'tower_map'
   | 'rbac_center'
-  | 'ai_assistant';
+  | 'ai_assistant'
+  | 'video_library';
 
 export interface SubscriptionSettings {
   monthlyPriceUsd: number;
