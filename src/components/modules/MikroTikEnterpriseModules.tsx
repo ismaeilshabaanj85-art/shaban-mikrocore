@@ -1454,7 +1454,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
                     : 'VPS WireGuard Server PublicKey (from wg show)'
                 }
                 dir="ltr"
-                className="flex-1 min-w-[210px] rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-200 placeholder-slate-500"
+                className="flex-1 min-w-[210px] rounded-xl border border-slate-700 bg-[#050A18] px-3 py-2 font-mono text-xs text-cyan-200 placeholder-slate-400"
               />
               <button
                 type="submit"
@@ -1567,7 +1567,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
               value={newBookmarkLabel}
               onChange={(e) => setNewBookmarkLabel(e.target.value)}
               placeholder={lang === 'ar' ? 'اسم الجهاز (مثال: طبق الشمال)' : 'Device Label (e.g. North Dish)'}
-              className="flex-1 min-w-[150px] rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white placeholder-slate-500"
+              className="flex-1 min-w-[150px] rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 text-xs text-white placeholder-slate-400"
             />
             <input
               type="text"
@@ -1575,7 +1575,7 @@ export const MikroTikEnterpriseModules: React.FC<MikroTikEnterpriseModulesProps>
               onChange={(e) => setNewBookmarkIp(e.target.value)}
               placeholder="192.168.1.25"
               dir="ltr"
-              className="w-40 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-cyan-300 placeholder-slate-500"
+              className="w-40 rounded-xl border border-slate-700 bg-[#050A18]/85 px-3 py-2 font-mono text-xs text-cyan-300 placeholder-slate-400"
             />
             <button
               type="submit"

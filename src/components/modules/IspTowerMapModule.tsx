@@ -127,10 +127,10 @@ const LosProfileChart: React.FC<{ result: TowerFeasibilityResult; lang: Language
     .join(' ');
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700">
+    <div className="rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/75 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
         <span className="inline-flex items-center gap-1.5">
-          <Mountain className="h-3.5 w-3.5 text-sky-600" />
+          <Mountain className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
           <span>
             {isAr ? 'مخطط التضاريس وخط الرؤية (LOS / Fresnel)' : 'Terrain & Line-of-Sight Profile'}
           </span>
@@ -138,8 +138,8 @@ const LosProfileChart: React.FC<{ result: TowerFeasibilityResult; lang: Language
         <span
           className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
             result.los.source === 'open_elevation'
-              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-              : 'bg-amber-100 text-amber-800 border border-amber-200'
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-500/40'
+              : 'bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-500/40'
           }`}
         >
           {result.los.source === 'open_elevation'
@@ -154,7 +154,7 @@ const LosProfileChart: React.FC<{ result: TowerFeasibilityResult; lang: Language
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-36 rounded-lg border border-slate-200 bg-white"
+        className="w-full h-36 rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
         role="img"
         aria-label={isAr ? 'مخطط الرؤية المباشرة والتضاريس' : 'Line of sight terrain profile'}
       >
@@ -168,7 +168,7 @@ const LosProfileChart: React.FC<{ result: TowerFeasibilityResult; lang: Language
               y1={y}
               x2={padX + innerW}
               y2={y}
-              stroke="#e2e8f0"
+              className="stroke-slate-200 dark:stroke-slate-700"
               strokeDasharray="3 4"
             />
           );
@@ -762,16 +762,16 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
       <div className="noc-glass rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-sky-300 bg-sky-50 text-sky-700 shrink-0">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300 shrink-0">
               <Satellite className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 {isAr
                   ? 'خريطة الأبراج وتخطيط الروابط (Google Hybrid & Satellite) 🛰️'
                   : 'ISP Tower Map & Link Planner (Google Satellite & Hybrid) 🛰️'}
               </h3>
-              <p className="mt-0.5 text-xs text-slate-600">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                 {isAr
                   ? 'اضغط على الخريطة أو الصق موقع زبون لفحص المسافة، اتجاه الصحن، زاوية السيكتور، وعوائق التضاريس تلقائياً.'
                   : 'Pin or import a customer location to evaluate range, sector angle, recommended dish, and real terrain Line-of-Sight.'}
@@ -780,7 +780,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
           </div>
 
           {/* Instant Layer Switcher */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 p-1">
             {(['hybrid', 'satellite', 'esri_satellite', 'streets'] as MapTileLayerId[]).map((layerId) => {
               const meta = GOOGLE_TILE_LAYERS[layerId];
               const active = activeLayer === layerId;
@@ -793,7 +793,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-sky-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-white'
+                      : 'text-slate-700 hover:bg-white dark:text-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   {isAr ? meta.labelAr : meta.labelEn}
@@ -804,7 +804,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         </div>
 
         {/* Instant Syria Governorates, Cities & Towns Search Bar */}
-        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/80 dark:border-slate-700 dark:bg-slate-800/65 p-3">
           <div className="relative">
             <form onSubmit={(e) => void handleSearchSyria(e)} className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
@@ -825,7 +825,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       ? 'ابحث عن محافظة، مدينة، قرية أو حي في سوريا... (أو الصق إحداثيات)'
                       : 'Search Syrian governorate, city, town, or neighborhood...'
                   }
-                  className="w-full rounded-xl border border-slate-300 bg-white ps-9 pe-8 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-sky-500"
+                  className="w-full rounded-xl border border-slate-300 bg-white ps-9 pe-8 py-2 text-xs font-semibold text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-400 outline-none focus:border-sky-500"
                 />
                 {placeQuery && (
                   <button
@@ -835,7 +835,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       setPlaceResults([]);
                       setPlaceDropdownOpen(false);
                     }}
-                    className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                     aria-label={isAr ? 'مسح البحث' : 'Clear search'}
                   >
                     <X className="h-3.5 w-3.5" />
@@ -861,9 +861,9 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
             {placeDropdownOpen && placeResults.length > 0 && (
               <div
                 data-testid="syria-place-search-results"
-                className="mt-1.5 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden divide-y divide-slate-100 max-h-56 overflow-y-auto z-20 relative"
+                className="mt-1.5 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 shadow-lg overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto z-20 relative"
               >
-                <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500">
+                <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-950 text-[10px] font-bold text-slate-500 dark:text-slate-400">
                   <span>
                     {placeSearchSource === 'nominatim'
                       ? isAr
@@ -876,7 +876,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => setPlaceDropdownOpen(false)}
-                    className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                    className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -886,15 +886,15 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                     key={place.id}
                     type="button"
                     onClick={() => handleJumpToPlace(place, 17)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-start text-xs hover:bg-sky-50 transition cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-start text-xs hover:bg-sky-50 dark:hover:bg-slate-800 transition cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2 min-w-0">
-                      <MapPin className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                      <span className="truncate font-bold text-slate-800">
+                      <MapPin className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span className="truncate font-bold text-slate-800 dark:text-slate-100">
                         {isAr ? place.labelAr : place.labelEn}
                       </span>
                     </span>
-                    <span className="font-mono text-[10px] text-slate-500 shrink-0" dir="ltr">
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0" dir="ltr">
                       {place.lat.toFixed(4)}, {place.lng.toFixed(4)}
                     </span>
                   </button>
@@ -905,7 +905,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
 
           {/* 1-Click Offline Quick-Jump Chips for Syrian Governorates & Key Towns */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            <span className="text-[10px] font-extrabold text-slate-500 whitespace-nowrap shrink-0 pe-1">
+            <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pe-1">
               {isAr ? 'انتقال سريع:' : 'Quick Jump:'}
             </span>
             {SYRIA_QUICK_PLACES.map((place) => {
@@ -919,7 +919,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition active:scale-[0.98] cursor-pointer ${
                     isSelected
                       ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-400 dark:hover:bg-slate-800 dark:hover:text-sky-300'
                   }`}
                 >
                   {isAr ? place.labelAr : place.labelEn}
@@ -967,22 +967,22 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
             type="button"
             data-testid="btn-share-location"
             onClick={() => void handleCopyShareLink()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition active:scale-[0.98] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 transition active:scale-[0.98] cursor-pointer"
           >
-            {copiedShare ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedShare ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             <span>{isAr ? 'نسخ رابط الموقع للمشاركة 📤' : 'Copy Share Link 📤'}</span>
           </button>
 
           {!readOnly && (
             <>
-              <div className="h-5 w-px bg-slate-300 mx-0.5 hidden sm:block" />
+              <div className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-0.5 hidden sm:block" />
               <button
                 type="button"
                 onClick={() => setPinMode(pinMode === 'customer' ? 'tower' : 'customer')}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition active:scale-[0.98] cursor-pointer ${
                   pinMode === 'tower'
-                    ? 'border-amber-400 bg-amber-100 text-amber-900'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-amber-400 bg-amber-100 text-amber-900 dark:border-amber-500/50 dark:bg-amber-950/60 dark:text-amber-200'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 <Radio className="h-3.5 w-3.5" />
@@ -1005,7 +1005,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   setLinkToId(towers[1]?.id ?? '');
                   setShowLinkForm((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
               >
                 <Link2 className="h-3.5 w-3.5" />
                 <span>{isAr ? 'ربط PtP بين برجين' : 'Add PtP Link'}</span>
@@ -1018,8 +1018,8 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
           <div
             className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
               statusNotice.ok
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-rose-200 bg-rose-50 text-rose-800'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200'
+                : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200'
             }`}
           >
             <span>{statusNotice.text}</span>
@@ -1032,12 +1032,12 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         {showLinkForm && !readOnly && (
           <form
             onSubmit={handleAddLink}
-            className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 p-3"
+            className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 dark:border-sky-500/35 dark:bg-sky-950/30 p-3"
           >
             <select
               value={linkFromId}
               onChange={(e) => setLinkFromId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
             >
               {towers.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -1048,7 +1048,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
             <select
               value={linkToId}
               onChange={(e) => setLinkToId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
             >
               {towers.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -1061,7 +1061,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               value={linkLabel}
               onChange={(e) => setLinkLabel(e.target.value)}
               placeholder={isAr ? 'وصف الرابط (PtP)' : 'Link label'}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400"
             />
             <div className="flex items-center gap-1.5">
               <button
@@ -1073,7 +1073,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setShowLinkForm(false)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1086,14 +1086,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         {/* Map Container */}
         <div className="xl:col-span-2 noc-glass rounded-2xl overflow-hidden p-2">
-          <div className="relative rounded-xl overflow-hidden border border-slate-200">
+          <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700">
             <div
               ref={mapContainerRef}
               className="w-full h-[440px] sm:h-[520px] z-0"
               data-testid="leaflet-tower-map"
             />
-            <div className="pointer-events-none absolute top-2.5 start-2.5 z-[400] flex items-center gap-2 rounded-lg border border-slate-200 bg-white/92 px-2.5 py-1 text-[11px] font-bold text-slate-800 shadow-sm">
-              <Crosshair className="h-3.5 w-3.5 text-sky-600" />
+            <div className="pointer-events-none absolute top-2.5 start-2.5 z-[400] flex items-center gap-2 rounded-lg border border-slate-200 bg-white/92 text-slate-800 dark:border-slate-700 dark:bg-slate-900/92 dark:text-slate-100 px-2.5 py-1 text-[11px] font-bold shadow-sm">
+              <Crosshair className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
               <span>
                 {pinMode === 'tower'
                   ? isAr
@@ -1109,10 +1109,10 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
 
         {/* Smart Feasibility Analyzer Panel */}
         <div className="noc-glass rounded-2xl p-4 space-y-4 max-h-[540px] overflow-y-auto">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
             <div className="flex items-center gap-2">
-              <Compass className="h-4.5 w-4.5 text-sky-600" />
-              <h4 className="text-sm font-extrabold text-slate-900">
+              <Compass className="h-4.5 w-4.5 text-sky-600 dark:text-sky-400" />
+              <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
                 {isAr ? 'تحليل صلاحية صحن الزبون' : 'Customer Dish Feasibility'}
               </h4>
             </div>
@@ -1121,7 +1121,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                 type="button"
                 onClick={() => void refreshElevationProfiles(customerPin, towers)}
                 disabled={evaluatingLos}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                 title={isAr ? 'إعادة فحص التضاريس' : 'Re-check Elevation'}
               >
                 <RefreshCw className={`h-3 w-3 ${evaluatingLos ? 'animate-spin' : ''}`} />
@@ -1131,14 +1131,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
           </div>
 
           {!customerPin ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center space-y-2">
-              <MapPin className="h-7 w-7 text-sky-600 mx-auto" />
-              <p className="text-xs font-bold text-slate-800">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60 p-6 text-center space-y-2">
+              <MapPin className="h-7 w-7 text-sky-600 dark:text-sky-400 mx-auto" />
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
                 {isAr
                   ? 'لم يتم تحديد موقع زبون بعد'
                   : 'No customer location pinned yet'}
               </p>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
                 {isAr
                   ? 'اضغط على أي مكان بالخريطة، أو استخدم زر "رفع / لصق موقع مرسل" أو "أخذ موقعي الحالي GPS".'
                   : 'Click anywhere on the map, paste a shared Maps URL, or capture live GPS.'}
@@ -1147,14 +1147,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
           ) : (
             <div className="space-y-3">
               {/* Customer Coordinates & Mast Height */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-800 truncate">{customerPin.label}</span>
-                  <span className="font-mono text-[10px] text-slate-600" dir="ltr">
+                  <span className="font-bold text-slate-800 dark:text-slate-100 truncate">{customerPin.label}</span>
+                  <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300" dir="ltr">
                     {customerPin.lat.toFixed(5)}, {customerPin.lng.toFixed(5)}
                   </span>
                 </div>
-                <label className="flex items-center justify-between gap-3 text-[11px] font-bold text-slate-700">
+                <label className="flex items-center justify-between gap-3 text-[11px] font-bold text-slate-700 dark:text-slate-200">
                   <span>{isAr ? 'ارتفاع ماست الزبون (متر):' : 'Customer Mast Height (m):'}</span>
                   <input
                     type="number"
@@ -1166,7 +1166,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                         prev ? { ...prev, mastHeightM: Math.max(1, Math.min(40, Number(e.target.value) || 6)) } : prev
                       )
                     }
-                    className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs"
+                    className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </label>
               </div>
@@ -1177,8 +1177,8 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   data-testid="best-tower-verdict"
                   className={`rounded-xl border p-3.5 space-y-1.5 ${
                     bestResult.viable
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-                      : 'border-rose-300 bg-rose-50 text-rose-950'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-950/45 dark:text-emerald-100'
+                      : 'border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/45 dark:text-rose-100'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1200,10 +1200,10 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   </p>
                   {bestResult.viable && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] font-bold">
-                      <span className="rounded-md bg-white/85 border border-emerald-200 px-2 py-0.5">
+                      <span className="rounded-md bg-white/85 border border-emerald-200 dark:bg-slate-900/80 dark:border-emerald-500/40 dark:text-emerald-200 px-2 py-0.5">
                         {isAr ? 'اتجاه التوجيه:' : 'Azimuth:'} {Math.round(bestResult.bearingFromCustomerToTowerDeg)}° ({isAr ? bestResult.cardinalAr : bestResult.cardinalEn})
                       </span>
-                      <span className="rounded-md bg-white/85 border border-emerald-200 px-2 py-0.5">
+                      <span className="rounded-md bg-white/85 border border-emerald-200 dark:bg-slate-900/80 dark:border-emerald-500/40 dark:text-emerald-200 px-2 py-0.5">
                         {bestResult.recommendedDish}
                       </span>
                     </div>
@@ -1216,7 +1216,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
 
               {/* All Towers Evaluation List */}
               <div className="space-y-2">
-                <p className="text-[11px] font-extrabold text-slate-700">
+                <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
                   {isAr ? 'مقارنة جميع الأبراج:' : 'All Towers Evaluation:'}
                 </p>
                 {feasibilityResults.map((res) => {
@@ -1228,13 +1228,13 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       onClick={() => setSelectedTowerId(res.tower.id)}
                       className={`w-full text-start rounded-xl border p-2.5 transition cursor-pointer ${
                         selected
-                          ? 'border-sky-500 bg-sky-50/70'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                          ? 'border-sky-500 bg-sky-50/70 dark:border-sky-400 dark:bg-sky-950/35'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
-                        <span className="truncate text-slate-900">{res.tower.name}</span>
-                        <span className={res.viable ? 'text-emerald-700' : 'text-rose-700'}>
+                        <span className="truncate text-slate-900 dark:text-slate-100">{res.tower.name}</span>
+                        <span className={res.viable ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}>
                           {res.viable
                             ? isAr
                               ? 'يمشي الحال 🟢'
@@ -1244,10 +1244,10 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                             : 'Blocked 🔴'}
                         </span>
                       </div>
-                      <p className="mt-1 text-[10px] text-slate-600 leading-relaxed">
+                      <p className="mt-1 text-[10px] text-slate-600 dark:text-slate-300 leading-relaxed">
                         {formatDistanceLabel(res.distanceM)} · {Math.round(res.bearingFromCustomerToTowerDeg)}° ({isAr ? res.cardinalAr : res.cardinalEn})
                         {!res.viable && res.los.blocked && (
-                          <span className="text-rose-700 font-bold">
+                          <span className="text-rose-700 dark:text-rose-300 font-bold">
                             {' '}
                             · +{res.los.extraMastMetersNeeded}m {isAr ? 'ماست' : 'mast'}
                           </span>
@@ -1266,7 +1266,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2 noc-glass rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-sm font-extrabold text-slate-900">
+            <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
               {isAr ? `قائمة الأبراج (${towers.length})` : `ISP Towers (${towers.length})`}
             </h4>
             {!readOnly && (
@@ -1295,7 +1295,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
 
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
                   <th className="px-3 py-2 text-start">{isAr ? 'الاسم' : 'Name'}</th>
                   <th className="px-3 py-2 text-start">{isAr ? 'الارتفاع' : 'Height'}</th>
@@ -1304,24 +1304,24 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   <th className="px-3 py-2 text-end">{isAr ? 'إجراءات' : 'Actions'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {towers.map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2 font-bold text-slate-900">
+                  <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    <td className="px-3 py-2 font-bold text-slate-900 dark:text-slate-100">
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedTowerId(t.id);
                           flyToLocation(t.lat, t.lng, 14);
                         }}
-                        className="hover:text-sky-700 cursor-pointer text-start"
+                        className="hover:text-sky-700 dark:hover:text-sky-300 cursor-pointer text-start"
                       >
                         {t.name}
                       </button>
                     </td>
-                    <td className="px-3 py-2 font-mono">{t.heightM} m</td>
-                    <td className="px-3 py-2 font-mono">{t.radiusKm} km</td>
-                    <td className="px-3 py-2 font-mono">
+                    <td className="px-3 py-2 font-mono text-slate-700 dark:text-slate-200">{t.heightM} m</td>
+                    <td className="px-3 py-2 font-mono text-slate-700 dark:text-slate-200">{t.radiusKm} km</td>
+                    <td className="px-3 py-2 font-mono text-slate-700 dark:text-slate-200">
                       {t.beamwidthDeg === 360 ? '360° Omni' : `${t.azimuthDeg}° / ${t.beamwidthDeg}°`}
                     </td>
                     <td className="px-3 py-2 text-end">
@@ -1330,14 +1330,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => setEditingTower(t)}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                           >
                             {isAr ? 'تعديل' : 'Edit'}
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteTower(t.id)}
-                            className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60 cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -1352,11 +1352,11 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         </div>
 
         <div className="noc-glass rounded-2xl p-4 space-y-3">
-          <h4 className="text-sm font-extrabold text-slate-900">
+          <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
             {isAr ? `روابط الـ PtP (${links.length})` : `PtP Backhaul Links (${links.length})`}
           </h4>
           {links.length === 0 ? (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAr ? 'لا توجد روابط مسجلة بين الأبراج.' : 'No PtP backhaul links configured.'}
             </p>
           ) : (
@@ -1369,13 +1369,13 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                 return (
                   <div
                     key={lk.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/75 px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="font-bold text-slate-900 truncate">
+                      <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
                         {a.name} ↔ {b.name}
                       </p>
-                      <p className="text-[10px] text-slate-600 font-mono" dir="ltr">
+                      <p className="text-[10px] text-slate-600 dark:text-slate-300 font-mono" dir="ltr">
                         {lk.label} · {d} km
                       </p>
                     </div>
@@ -1383,7 +1383,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => setLinks((prev) => prev.filter((x) => x.id !== lk.id))}
-                        className="text-rose-600 hover:text-rose-800 cursor-pointer shrink-0"
+                        className="text-rose-600 hover:text-rose-800 dark:text-rose-400 dark:hover:text-rose-300 cursor-pointer shrink-0"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1401,16 +1401,16 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleImportSubmit}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-extrabold text-slate-900">
+              <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
                 {isAr ? 'رفع / لصق موقع مرسل (WhatsApp / Google Maps)' : 'Import Shared Location URL or Coordinates'}
               </h4>
               <button
                 type="button"
                 onClick={() => setShowImportModal(false)}
-                className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1421,14 +1421,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               placeholder="https://maps.google.com/?q=35.8123,36.3245  OR  35.8123, 36.3245"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-400 outline-none focus:border-sky-500"
             />
-            {importError && <p className="text-xs font-bold text-rose-600">{importError}</p>}
+            {importError && <p className="text-xs font-bold text-rose-600 dark:text-rose-400">{importError}</p>}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowImportModal(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
@@ -1448,33 +1448,33 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleSaveTower}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-extrabold text-slate-900">
+              <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
                 {isAr ? 'إعدادات البرج والسيكتور' : 'Tower & Sector Settings'}
               </h4>
               <button
                 type="button"
                 onClick={() => setEditingTower(null)}
-                className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="sm:col-span-2 space-y-1">
-                <span className="font-bold text-slate-700">{isAr ? 'اسم البرج' : 'Tower Name'}</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">{isAr ? 'اسم البرج' : 'Tower Name'}</span>
                 <input
                   type="text"
                   required
                   value={editingTower.name}
                   onChange={(e) => setEditingTower({ ...editingTower, name: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">Latitude</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">Latitude</span>
                 <input
                   type="number"
                   step="any"
@@ -1482,11 +1482,11 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   dir="ltr"
                   value={editingTower.lat}
                   onChange={(e) => setEditingTower({ ...editingTower, lat: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">Longitude</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">Longitude</span>
                 <input
                   type="number"
                   step="any"
@@ -1494,22 +1494,22 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   dir="ltr"
                   value={editingTower.lng}
                   onChange={(e) => setEditingTower({ ...editingTower, lng: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">{isAr ? 'ارتفاع البرج (متر)' : 'Height (m)'}</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">{isAr ? 'ارتفاع البرج (متر)' : 'Height (m)'}</span>
                 <input
                   type="number"
                   min={1}
                   max={180}
                   value={editingTower.heightM}
                   onChange={(e) => setEditingTower({ ...editingTower, heightM: Math.max(1, Number(e.target.value) || 20) })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">{isAr ? 'نصف قطر التغطية (كم)' : 'Coverage Radius (km)'}</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">{isAr ? 'نصف قطر التغطية (كم)' : 'Coverage Radius (km)'}</span>
                 <input
                   type="number"
                   min={0.5}
@@ -1517,22 +1517,22 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                   step="0.5"
                   value={editingTower.radiusKm}
                   onChange={(e) => setEditingTower({ ...editingTower, radiusKm: Math.max(0.5, Number(e.target.value) || 5) })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">{isAr ? 'زاوية التوجيه (Azimuth °)' : 'Sector Azimuth (°)'}</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">{isAr ? 'زاوية التوجيه (Azimuth °)' : 'Sector Azimuth (°)'}</span>
                 <input
                   type="number"
                   min={0}
                   max={360}
                   value={editingTower.azimuthDeg}
                   onChange={(e) => setEditingTower({ ...editingTower, azimuthDeg: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-bold text-slate-700">{isAr ? 'عرض السيكتور (Beamwidth)' : 'Beamwidth'}</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">{isAr ? 'عرض السيكتور (Beamwidth)' : 'Beamwidth'}</span>
                 <select
                   value={editingTower.beamwidthDeg}
                   onChange={(e) =>
@@ -1541,7 +1541,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       beamwidthDeg: Number(e.target.value) as SectorBeamwidthDeg,
                     })
                   }
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 px-3 py-2 font-mono"
                 >
                   <option value={60}>60°</option>
                   <option value={90}>90°</option>
@@ -1554,7 +1554,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingTower(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
@@ -1570,19 +1570,19 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
       )}
 
       {/* Technician Field Maintenance Tickets linked to Customer Pins */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-3">
+      <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-extrabold text-slate-900">
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
               {isAr ? 'تذاكر الصيانة الميدانية المرتبطة بدبابيس الزبائن' : 'Technician Field Maintenance Tickets'}
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-300">
               {isAr
                 ? 'اربط أي تذكرة فني مباشرةً بإحداثيات دبوس الزبون المحدد على الخريطة.'
                 : 'Attach field technician tickets directly to the pinned customer coordinates.'}
             </p>
           </div>
-          <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
+          <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300">
             {fieldTickets.filter((t) => !t.done).length} {isAr ? 'مفتوحة' : 'open'}
           </span>
         </div>
@@ -1616,14 +1616,14 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               value={ticketCustomer}
               onChange={(e) => setTicketCustomer(e.target.value)}
               placeholder={isAr ? 'اسم الزبون' : 'Customer name'}
-              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
+              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-400"
             />
             <input
               type="text"
               value={ticketNote}
               onChange={(e) => setTicketNote(e.target.value)}
               placeholder={isAr ? 'وصف العطل / التوجيه المطلوب' : 'Issue / alignment task'}
-              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
+              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-400"
             />
             <button
               type="submit"
@@ -1641,18 +1641,20 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
               <div
                 key={t.id}
                 className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-xs ${
-                  t.done ? 'border-emerald-200 bg-emerald-50/60' : 'border-slate-200 bg-slate-50'
+                  t.done
+                    ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/35 dark:bg-emerald-950/35'
+                    : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/75'
                 }`}
               >
                 <div className="min-w-0 space-y-0.5">
-                  <p className={`font-extrabold ${t.done ? 'line-through text-slate-500' : 'text-slate-900'}`}>
+                  <p className={`font-extrabold ${t.done ? 'line-through text-slate-500 dark:text-slate-400' : 'text-slate-900 dark:text-slate-100'}`}>
                     {t.customer}
                   </p>
-                  <p className="text-slate-600">{t.note}</p>
+                  <p className="text-slate-600 dark:text-slate-300">{t.note}</p>
                   <button
                     type="button"
                     onClick={() => mapRef.current?.flyTo([t.lat, t.lng], 18)}
-                    className="font-mono text-[10.5px] font-bold text-sky-700 hover:underline cursor-pointer"
+                    className="font-mono text-[10.5px] font-bold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
                     dir="ltr"
                   >
                     {t.lat.toFixed(5)}, {t.lng.toFixed(5)} ↗
@@ -1667,7 +1669,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                           prev.map((item) => (item.id === t.id ? { ...item, done: !item.done } : item))
                         )
                       }
-                      className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[10.5px] font-bold text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                      className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[10.5px] font-bold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/40 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/60 cursor-pointer"
                     >
                       {t.done ? 'إعادة' : 'إنجاز ✓'}
                     </button>
@@ -1675,7 +1677,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
                       type="button"
                       onClick={() => setFieldTickets((prev) => prev.filter((item) => item.id !== t.id))}
                       aria-label="Delete ticket"
-                      className="rounded-lg border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      className="rounded-lg border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

@@ -328,7 +328,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   disabled={submitting}
                   placeholder="superadmin"
                   dir="ltr"
-                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none focus:border-amber-400"
                 />
               </div>
 
@@ -348,7 +348,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   disabled={submitting}
                   placeholder="••••••••••••"
                   dir="ltr"
-                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none focus:border-amber-400"
                 />
               </div>
 
@@ -368,7 +368,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   disabled={submitting}
                   placeholder="••••••••••••"
                   dir="ltr"
-                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                  className="w-full rounded-xl border border-amber-500/30 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none focus:border-amber-400"
                 />
               </div>
 
@@ -406,7 +406,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   onChange={(e) => setUsername(e.target.value)}
                   disabled={isLocked || submitting}
                   placeholder="admin"
-                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
                   dir="ltr"
                 />
               </div>
@@ -426,7 +426,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isLocked || submitting}
                   placeholder="••••••••••••"
-                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
+                  className="w-full rounded-xl border border-cyan-500/25 bg-[#050A18]/80 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 disabled:opacity-50"
                   dir="ltr"
                 />
               </div>

@@ -652,7 +652,7 @@ export const RadiusBackupImportPanel: React.FC<RadiusBackupImportPanelProps> = (
                 onChange={(e) => setDmaRawText(e.target.value)}
                 dir="ltr"
                 placeholder={`username,password,package,remaining_time_seconds,remaining_data_bytes,expiration_date\nDMA-1001,9911,Gold-8M,604800,37580963840,2027-01-15`}
-                className="w-full rounded-xl border border-slate-700 bg-[#0B142B]/80 p-3 font-mono text-xs text-cyan-100 placeholder:text-slate-500 outline-none focus:border-cyan-400"
+                className="w-full rounded-xl border border-slate-700 bg-[#0B142B]/80 p-3 font-mono text-xs text-cyan-100 placeholder:text-slate-400 outline-none focus:border-cyan-400"
               />
             </div>
           ) : (

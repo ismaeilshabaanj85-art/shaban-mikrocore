@@ -90,19 +90,19 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
             data-testid={`${testIdPrefix}-row-${grp.key}`}
             className={`rounded-xl border transition ${
               parentLocked
-                ? 'border-slate-200 bg-slate-100/80 opacity-80'
+                ? 'border-slate-200 bg-slate-100/80 dark:border-slate-700 dark:bg-slate-800/70 opacity-80'
                 : currentGroupLevel === 'full'
-                ? 'border-emerald-200 bg-emerald-50/55'
+                ? 'border-emerald-200 bg-emerald-50/55 dark:border-emerald-500/35 dark:bg-emerald-950/35'
                 : currentGroupLevel === 'view_only'
-                ? 'border-amber-200 bg-amber-50/55'
-                : 'border-rose-200 bg-rose-50/55'
+                ? 'border-amber-200 bg-amber-50/55 dark:border-amber-500/35 dark:bg-amber-950/30'
+                : 'border-rose-200 bg-rose-50/55 dark:border-rose-500/35 dark:bg-rose-950/30'
             }`}
           >
             {/* Main Group Header Row */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                {parentLocked && <Lock className="h-3.5 w-3.5 text-amber-600 shrink-0" />}
-                <span className="text-xs font-extrabold text-slate-900 truncate">
+                {parentLocked && <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />}
+                <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
                   {isAr ? grp.labelAr : grp.labelEn}
                 </span>
 
@@ -111,7 +111,7 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
                     type="button"
                     data-testid={`${testIdPrefix}-expand-${grp.key}`}
                     onClick={() => toggleGroup(grp.key)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 transition active:scale-[0.98] cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition active:scale-[0.98] cursor-pointer shrink-0"
                   >
                     <span>
                       {isExpanded
@@ -132,7 +132,7 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
               </div>
 
               {parentLocked ? (
-                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200">
                   🔒 {isAr ? 'مقفل من الإدارة' : 'Locked by Admin'}
                 </span>
               ) : (
@@ -149,10 +149,10 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
                         onClick={() => onChangeGroupLevel(grp.key, capAccessLevel(parentMax, opt.id))}
                         className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition active:scale-[0.98] ${
                           disabled
-                            ? 'border-slate-200 bg-slate-100 text-slate-400 opacity-50 cursor-not-allowed'
+                            ? 'border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-500 opacity-50 cursor-not-allowed'
                             : selected
                             ? `${opt.activeCls} cursor-pointer shadow-xs`
-                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer'
                         }`}
                       >
                         {isAr ? opt.ar : opt.en}
@@ -167,16 +167,16 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
             {isExpanded && subFeatures.length > 0 && (
               <div
                 data-testid={`${testIdPrefix}-sublist-${grp.key}`}
-                className="border-t border-slate-200/80 bg-white/85 px-3 py-2.5 space-y-1.5 rounded-b-xl"
+                className="border-t border-slate-200/80 bg-white/85 dark:border-slate-700/80 dark:bg-slate-900/90 px-3 py-2.5 space-y-1.5 rounded-b-xl"
               >
                 {subFeatures.map((sub) => {
                   const subLevel = resolveSubModuleLevel(subPermissions, currentGroupLevel, sub.key);
                   return (
                     <div
                       key={sub.key}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-[11px]"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-800/75 px-2.5 py-1.5 text-[11px]"
                     >
-                      <span className="font-semibold text-slate-800">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
                         {isAr ? sub.labelAr : sub.labelEn}
                       </span>
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
@@ -199,10 +199,10 @@ export const GranularPermissionsMatrix: React.FC<GranularPermissionsMatrixProps>
                               }
                               className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition active:scale-[0.98] ${
                                 disabled
-                                  ? 'border-slate-200 bg-slate-100 text-slate-400 opacity-50 cursor-not-allowed'
+                                  ? 'border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-500 opacity-50 cursor-not-allowed'
                                   : selected
                                   ? `${opt.activeCls} cursor-pointer`
-                                  : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer'
+                                  : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer'
                               }`}
                             >
                               {isAr ? opt.ar : opt.en}

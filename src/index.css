@@ -27,32 +27,120 @@
 }
 
 /* =========================================================
-   Rich Dark Enterprise ISP Theme (Slate-950 Canvas + Slate-900 Cards)
+   Rich Dark Enterprise ISP Theme (#0B1120 Canvas + #0F172A/#1E293B Cards)
+   Strictly scoped to Dark Mode — Light Mode rules below remain untouched.
    ========================================================= */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 html[data-theme="dark"] body,
 html[data-theme="dark"] main {
-  background-color: #020617;
-  color: #F1F5F9;
+  background-color: #0B1120;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] header.sticky {
+  background-color: rgba(11, 17, 32, 0.96);
+  border-color: #1E293B;
 }
 
 html[data-theme="dark"] aside {
-  background-color: #020617;
+  background-color: #0F172A;
   border-color: #1E293B;
 }
 
 .noc-glass {
-  background: linear-gradient(165deg, rgba(15, 23, 42, 0.96) 0%, rgba(9, 14, 29, 0.99) 100%);
+  background: linear-gradient(165deg, rgba(15, 23, 42, 0.98) 0%, rgba(11, 17, 32, 0.99) 100%);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(51, 65, 85, 0.85);
-  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.55), 0 12px 30px -12px rgba(2, 6, 23, 0.78);
+  border: 1px solid #334155;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.55), 0 12px 30px -12px rgba(2, 6, 23, 0.78);
 }
 
 .noc-glass-subtle {
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(51, 65, 85, 0.72);
+  border: 1px solid rgba(51, 65, 85, 0.85);
+}
+
+/* Dark Mode Form Controls (exclude authentic video simulator & printable vouchers) */
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *),
+html[data-theme="dark"] select:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *),
+html[data-theme="dark"] textarea:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *) {
+  background-color: #0F172A;
+  color: #F8FAFC;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] select:not([data-video-canvas="true"] *) option {
+  background-color: #0F172A;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([data-video-canvas="true"] *):not(.voucher-card-print *):focus,
+html[data-theme="dark"] select:not([data-video-canvas="true"] *):not(.voucher-card-print *):focus,
+html[data-theme="dark"] textarea:not([data-video-canvas="true"] *):not(.voucher-card-print *):focus {
+  border-color: #38BDF8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+}
+
+html[data-theme="dark"] input:not([data-video-canvas="true"] *):not(.voucher-card-print *)::placeholder,
+html[data-theme="dark"] textarea:not([data-video-canvas="true"] *):not(.voucher-card-print *)::placeholder {
+  color: #94A3B8;
+}
+
+/* Dark Mode Tables (exclude authentic video simulator & printable vouchers) */
+html[data-theme="dark"] thead:not([data-video-canvas="true"] *):not(.voucher-card-print *) {
+  background-color: #0F172A;
+  color: #CBD5E1;
+  border-color: #1E293B;
+}
+
+html[data-theme="dark"] tbody tr:not([data-video-canvas="true"] *):not(.voucher-card-print *):hover {
+  background-color: rgba(30, 41, 59, 0.55);
+}
+
+/* Ensure muted slate text remains legible on deep Dark Mode surfaces */
+html[data-theme="dark"] .text-slate-500:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *) {
+  color: #94A3B8;
+}
+
+html[data-theme="dark"] .text-slate-600:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *) {
+  color: #CBD5E1;
+}
+
+/* Safeguard any stray light-surface or dark-text utilities in Dark Mode (outside video replicas & print cards) */
+html[data-theme="dark"] .text-gray-900:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *),
+html[data-theme="dark"] .text-slate-900:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:text-"]),
+html[data-theme="dark"] .text-slate-800:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:text-"]),
+html[data-theme="dark"] .text-black:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:text-"]) {
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .text-slate-700:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:text-"]) {
+  color: #CBD5E1;
+}
+
+html[data-theme="dark"] .bg-white:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([data-preserve-light="true"]):not([class*="dark:bg-"]) {
+  background-color: #0F172A;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .bg-slate-50:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:bg-"]) {
+  background-color: #1E293B;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .bg-slate-100:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:bg-"]) {
+  background-color: #1E293B;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] .border-slate-200:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:border-"]),
+html[data-theme="dark"] .border-slate-300:not([data-video-canvas="true"] *):not(.voucher-card-print *):not(.print-only-container *):not([class*="dark:border-"]) {
+  border-color: #334155;
 }
 
 /* Subtle animated Cyber Grid background */

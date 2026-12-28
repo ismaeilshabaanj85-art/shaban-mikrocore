@@ -762,7 +762,7 @@ export const RadiusBranchesTab: React.FC<RadiusBranchesTabProps> = ({
                     </h4>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono" dir="ltr">
                       <span className="text-cyan-300">@{branch.username}</span>
-                      <span className="text-slate-600">·</span>
+                      <span className="text-slate-600 dark:text-slate-400">·</span>
                       <span className="text-slate-400">{branch.branchId}</span>
                     </div>
                   </div>

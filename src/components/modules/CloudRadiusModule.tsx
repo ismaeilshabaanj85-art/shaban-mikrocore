@@ -1267,19 +1267,19 @@ export const CloudRadiusModule: React.FC<CloudRadiusModuleProps> = ({
           {canAccessPermissionsPanel(user) && (
             <div
               data-testid="radius-resellers-permissions-sync"
-              className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 sm:p-5"
+              className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 dark:border-indigo-500/35 dark:bg-indigo-950/25 p-4 sm:p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
-                    <GitBranch className="h-4.5 w-4.5 text-indigo-600" />
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <GitBranch className="h-4.5 w-4.5 text-indigo-600 dark:text-indigo-400" />
                     <span>
                       {lang === 'ar'
                         ? 'صلاحيات الموزعين والفرعيين (مزامنة فورية)'
                         : 'Resellers & Sub-Branches Permissions (Live Sync)'}
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                     {lang === 'ar'
                       ? 'متزامن مباشرة مع تبويب الصلاحيات — تحكّم بكل قسم وميزة فرعية (مفعّل ✅ / مشاهدة فقط 👁️ / مقفل 🔒).'
                       : 'Synced directly with the main Permissions Center — control each module and sub-feature.'}

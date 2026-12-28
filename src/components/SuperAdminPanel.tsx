@@ -1596,7 +1596,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           {customerSerial}
                         </span>
                       ) : (
-                        <span className="text-slate-500">
+                        <span className="text-slate-400">
                           {lang === 'ar' ? 'غير مربوط' : 'Unbound'}
                         </span>
                       )}
@@ -1857,7 +1857,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
         <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/60">
           {logs.length === 0 ? (
-            <p className="p-6 text-center text-xs text-slate-500">
+            <p className="p-6 text-center text-xs text-slate-400">
               {lang === 'ar' ? 'لا توجد سجلات بعد.' : 'No security events logged yet.'}
             </p>
           ) : (
@@ -1880,7 +1880,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </span>
                   <span className="text-slate-300 truncate">{log.details}</span>
                 </div>
-                <span className="font-mono text-[11px] text-slate-500 tabular-nums" dir="ltr">
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums" dir="ltr">
                   {log.actor} · {new Date(log.timestamp).toLocaleTimeString()}
                 </span>
               </div>

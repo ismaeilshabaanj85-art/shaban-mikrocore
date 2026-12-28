@@ -549,7 +549,7 @@ export const LiveTopologyModule: React.FC<LiveTopologyModuleProps> = ({
                   {graph.activePortsCount}/{graph.totalPorts}
                 </strong>
               </span>
-              <span aria-hidden="true" className="text-slate-600">
+              <span aria-hidden="true" className="text-slate-600 dark:text-slate-400">
                 ·
               </span>
               <span>

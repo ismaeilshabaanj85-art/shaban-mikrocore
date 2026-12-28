@@ -259,7 +259,7 @@ export function SilentVideoPlayer({
     <div
       ref={containerRef}
       dir="rtl"
-      className={`rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col ${
+      className={`rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm overflow-hidden flex flex-col ${
         isFullscreen ? 'fixed inset-0 z-[100] rounded-none border-0 bg-slate-950 p-4' : ''
       }`}
     >
@@ -268,20 +268,20 @@ export function SilentVideoPlayer({
         className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${
           isFullscreen
             ? 'border-slate-800 bg-slate-900 text-white rounded-t-xl'
-            : 'border-slate-200 bg-slate-50 text-slate-900'
+            : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100'
         }`}
       >
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300">
               <VolumeX className="h-3.5 w-3.5" />
               واجهة رسمية صامتة HD
             </span>
-            <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
+            <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300">
               {tutorial.badgeAr}
             </span>
             {liveContext && (
-              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10.5px] font-mono font-bold text-indigo-700" dir="ltr">
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10.5px] font-mono font-bold text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300" dir="ltr">
                 {resolvedLive.routerIdentity} · {resolvedLive.serverIp}
               </span>
             )}
@@ -294,7 +294,7 @@ export function SilentVideoPlayer({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 cursor-pointer"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-400 dark:hover:text-sky-300 cursor-pointer"
             >
               كل الشروحات 🎬
             </button>
@@ -304,7 +304,7 @@ export function SilentVideoPlayer({
               type="button"
               onClick={onClose}
               aria-label="إغلاق المشغل"
-              className="rounded-xl border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 cursor-pointer"
+              className="rounded-xl border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-rose-950/60 dark:hover:border-rose-500/50 dark:hover:text-rose-300 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -331,6 +331,7 @@ export function SilentVideoPlayer({
             <div
               ref={canvasRef}
               dir="ltr"
+              data-video-canvas="true"
               className="absolute left-0 top-0 overflow-hidden"
               style={{
                 width: VIRTUAL_WIDTH,
@@ -416,22 +417,22 @@ export function SilentVideoPlayer({
       </div>
 
       {/* Large Crystal-Clear Arabic Caption Banner */}
-      <div className="border-t border-slate-200 bg-sky-50/90 px-4 py-3.5 sm:px-6 space-y-1">
-        <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-800">
+      <div className="border-t border-slate-200 bg-sky-50/90 dark:border-slate-800 dark:bg-sky-950/35 px-4 py-3.5 sm:px-6 space-y-1">
+        <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
           <span>{currentStep.titleAr}</span>
           <span className="font-mono">
             الخطوة {safeStepIndex + 1} من {steps.length}
           </span>
         </div>
-        <p className="text-sm sm:text-base font-bold text-slate-900 leading-relaxed">
+        <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-relaxed">
           {currentStep.captionAr}
         </p>
       </div>
 
       {/* Interactive Timeline Scrubber + Controls */}
-      <div className="border-t border-slate-200 bg-white px-4 py-3 space-y-3">
+      <div className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 px-4 py-3 space-y-3">
         <div className="space-y-1.5">
-          <div className="relative h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+          <div className="relative h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
             <div
               className="h-full bg-gradient-to-l from-sky-500 to-emerald-500 transition-all duration-100"
               style={{ width: `${progressPct}%` }}
@@ -468,8 +469,8 @@ export function SilentVideoPlayer({
                   idx === safeStepIndex
                     ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
                     : idx < safeStepIndex
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-300'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-sky-400'
                 }`}
               >
                 {idx + 1}
@@ -484,7 +485,7 @@ export function SilentVideoPlayer({
               type="button"
               onClick={handlePrev}
               disabled={safeStepIndex === 0}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
               title="الخطوة السابقة"
             >
               <ChevronRight className="h-4 w-4" />
@@ -516,7 +517,7 @@ export function SilentVideoPlayer({
               type="button"
               onClick={handleNext}
               disabled={safeStepIndex >= steps.length - 1}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
               title="الخطوة التالية"
             >
               <span className="hidden sm:inline">التالية</span>
@@ -526,7 +527,7 @@ export function SilentVideoPlayer({
             <button
               type="button"
               onClick={handleRestart}
-              className="rounded-xl border border-slate-300 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="rounded-xl border border-slate-300 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               title="إعادة من البداية"
               aria-label="إعادة من البداية"
             >
@@ -535,11 +536,11 @@ export function SilentVideoPlayer({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-bold text-slate-600" dir="ltr">
+            <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-300" dir="ltr">
               {formatTutorialDuration(elapsedTotal)} / {formatTutorialDuration(totalSec)}
             </span>
 
-            <div className="flex items-center rounded-xl border border-slate-300 bg-slate-50 p-0.5">
+            <div className="flex items-center rounded-xl border border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-800 p-0.5">
               {SPEED_OPTIONS.map((opt) => (
                 <button
                   key={opt}
@@ -548,7 +549,7 @@ export function SilentVideoPlayer({
                   className={`rounded-lg px-2 py-1 text-[11px] font-bold cursor-pointer transition ${
                     speed === opt
                       ? 'bg-sky-600 text-white'
-                      : 'text-slate-700 hover:bg-slate-200/70'
+                      : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-700'
                   }`}
                 >
                   {opt}x
@@ -559,7 +560,7 @@ export function SilentVideoPlayer({
             <button
               type="button"
               onClick={handleToggleFullscreen}
-              className="rounded-xl border border-slate-300 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="rounded-xl border border-slate-300 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               title={isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
               aria-label={isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
             >
@@ -575,9 +576,9 @@ export function SilentVideoPlayer({
 
       {/* Optional 1-Click Copy Script Beneath Player */}
       {tutorial.copyScript && (
-        <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 space-y-2">
+        <div className="border-t border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950 px-4 py-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-slate-800">
+            <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
               {tutorial.copyScriptTitle || 'السكريبت المرجعي للنسخ السريع'}
             </span>
             <button

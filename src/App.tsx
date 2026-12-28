@@ -1194,9 +1194,9 @@ export default function App() {
             )}
 
             {moduleAuthorized && activeModule !== 'video_library' && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
-                <div className="flex items-center gap-2 min-w-0 text-xs font-bold text-slate-700">
-                  <Film className="h-4 w-4 text-emerald-600 shrink-0" />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-sm">
+                <div className="flex items-center gap-2 min-w-0 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <Film className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="truncate">
                     {lang === 'ar'
                       ? `شرح هذه الميزة: ${
@@ -1243,7 +1243,7 @@ export default function App() {
                       );
                       setActiveModule('video_library');
                     }}
-                    className="hidden sm:inline-flex items-center rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 cursor-pointer whitespace-nowrap"
+                    className="hidden sm:inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-sky-400 hover:text-sky-700 dark:hover:border-sky-400 dark:hover:text-sky-300 cursor-pointer whitespace-nowrap"
                   >
                     {lang === 'ar' ? 'المكتبة الكاملة' : 'All Videos'}
                   </button>
