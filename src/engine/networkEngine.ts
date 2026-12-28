@@ -10,7 +10,7 @@ import {
   StarlinkGamingConfig,
   ZeroTouchConfig,
 } from '../types/mikrocore';
-import { sanitizeCliToken } from '../utils/security';
+import { sanitizeCliToken, sanitizeRouterOsInput } from '../utils/security';
 
 export const PRESET_SPEED_PROFILES: SpeedProfile[] = [
   {
@@ -608,7 +608,7 @@ export function generateZeroTouchBootstrap(config: ZeroTouchConfig): string {
     lines.push(`/ip firewall mangle add chain=forward out-interface="${wanIf}" protocol=tcp tcp-flags=syn action=change-mss new-mss=1440 passthrough=yes comment="Starlink MSS Optimization"`);
   } else if (config.wanType === 'pppoe_client') {
     lines.push(
-      `/interface pppoe-client add name="pppoe-WAN1" interface="${wanIf}" user="${sanitizeCliToken(config.wanPppoeUser, 'user')}" password="${config.wanPppoePass.replace(/["\\$]/g, '')}" add-default-route=yes use-peer-dns=no disabled=no comment="Primary WAN PPPoE"`
+      `/interface pppoe-client add name="pppoe-WAN1" interface="${wanIf}" user="${sanitizeCliToken(config.wanPppoeUser, 'user')}" password="${sanitizeRouterOsInput(config.wanPppoePass)}" add-default-route=yes use-peer-dns=no disabled=no comment="Primary WAN PPPoE"`
     );
   } else {
     lines.push(`/ip address add address=${sanitizeCliToken(config.wanStaticIp, '192.168.1.2/24')} interface="${wanIf}" comment="Primary Static WAN"`);

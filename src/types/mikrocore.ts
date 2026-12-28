@@ -369,6 +369,7 @@ export interface ResellerAccount {
   cardsSoldCount: number;
   totalRevenueUsd: number;
   createdAt: string;
+  isDemoData?: boolean;
 }
 
 export interface FinanceTransaction {
@@ -381,6 +382,7 @@ export interface FinanceTransaction {
   currency: CurrencyCode;
   amountUsd: number;
   resellerId?: string;
+  isDemoData?: boolean;
 }
 
 export interface TowerNode {
@@ -392,6 +394,7 @@ export interface TowerNode {
   ccqPercent: number;
   pingMs: number;
   status: 'online' | 'degraded' | 'offline';
+  isDemoData?: boolean;
 }
 
 export interface CpeDevice {
@@ -402,6 +405,7 @@ export interface CpeDevice {
   status: 'in_stock' | 'loaned' | 'sold';
   assignedTo: string;
   notes: string;
+  isDemoData?: boolean;
 }
 
 export interface PppoeSubscriber {
@@ -414,6 +418,7 @@ export interface PppoeSubscriber {
   speedLabel: string;
   notes?: string;
   createdAt: string;
+  isDemoData?: boolean;
 }
 
 export interface TelegramBotConfig {

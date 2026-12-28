@@ -50,6 +50,7 @@ interface UnifiedConnectivityModuleProps {
   onPublicInfoUpdated: (info: RouterPublicInfo | null) => void;
   initialSubTab?: UnifiedConnectivitySubTab;
   onSubTabChange?: (tab: UnifiedConnectivitySubTab) => void;
+  readOnly?: boolean;
 }
 
 export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps> = ({
@@ -70,6 +71,7 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
   publicInfo,
   onPublicInfoUpdated,
   initialSubTab = 'cloud_agent',
+  readOnly = false,
 }) => {
   const isAr = lang === 'ar';
   const [subTab, setSubTab] = useState<UnifiedConnectivitySubTab>(initialSubTab);
@@ -87,6 +89,14 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
   const ipEntries = liveInventory?.ip_table || [];
 
   const handleLaunchCpePortal = (targetIp?: string, targetUser?: string) => {
+    if (readOnly) {
+      setCpeNotice(
+        isAr
+          ? 'هذا الحساب في وضع المشاهدة فقط ولا يمكنه تعديل قواعد NAT أو فتح نفق راوتر العميل.'
+          : 'This account is read-only and cannot modify router NAT rules or launch CPE tunnels.'
+      );
+      return;
+    }
     const ip = (targetIp ?? cpeIp).trim();
     const uname = (targetUser ?? cpeUser).trim();
     if (!ip && !uname) {
@@ -153,6 +163,7 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
           onSwitchToLiveMode={onSwitchToLiveMode}
           onTelemetryDetected={onTelemetryDetected}
           liveTelemetry={liveTelemetry}
+          readOnly={readOnly}
         />
       )}
 
@@ -170,6 +181,7 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
           dailyTraffic={dailyTraffic}
           onResetDailyTraffic={onResetDailyTraffic}
           onSaveToVault={onSaveToVault}
+          readOnly={readOnly}
         />
       )}
 
@@ -237,8 +249,9 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
               <div className="flex items-end">
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={() => handleLaunchCpePortal()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-400 px-4 py-2.5 min-h-[42px] text-xs font-extrabold text-slate-950 hover:brightness-110 transition cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-400 px-4 py-2.5 min-h-[42px] text-xs font-extrabold text-slate-950 hover:brightness-110 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ExternalLink className="h-4 w-4" />
                   <span>{isAr ? 'فتح راوتر العميل (/cpe-ui) 🌐' : 'Open CPE Router (/cpe-ui) 🌐'}</span>
@@ -276,8 +289,9 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
                         </div>
                         <button
                           type="button"
+                          disabled={readOnly}
                           onClick={() => handleLaunchCpePortal(ses.address || '', ses.user)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Globe className="h-3 w-3" />
                           <span>{isAr ? 'فتح' : 'Open'}</span>
@@ -314,8 +328,9 @@ export const UnifiedConnectivityModule: React.FC<UnifiedConnectivityModuleProps>
                         </div>
                         <button
                           type="button"
+                          disabled={readOnly}
                           onClick={() => handleLaunchCpePortal(entry.address, entry.hostName)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Globe className="h-3 w-3" />
                           <span>{isAr ? 'فتح' : 'Open'}</span>

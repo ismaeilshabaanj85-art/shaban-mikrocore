@@ -36,7 +36,7 @@ import {
   RouterCloudTelemetry,
   cloudSendAndAwaitRouterCommand,
 } from '../../utils/firebaseCloud';
-import { generateUUID } from '../../utils/security';
+import { generateUUID, sanitizeRouterOsInput } from '../../utils/security';
 import { loadAuditLogs } from '../../utils/storage';
 import { useOnlineStatus } from '../../hooks/usePWAInstall';
 import { CodeTerminalBox } from '../CodeTerminalBox';
@@ -203,13 +203,14 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
   };
 
   const telegramScript = useMemo(() => {
-    const token = telegram.botToken.trim() || 'YOUR_BOT_TOKEN';
-    const chatId = telegram.adminChatId.trim() || 'YOUR_CHAT_ID';
+    const token = sanitizeRouterOsInput(telegram.botToken, { fallback: 'YOUR_BOT_TOKEN' });
+    const chatId = sanitizeRouterOsInput(telegram.adminChatId, { fallback: 'YOUR_CHAT_ID' });
+    const safeRouterName = sanitizeRouterOsInput(activeRouter.name, { fallback: 'MikroTik' });
     const lines: string[] = [
       `# Shaban MikroCore — Telegram NOC Bot & Auto-Vending Script (${activeRouter.osVersion.toUpperCase()})`,
     ];
     if (telegram.notifyTowerDown) {
-      const watchTarget = towers[0]?.ip || '10.20.1.10';
+      const watchTarget = sanitizeRouterOsInput(towers[0]?.ip, { fallback: '10.20.1.10' });
       lines.push(
         `/tool netwatch add host=${watchTarget} interval=30s timeout=2s \\`,
         `  down-script="/tool fetch url=\\"https://api.telegram.org/bot${token}/sendMessage?chat_id=${chatId}&text=ALERT:+Tower+${watchTarget}+DOWN\\" keep-result=no" \\`,
@@ -220,7 +221,7 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
       lines.push(
         `/system script add name="MikroCore_TG_Backup" source={`,
         `  /export file=daily-cfg`,
-        `  /tool fetch url="https://api.telegram.org/bot${token}/sendMessage?chat_id=${chatId}&text=Daily+Backup+Ready+on+${activeRouter.name}" keep-result=no`,
+        `  /tool fetch url="https://api.telegram.org/bot${token}/sendMessage?chat_id=${chatId}&text=Daily+Backup+Ready+on+${safeRouterName}" keep-result=no`,
         `}`,
         `/system scheduler add name="Daily_TG_Backup" interval=1d start-time=03:00:00 on-event="MikroCore_TG_Backup"`
       );
@@ -398,13 +399,18 @@ export const TowersAutomationModule: React.FC<TowersAutomationModuleProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
+          <h2 className="text-xl font-bold text-white flex flex-wrap items-center gap-2.5">
             <Radio className="h-5 w-5 text-cyan-400" />
             <span>
               {lang === 'ar'
                 ? 'الأبراج والمستودع وبوت تيليغرام والترحيل'
                 : 'Towers, CPE Inventory, Telegram Bot & Migration'}
             </span>
+            {(towers.some((t) => t.isDemoData) || cpes.some((c) => c.isDemoData)) && (
+              <span className="rounded-lg border border-amber-400/50 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                {lang === 'ar' ? 'بيانات تجريبية للمعاينة' : 'Demo preview data'}
+              </span>
+            )}
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             {lang === 'ar'

@@ -52,6 +52,7 @@ interface ServerConnectionModuleProps {
   onSwitchToLiveMode?: () => void;
   onTelemetryDetected?: (telemetry: import('../../utils/firebaseCloud').RouterCloudTelemetry) => void;
   liveTelemetry?: import('../../utils/firebaseCloud').RouterCloudTelemetry | null;
+  readOnly?: boolean;
 }
 
 export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
@@ -66,6 +67,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   onSwitchToLiveMode,
   onTelemetryDetected,
   liveTelemetry,
+  readOnly = false,
 }) => {
   const activeRouter = routers.find((r) => r.id === activeRouterId) || routers[0];
   const activeRouterIdRef = useRef(activeRouter.id);
@@ -215,6 +217,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
 
   const handleSaveCurrent = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const resolvedPort = Number(port) || (osVersion === 'v7' ? 80 : 8728);
     const updated = routers.map((r) =>
       r.id === activeRouter.id
@@ -241,6 +244,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   };
 
   const handleAddNewRouter = () => {
+    if (readOnly) return;
     if (routers.length >= user.maxRouters) {
       setTestResult({
         ok: false,
@@ -271,6 +275,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   };
 
   const handleDeleteRouter = (id: string) => {
+    if (readOnly) return;
     if (routers.length <= 1) return;
     const filtered = routers.filter((r) => r.id !== id);
     onSaveRouters(filtered);
@@ -388,7 +393,7 @@ export const ServerConnectionModule: React.FC<ServerConnectionModuleProps> = ({
   const vpnDisconnectScript = buildTenantL2tpClientDisableCommand();
 
   const handleVpnAction = async (action: 'connect' | 'disconnect') => {
-    if (vpnBusy !== null) return;
+    if (readOnly || vpnBusy !== null) return;
     const reqId = ++vpnReqIdRef.current;
     const reqRouterId = activeRouter.id;
     const cmd = action === 'connect' ? vpnConnectScript : vpnDisconnectScript;

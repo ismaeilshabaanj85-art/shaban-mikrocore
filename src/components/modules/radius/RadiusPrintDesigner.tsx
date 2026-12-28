@@ -19,28 +19,27 @@ const VoucherQrSvg: React.FC<{ value: string; darkColor?: string; size?: number 
   darkColor = '#050A18',
   size = 52,
 }) => {
-  const [svgMarkup, setSvgMarkup] = useState('');
+  const [dataUrl, setDataUrl] = useState('');
 
   useEffect(() => {
     let active = true;
-    QRCode.toString(value, {
-      type: 'svg',
+    QRCode.toDataURL(value, {
       margin: 1,
-      width: size,
+      width: Math.max(64, size * 2),
       color: { dark: darkColor, light: '#ffffff' },
     })
-      .then((svg) => {
-        if (active) setSvgMarkup(svg);
+      .then((url) => {
+        if (active) setDataUrl(url);
       })
       .catch(() => {
-        if (active) setSvgMarkup('');
+        if (active) setDataUrl('');
       });
     return () => {
       active = false;
     };
   }, [value, darkColor, size]);
 
-  if (!svgMarkup) {
+  if (!dataUrl) {
     return (
       <div
         style={{ width: size, height: size }}
@@ -52,10 +51,13 @@ const VoucherQrSvg: React.FC<{ value: string; darkColor?: string; size?: number 
   }
 
   return (
-    <div
+    <img
+      src={dataUrl}
+      alt="QR"
+      width={size}
+      height={size}
       style={{ width: size, height: size }}
-      className="overflow-hidden rounded bg-white p-0.5 shrink-0"
-      dangerouslySetInnerHTML={{ __html: svgMarkup }}
+      className="block rounded bg-white p-0.5 shrink-0 object-contain"
     />
   );
 };

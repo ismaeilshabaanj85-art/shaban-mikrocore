@@ -936,7 +936,8 @@ export function buildRadiusExportRows(params: {
 }
 
 function escapeCsvCell(value: string | number): string {
-  const s = String(value ?? '');
+  const raw = String(value ?? '');
+  const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }

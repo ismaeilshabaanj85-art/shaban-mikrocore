@@ -61,7 +61,7 @@ import {
   ensureCpeProxyNatRuleOnce,
   openCustomerRouterPortal,
 } from '../../utils/firebaseCloud';
-import { generateUUID, sanitizeInput } from '../../utils/security';
+import { generateUUID, sanitizeInput, sanitizeRouterOsInput } from '../../utils/security';
 import { CodeTerminalBox } from '../CodeTerminalBox';
 import { VisualNetworkLab } from '../VisualNetworkLab';
 
@@ -721,9 +721,13 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     ]);
 
     if (mode === 'live') {
-      const bngLine = newSub.staticIp
-        ? `/ppp secret add name="${newSub.pppoeUsername}" password="${newSub.pppoePassword}" service=pppoe remote-address=${newSub.staticIp} comment="FTTH:${newSub.ontSerialNumber}"`
-        : `/ppp secret add name="${newSub.pppoeUsername}" password="${newSub.pppoePassword}" service=pppoe comment="FTTH:${newSub.ontSerialNumber}"`;
+      const safeUser = sanitizeRouterOsInput(newSub.pppoeUsername);
+      const safePass = sanitizeRouterOsInput(newSub.pppoePassword);
+      const safeStaticIp = sanitizeRouterOsInput(newSub.staticIp);
+      const safeSerial = sanitizeRouterOsInput(newSub.ontSerialNumber);
+      const bngLine = safeStaticIp
+        ? `/ppp secret add name="${safeUser}" password="${safePass}" service=pppoe remote-address=${safeStaticIp} comment="FTTH:${safeSerial}"`
+        : `/ppp secret add name="${safeUser}" password="${safePass}" service=pppoe comment="FTTH:${safeSerial}"`;
       await cloudSendAndAwaitRouterCommand(tenantUuid, activeRouter.id, bngLine);
     }
 
@@ -904,9 +908,13 @@ export const FtthCoreModule: React.FC<FtthCoreModuleProps> = ({
     });
 
     if (mode === 'live') {
-      const bngLine = sub.staticIp
-        ? `/ppp secret add name="${sub.pppoeUsername}" password="${sub.pppoePassword}" service=pppoe remote-address=${sub.staticIp} comment="FTTH:${sub.ontSerialNumber}"`
-        : `/ppp secret add name="${sub.pppoeUsername}" password="${sub.pppoePassword}" service=pppoe comment="FTTH:${sub.ontSerialNumber}"`;
+      const safeUser = sanitizeRouterOsInput(sub.pppoeUsername);
+      const safePass = sanitizeRouterOsInput(sub.pppoePassword);
+      const safeStaticIp = sanitizeRouterOsInput(sub.staticIp);
+      const safeSerial = sanitizeRouterOsInput(sub.ontSerialNumber);
+      const bngLine = safeStaticIp
+        ? `/ppp secret add name="${safeUser}" password="${safePass}" service=pppoe remote-address=${safeStaticIp} comment="FTTH:${safeSerial}"`
+        : `/ppp secret add name="${safeUser}" password="${safePass}" service=pppoe comment="FTTH:${safeSerial}"`;
       await cloudSendAndAwaitRouterCommand(tenantUuid, activeRouter.id, bngLine);
     }
 

@@ -28,7 +28,9 @@ import {
 import {
   ADMIN_INACTIVITY_TIMEOUT_MS,
   generateUUID,
+  getTenantStorageKey,
   isAdminSessionExpired,
+  sanitizeRouterOsInput,
 } from './utils/security';
 import {
   RouterCloudInventory,
@@ -48,6 +50,7 @@ import {
   getDefaultSandboxRouter,
   loadAdminLastActivity,
   loadSession,
+  loadSystemRadiusSettings,
   loadTenantCpes,
   loadTenantCustomProfiles,
   loadTenantPortal,
@@ -60,8 +63,10 @@ import {
   loadTenantTransactions,
   loadTenantVault,
   loadTenantVouchers,
+  reverifySubResellerSessionStatus,
   saveAdminLastActivity,
   saveSession,
+  verifyStoredSessionIntegrity,
   saveTenantCpes,
   saveTenantCustomProfiles,
   saveTenantPortal,
@@ -195,7 +200,7 @@ function createEmptyDailyTraffic(dateYmd: string = new Date().toISOString().slic
 function loadDailyTraffic(tenantUuid: string, routerId: string): DailyTrafficSample {
   const today = new Date().toISOString().slice(0, 10);
   try {
-    const raw = localStorage.getItem(`mikrocore_daily_traffic_${tenantUuid}_${routerId}`);
+    const raw = localStorage.getItem(getTenantStorageKey(tenantUuid, `daily_traffic_${routerId}`));
     if (!raw) return createEmptyDailyTraffic(today);
     const parsed = JSON.parse(raw) as DailyTrafficSample;
     if (!parsed || parsed.dateYmd !== today) return createEmptyDailyTraffic(today);
@@ -235,7 +240,6 @@ export default function App() {
   const [pendingSandboxScript, setPendingSandboxScript] = useState('');
   const [promoteNotice, setPromoteNotice] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
-  const [loginAdminMode, setLoginAdminMode] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<RouterCloudTelemetry | null>(null);
   const [liveInventory, setLiveInventory] = useState<RouterCloudInventory | null>(null);
   const [boundRouterSerial, setBoundRouterSerial] = useState<string | null>(null);
@@ -361,13 +365,57 @@ export default function App() {
     reloadTenantData(user.tenantUuid);
   }, [user, reloadTenantData]);
 
-  // Strict route guard: never allow regular users/customers/sub-resellers onto permissions routes
+  // Strict route guard + cryptographic session integrity check on every navigation event
   useEffect(() => {
     if (!user) return;
-    if (!canAccessPermissionsPanel(user) && (activeModule === 'rbac_center' || activeModule === 'admin')) {
-      setActiveModule(getFirstAuthorizedModule(user));
-    }
-  }, [user, activeModule]);
+    let cancelled = false;
+    (async () => {
+      const valid = await verifyStoredSessionIntegrity();
+      if (cancelled) return;
+      if (!valid) {
+        saveSession(null);
+        setUser(null);
+        setSessionNotice(
+          lang === 'ar'
+            ? 'تم إنهاء الجلسة فوراً بسبب رصد تعديل غير مصرح به في بيانات الجلسة.'
+            : 'Session terminated immediately due to detected session integrity tampering.'
+        );
+        return;
+      }
+      if (!canAccessPermissionsPanel(user) && (activeModule === 'rbac_center' || activeModule === 'admin')) {
+        setActiveModule(getFirstAuthorizedModule(user));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeModule, lang]);
+
+  // Re-verify sub-reseller paused/expiry status on page reload
+  useEffect(() => {
+    if (!user || user.accountType !== 'sub_reseller') return;
+    let cancelled = false;
+    (async () => {
+      const status = await reverifySubResellerSessionStatus(user);
+      if (cancelled) return;
+      if (!status.active) {
+        saveSession(null);
+        setUser(null);
+        setSessionNotice(
+          status.reason === 'paused'
+            ? lang === 'ar'
+              ? 'تم إيقاف هذا الفرع من قبل الموزع الرئيسي — تم تسجيل الخروج.'
+              : 'This branch account has been paused — signed out.'
+            : lang === 'ar'
+            ? 'انتهت صلاحية هذا الحساب — تم تسجيل الخروج.'
+            : 'This account has expired — signed out.'
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.tenantUuid, user?.accountType, user?.branchId, lang]);
 
   // Automatically lock/expire Super Admin session after 30 minutes of inactivity
   useEffect(() => {
@@ -383,7 +431,6 @@ export default function App() {
       });
       saveSession(null);
       setUser(null);
-      setLoginAdminMode(true);
       setSessionNotice(
         lang === 'ar'
           ? 'تم قفل جلسة الإدارة العليا تلقائياً بعد 30 دقيقة من الخمول لحماية الحساب.'
@@ -442,7 +489,6 @@ export default function App() {
 
   const handleAuthenticated = (nextUser: SessionUser) => {
     setSessionNotice('');
-    setLoginAdminMode(false);
     saveSession(nextUser);
     setUser(nextUser);
     setActiveModule(
@@ -452,7 +498,6 @@ export default function App() {
 
   const handleLogout = () => {
     setSessionNotice('');
-    setLoginAdminMode(false);
     saveSession(null);
     setUser(null);
   };
@@ -471,6 +516,18 @@ export default function App() {
   };
 
   const handleSelectNavTarget = (target: SidebarNavigationTarget) => {
+    if (user) {
+      const current = loadSession();
+      if (!current) {
+        setUser(null);
+        setSessionNotice(
+          lang === 'ar'
+            ? 'تم إنهاء الجلسة فوراً بسبب رصد تعديل غير مصرح به في بيانات الجلسة.'
+            : 'Session terminated immediately due to detected session integrity tampering.'
+        );
+        return;
+      }
+    }
     if (target.openAiAssistant) {
       setActiveModule('ai_assistant');
       return;
@@ -599,7 +656,7 @@ export default function App() {
           };
           try {
             localStorage.setItem(
-              `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+              getTenantStorageKey(user.tenantUuid, `daily_traffic_${activeRouter.id}`),
               JSON.stringify(nextSample)
             );
           } catch {
@@ -735,7 +792,7 @@ export default function App() {
     setDailyTraffic(loadDailyTraffic(user.tenantUuid, activeRouter.id));
     try {
       const cachedPub = localStorage.getItem(
-        `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`
+        getTenantStorageKey(user.tenantUuid, `public_info_${activeRouter.id}`)
       );
       setPublicInfo(
         cachedPub ? normalizeRouterPublicInfo(JSON.parse(cachedPub) as RouterPublicInfo) : null
@@ -752,7 +809,7 @@ export default function App() {
         setPublicInfo(normalized);
         try {
           localStorage.setItem(
-            `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+            getTenantStorageKey(user.tenantUuid, `public_info_${activeRouter.id}`),
             JSON.stringify(infoRes.info)
           );
         } catch {
@@ -875,11 +932,12 @@ export default function App() {
 
   const handleQuickBackup = () => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const safeName = sanitizeRouterOsInput(activeRouter.name, { allowSpaces: true, fallback: 'MikroTik' });
     const content = [
       `# Shaban MikroCore Quick Backup Snapshot`,
-      `# Router: ${activeRouter.name} (${activeRouter.host})`,
+      `# Router: ${safeName} (${sanitizeRouterOsInput(activeRouter.host, { fallback: '192.168.88.1' })})`,
       `# OS: RouterOS ${activeRouter.osVersion.toUpperCase()}`,
-      `/system identity set name="${activeRouter.name}"`,
+      `/system identity set name="${safeName}"`,
       `/export terse`,
     ].join('\n');
     handleSaveToVault(`${activeRouter.name}_${stamp}.rsc`, content, 'rsc');
@@ -914,7 +972,6 @@ export default function App() {
           onToggleLang={toggleLang}
           onAuthenticated={handleAuthenticated}
           sessionExpiredNotice={sessionNotice}
-          defaultAdminMode={loginAdminMode}
         />
         <OfflineIndicator lang={lang} />
       </>
@@ -997,21 +1054,45 @@ export default function App() {
             {systemBroadcast && systemBroadcast.id !== dismissedBroadcastId && (
               <div
                 role="status"
-                className="noc-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-cyan-400/50 bg-slate-900/95 px-4 py-3 shadow-[0_0_24px_rgba(0,229,255,0.16)]"
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+                  theme === 'light'
+                    ? 'border-sky-300 bg-sky-50 text-slate-900 shadow-sm'
+                    : 'noc-glass border-cyan-400/50 bg-slate-900/95 shadow-[0_0_24px_rgba(0,229,255,0.16)]'
+                }`}
               >
                 <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-extrabold text-cyan-300">
+                  <p
+                    className={`text-xs font-extrabold ${
+                      theme === 'light' ? 'text-sky-800' : 'text-cyan-300'
+                    }`}
+                  >
                     {lang === 'ar'
                       ? 'تم إصدار تحديث جديد من المالك إسماعيل شعبان'
                       : 'New Update Released by Owner Ismaeil Shaban'}
                   </p>
-                  <p className="text-sm font-bold text-white">{systemBroadcast.title}</p>
-                  <p className="text-xs text-slate-200 leading-relaxed">{systemBroadcast.message}</p>
+                  <p
+                    className={`text-sm font-bold ${
+                      theme === 'light' ? 'text-slate-900' : 'text-white'
+                    }`}
+                  >
+                    {systemBroadcast.title}
+                  </p>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      theme === 'light' ? 'text-slate-700' : 'text-slate-200'
+                    }`}
+                  >
+                    {systemBroadcast.message}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleDismissBroadcast(systemBroadcast.id)}
-                  className="self-start sm:self-center shrink-0 rounded-xl border border-cyan-400/40 bg-[#050A18]/80 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer whitespace-nowrap"
+                  className={`self-start sm:self-center shrink-0 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+                    theme === 'light'
+                      ? 'border-sky-300 bg-white text-sky-900 hover:bg-sky-100'
+                      : 'border-cyan-400/40 bg-[#050A18]/80 text-cyan-200 hover:bg-cyan-500/20'
+                  }`}
                 >
                   {lang === 'ar' ? 'إغلاق الإشعار' : 'Dismiss'}
                 </button>
@@ -1019,7 +1100,13 @@ export default function App() {
             )}
 
             {promoteNotice && (
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-200">
+              <div
+                className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                  theme === 'light'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                }`}
+              >
                 {promoteNotice}
               </div>
             )}
@@ -1027,27 +1114,57 @@ export default function App() {
             {!moduleAuthorized && (
               <div
                 data-testid="rbac-access-denied"
-                className="noc-glass rounded-2xl border border-amber-400/45 p-8 text-center space-y-4"
+                className={`rounded-2xl border p-8 text-center space-y-4 ${
+                  theme === 'light'
+                    ? 'border-amber-300 bg-white shadow-sm'
+                    : 'noc-glass border-amber-400/45'
+                }`}
               >
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-500/15 text-amber-300">
+                <div
+                  className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border ${
+                    theme === 'light'
+                      ? 'border-amber-300 bg-amber-50 text-amber-700'
+                      : 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
                   <Lock className="h-7 w-7" />
                 </div>
                 <div className="space-y-1.5 max-w-xl mx-auto">
-                  <h2 className="text-lg font-extrabold text-white flex items-center justify-center gap-2">
-                    <ShieldAlert className="h-5 w-5 text-amber-400" />
+                  <h2
+                    className={`text-lg font-extrabold flex items-center justify-center gap-2 ${
+                      theme === 'light' ? 'text-slate-900' : 'text-white'
+                    }`}
+                  >
+                    <ShieldAlert
+                      className={`h-5 w-5 ${
+                        theme === 'light' ? 'text-amber-600' : 'text-amber-400'
+                      }`}
+                    />
                     <span>
                       {lang === 'ar' ? 'القسم مقفل حسب الصلاحيات' : 'Module Access Restricted'}
                     </span>
                   </h2>
-                  <p className="text-sm font-bold text-amber-200 leading-relaxed">
+                  <p
+                    className={`text-sm font-bold leading-relaxed ${
+                      theme === 'light' ? 'text-amber-900' : 'text-amber-200'
+                    }`}
+                  >
                     {lang === 'ar'
                       ? 'غير مصرح لك بالوصول إلى هذا القسم — يرجى مراجعة الإدارة أو الموزع الرئيسي لتفعيل الصلاحية'
                       : 'You are not authorized to access this section — please contact Administration or your Master Reseller to activate permission.'}
                   </p>
                   {lockedGroup !== 'public' && lockedGroup !== 'admin' && (
-                    <p className="text-xs text-slate-400">
+                    <p
+                      className={`text-xs ${
+                        theme === 'light' ? 'text-slate-600' : 'text-slate-400'
+                      }`}
+                    >
                       {lang === 'ar' ? 'القسم المطلوب:' : 'Required Module:'}{' '}
-                      <span className="font-bold text-cyan-300">
+                      <span
+                        className={`font-bold ${
+                          theme === 'light' ? 'text-sky-700' : 'text-cyan-300'
+                        }`}
+                      >
                         {getRbacGroupLabel(lockedGroup, lang)}
                       </span>
                     </p>
@@ -1064,7 +1181,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveModule('guide')}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-bold text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer ${
+                      theme === 'light'
+                        ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-400/50'
+                    }`}
                   >
                     {lang === 'ar' ? 'دليل الاستخدام' : 'User Guide'}
                   </button>
@@ -1166,7 +1287,7 @@ export default function App() {
                   try {
                     if (info) {
                       localStorage.setItem(
-                        `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+                        getTenantStorageKey(user.tenantUuid, `public_info_${activeRouter.id}`),
                         JSON.stringify(info)
                       );
                     }
@@ -1181,7 +1302,7 @@ export default function App() {
                   setDailyTraffic(empty);
                   try {
                     localStorage.setItem(
-                      `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+                      getTenantStorageKey(user.tenantUuid, `daily_traffic_${activeRouter.id}`),
                       JSON.stringify(empty)
                     );
                   } catch {
@@ -1423,8 +1544,12 @@ export default function App() {
                   routers={routers}
                   activeRouterId={activeRouter.id}
                   onSelectRouter={setActiveRouterId}
-                  onSaveRouters={handleSaveRouters}
-                  onSaveToVault={handleSaveToVault}
+                  onSaveRouters={(next) => {
+                    if (!moduleReadOnly) handleSaveRouters(next);
+                  }}
+                  onSaveToVault={(name, content, type) => {
+                    if (!moduleReadOnly) handleSaveToVault(name, content, type);
+                  }}
                   onSwitchToLiveMode={() => {
                     userForcedSandboxRef.current = false;
                     setMode('live');
@@ -1434,11 +1559,12 @@ export default function App() {
                   liveInventory={liveInventory}
                   dailyTraffic={dailyTraffic}
                   onResetDailyTraffic={() => {
+                    if (moduleReadOnly) return;
                     const empty = createEmptyDailyTraffic();
                     setDailyTraffic(empty);
                     try {
                       localStorage.setItem(
-                        `mikrocore_daily_traffic_${user.tenantUuid}_${activeRouter.id}`,
+                        getTenantStorageKey(user.tenantUuid, `daily_traffic_${activeRouter.id}`),
                         JSON.stringify(empty)
                       );
                     } catch {
@@ -1451,7 +1577,7 @@ export default function App() {
                     try {
                       if (info) {
                         localStorage.setItem(
-                          `mikrocore_public_info_${user.tenantUuid}_${activeRouter.id}`,
+                          getTenantStorageKey(user.tenantUuid, `public_info_${activeRouter.id}`),
                           JSON.stringify(info)
                         );
                       }
@@ -1461,6 +1587,7 @@ export default function App() {
                   }}
                   initialSubTab={activeModule === 'vpn_l2tp' ? 'vpn_tunnel' : connectivityTab}
                   onSubTabChange={setConnectivityTab}
+                  readOnly={moduleReadOnly}
                 />
               )}
 
@@ -1509,7 +1636,7 @@ export default function App() {
                       liveTelemetry?.interfaces && liveTelemetry.interfaces.length > 0
                         ? liveTelemetry.interfaces.map((i) => i.name)
                         : ['ether1-WAN1', 'ether2-WAN2', 'ether3-Tower', 'bridge-LAN'],
-                    serverIp: '204.152.220.44',
+                    serverIp: loadSystemRadiusSettings().serverIp,
                     vpnConnected: Boolean(mode === 'live' && liveTelemetry),
                     uptime: liveTelemetry?.uptime || '14d 06:22:18',
                     rxMbps: liveTelemetry ? Math.round((liveTelemetry.rxBps || 0) / 1_000_000) : 248,
@@ -1581,7 +1708,7 @@ export default function App() {
               liveTelemetry?.interfaces && liveTelemetry.interfaces.length > 0
                 ? liveTelemetry.interfaces.map((i) => i.name)
                 : ['ether1-WAN1', 'ether2-WAN2', 'ether3-Tower', 'bridge-LAN'],
-            serverIp: '204.152.220.44',
+            serverIp: loadSystemRadiusSettings().serverIp,
             vpnConnected: Boolean(mode === 'live' && liveTelemetry),
             uptime: liveTelemetry?.uptime || '14d 06:22:18',
             rxMbps: liveTelemetry ? Math.round((liveTelemetry.rxBps || 0) / 1_000_000) : 248,

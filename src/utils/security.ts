@@ -17,7 +17,6 @@ function sha256Fallback(ascii: string): string {
   let result = '';
 
   const words: number[] = [];
-  const asciiBitLength = ascii.length * 8;
 
   const hash: number[] = [];
   const k: number[] = [];
@@ -34,8 +33,10 @@ function sha256Fallback(ascii: string): string {
     }
   }
 
-  let msg = ascii + '\x80';
+  const utf8Ascii = unescape(encodeURIComponent(ascii));
+  let msg = utf8Ascii + '\x80';
   while ((msg.length % 64) - 56) msg += '\x00';
+  const asciiBitLength = utf8Ascii.length * 8;
   for (let i = 0; i < msg.length; i++) {
     const j = msg.charCodeAt(i);
     if (j >> 8) return '';
@@ -91,6 +92,147 @@ function sha256Fallback(ascii: string): string {
   return result;
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.length % 2 === 0 ? hex : `0${hex}`;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function sha256BytesSync(bytes: Uint8Array): Uint8Array {
+  const raw = Array.from(bytes, (b) => String.fromCharCode(b)).join('');
+  const rightRotate = (value: number, amount: number) =>
+    (value >>> amount) | (value << (32 - amount));
+  const mathPow = Math.pow;
+  const maxWord = mathPow(2, 32);
+  const words: number[] = [];
+  const bitLength = raw.length * 8;
+  const hash: number[] = [];
+  const k: number[] = [];
+  let primeCounter = 0;
+  const isComposite: Record<number, boolean> = {};
+  for (let candidate = 2; primeCounter < 64; candidate++) {
+    if (!isComposite[candidate]) {
+      for (let i = 0; i < 313; i += candidate) isComposite[i] = true;
+      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+    }
+  }
+  let msg = raw + '\x80';
+  while ((msg.length % 64) - 56) msg += '\x00';
+  for (let i = 0; i < msg.length; i++) {
+    words[i >> 2] |= msg.charCodeAt(i) << (((3 - i) % 4) * 8);
+  }
+  words[words.length] = (bitLength / maxWord) | 0;
+  words[words.length] = bitLength;
+  for (let j = 0; j < words.length; ) {
+    const w = words.slice(j, (j += 16));
+    const oldHash = hash.slice(0);
+    for (let i = 0; i < 64; i++) {
+      const w15 = w[i - 15];
+      const w2 = w[i - 2];
+      const a = hash[0];
+      const e = hash[4];
+      const temp1 =
+        hash[7] +
+        (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
+        ((e & hash[5]) ^ (~e & hash[6])) +
+        k[i] +
+        (w[i] =
+          i < 16
+            ? w[i]
+            : (w[i - 16] +
+                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
+                w[i - 7] +
+                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
+              0);
+      const temp2 =
+        (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
+        ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash.unshift((temp1 + temp2) | 0);
+      hash[4] = (hash[4] + temp1) | 0;
+      hash.pop();
+    }
+    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
+  }
+  let hex = '';
+  for (let i = 0; i < 8; i++) {
+    for (let j = 3; j + 1; j--) {
+      const b = (hash[i] >> (j * 8)) & 255;
+      hex += (b < 16 ? '0' : '') + b.toString(16);
+    }
+  }
+  return hexToBytes(hex);
+}
+
+/**
+ * Synchronous RFC 2104 HMAC-SHA256 hex digest (UTF-8 safe).
+ */
+export function hmacSha256Sync(keyStr: string, message: string): string {
+  const encoder = new TextEncoder();
+  let keyBytes: Uint8Array = encoder.encode(keyStr);
+  const blockSize = 64;
+  if (keyBytes.length > blockSize) {
+    keyBytes = sha256BytesSync(keyBytes);
+  }
+  const paddedKey = new Uint8Array(blockSize);
+  paddedKey.set(keyBytes);
+  const oKeyPad = new Uint8Array(blockSize);
+  const iKeyPad = new Uint8Array(blockSize);
+  for (let i = 0; i < blockSize; i++) {
+    oKeyPad[i] = paddedKey[i] ^ 0x5c;
+    iKeyPad[i] = paddedKey[i] ^ 0x36;
+  }
+  const msgBytes = encoder.encode(message);
+  const inner = new Uint8Array(blockSize + msgBytes.length);
+  inner.set(iKeyPad);
+  inner.set(msgBytes, blockSize);
+  const innerHash = sha256BytesSync(inner);
+  const outer = new Uint8Array(blockSize + innerHash.length);
+  outer.set(oKeyPad);
+  outer.set(innerHash, blockSize);
+  const outerHash = sha256BytesSync(outer);
+  return Array.from(outerHash, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Computes Web Crypto HMAC-SHA256 hex digest (falls back to RFC 2104 sync implementation).
+ */
+export async function signHmacSha256WebCrypto(keyStr: string, message: string): Promise<string> {
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
+    const encoder = new TextEncoder();
+    const cryptoKey = await globalThis.crypto.subtle.importKey(
+      'raw',
+      encoder.encode(keyStr),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuffer = await globalThis.crypto.subtle.sign(
+      'HMAC',
+      cryptoKey,
+      encoder.encode(message)
+    );
+    return Array.from(new Uint8Array(sigBuffer), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return hmacSha256Sync(keyStr, message);
+}
+
+/**
+ * Verifies a Web Crypto HMAC-SHA256 hex signature in constant time.
+ */
+export async function verifyHmacSha256WebCrypto(
+  keyStr: string,
+  message: string,
+  expectedHex: string
+): Promise<boolean> {
+  if (!keyStr || !expectedHex) return false;
+  const computed = await signHmacSha256WebCrypto(keyStr, message);
+  return constantTimeEqual(computed, expectedHex);
+}
+
 /**
  * Computes SHA-256 hex digest using Web Crypto API (with deterministic fallback).
  */
@@ -102,7 +244,7 @@ export async function sha256Hex(input: string): Promise<string> {
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  return sha256Fallback(unescape(encodeURIComponent(input)));
+  return sha256Fallback(input);
 }
 
 /**
@@ -165,12 +307,62 @@ export function sanitizeInput(value: string): string {
 }
 
 /**
+ * Escapes HTML special characters to prevent XSS in DOM/tooltip/template contexts.
+ */
+export function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
  * Sanitizes technical identifiers (RouterOS interface names, usernames, hostnames)
  * to prevent command injection in generated CLI scripts.
  */
 export function sanitizeCliToken(value: string, fallback = 'default'): string {
   const cleaned = value.replace(/[^a-zA-Z0-9._:/@-]/g, '').trim();
   return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/**
+ * Strictly sanitizes values interpolated into MikroTik RouterOS quoted strings / scripts.
+ * Strips CR, LF, NUL, unescaped double quotes, backslashes, dollar signs, and semicolons.
+ */
+export function sanitizeRouterOsInput(
+  value: string | number | undefined | null,
+  options?: { allowSpaces?: boolean; fallback?: string }
+): string {
+  let cleaned = String(value ?? '').replace(/[\r\n\0"\\$;`]/g, '');
+  if (!options?.allowSpaces) {
+    cleaned = cleaned.replace(/\s+/g, '');
+  } else {
+    cleaned = cleaned.replace(/\s+/g, ' ');
+  }
+  cleaned = cleaned.trim();
+  return cleaned.length > 0 ? cleaned : (options?.fallback ?? '');
+}
+
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Recursively clones plain JSON data while stripping prototype-pollution keys.
+ */
+export function stripDangerousKeys<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map((item) => stripDangerousKeys(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
+      if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+      out[key] = stripDangerousKeys(val);
+    }
+    return out as T;
+  }
+  return input;
 }
 
 /**

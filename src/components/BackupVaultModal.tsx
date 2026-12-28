@@ -84,16 +84,15 @@ export const BackupVaultModal: React.FC<BackupVaultModalProps> = ({
   };
 
   const shareWhatsApp = (item: BackupVaultItem) => {
-    const preview = item.content.slice(0, 900);
     const text = encodeURIComponent(
-      `Shaban MikroCore Backup: ${item.name}\nRouter: ${item.routerHost}\n\n${preview}`
+      `Shaban MikroCore Backup Ready\nFile: ${item.name}\nRouter: ${item.routerHost}\nCreated: ${item.createdAt}\n(Download the full file locally before sending.)`
     );
     window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
   };
 
   const shareTelegram = (item: BackupVaultItem) => {
     const text = encodeURIComponent(
-      `Shaban MikroCore Backup: ${item.name} (${item.routerHost})\n\n${item.content.slice(0, 600)}`
+      `Shaban MikroCore Backup Ready\nFile: ${item.name}\nRouter: ${item.routerHost}\nCreated: ${item.createdAt}\n(Download the full file locally before sending.)`
     );
     window.open(
       `https://t.me/share/url?url=${encodeURIComponent('https://mikrocore.local')}&text=${text}`,

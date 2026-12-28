@@ -109,6 +109,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [aiSaving, setAiSaving] = useState(false);
   const [aiSavedMsg, setAiSavedMsg] = useState('');
   const [showAiKey, setShowAiKey] = useState(false);
+  const [showRadiusSecret, setShowRadiusSecret] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [username, setUsername] = useState('');
@@ -1107,17 +1108,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             >
               {lang === 'ar' ? 'المفتاح السري المشترك (Shared Secret)' : 'Shared Secret'}
             </label>
-            <input
-              id="admin-radius-secret"
-              type="text"
-              value={radiusSettings.sharedSecret}
-              onChange={(e) =>
-                setRadiusSettings({ ...radiusSettings, sharedSecret: e.target.value })
-              }
-              dir="ltr"
-              placeholder="ShabanRadius2026"
-              className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400"
-            />
+            <div className="relative">
+              <input
+                id="admin-radius-secret"
+                type={showRadiusSecret ? 'text' : 'password'}
+                value={radiusSettings.sharedSecret}
+                onChange={(e) =>
+                  setRadiusSettings({ ...radiusSettings, sharedSecret: e.target.value })
+                }
+                dir="ltr"
+                placeholder="ShabanRadius2026"
+                className="w-full rounded-xl border border-slate-700 bg-[#050A18]/90 px-3 py-2 pe-9 font-mono text-xs text-white outline-none focus:border-indigo-400"
+              />
+              <button
+                type="button"
+                onClick={() => setShowRadiusSecret((v) => !v)}
+                aria-label={
+                  showRadiusSecret
+                    ? lang === 'ar'
+                      ? 'إخفاء المفتاح السري'
+                      : 'Hide shared secret'
+                    : lang === 'ar'
+                      ? 'إظهار المفتاح السري'
+                      : 'Show shared secret'
+                }
+                className="absolute inset-y-0 end-0 flex items-center px-2.5 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showRadiusSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
 
           <div>

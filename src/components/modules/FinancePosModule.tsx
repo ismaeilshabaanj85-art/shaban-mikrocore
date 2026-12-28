@@ -248,11 +248,16 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
   }, [transactions]);
 
   const handleExportCsv = () => {
+    const safeCsv = (val: unknown): string => {
+      const s = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const header = 'Date,Type,Category,Description,Amount,Currency,USD Equivalent\n';
     const rows = transactions
       .map(
         (t) =>
-          `${t.date},${t.type},${t.category},"${t.description.replace(/"/g, '""')}",${t.amount},${t.currency},${t.amountUsd}`
+          `${safeCsv(t.date)},${safeCsv(t.type)},${safeCsv(t.category)},${safeCsv(t.description)},${t.amount},${safeCsv(t.currency)},${t.amountUsd}`
       )
       .join('\n');
     const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8' });
@@ -272,13 +277,20 @@ export const FinancePosModule: React.FC<FinancePosModuleProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
+          <h2 className="text-xl font-bold text-white flex flex-wrap items-center gap-2.5">
             <Coins className="h-5 w-5 text-cyan-400" />
             <span>
               {lang === 'ar'
                 ? 'النظام المالي متعدد العملات والموزعون (POS)'
                 : 'Multi-Currency Finance & POS System'}
             </span>
+            {(resellers.some((r) => r.isDemoData) ||
+              transactions.some((t) => t.isDemoData) ||
+              subscribers.some((s) => s.isDemoData)) && (
+              <span className="rounded-lg border border-amber-400/50 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                {lang === 'ar' ? 'بيانات تجريبية للمعاينة' : 'Demo preview data'}
+              </span>
+            )}
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             {lang === 'ar'

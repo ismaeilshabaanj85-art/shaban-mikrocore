@@ -45,6 +45,7 @@ import {
   saveTowerMapState,
   searchSyriaPlace,
 } from '../../engine/towerMapEngine';
+import { escapeHtml } from '../../utils/security';
 
 interface IspTowerMapModuleProps {
   lang: Language;
@@ -63,7 +64,7 @@ function createTowerDivIcon(label: string, isBest: boolean): L.DivIcon {
           📡
         </div>
         <div style="margin-top:3px;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.95);color:#0f172a;font-size:10px;font-weight:800;white-space:nowrap;border:1px solid #cbd5e1;box-shadow:0 2px 6px rgba(15,23,42,0.18);">
-          ${label.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+          ${escapeHtml(label)}
         </div>
       </div>
     `,
@@ -522,7 +523,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
           className: 'ptp-animated-dash',
         }
       ).addTo(group);
-      line.bindTooltip(`${link.label || 'PtP'} · ${distKm} km`, {
+      line.bindTooltip(`${escapeHtml(link.label || 'PtP')} · ${distKm} km`, {
         sticky: true,
         direction: 'top',
       });
@@ -538,7 +539,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
         setSelectedTowerId(tower.id);
       });
       marker.bindTooltip(
-        `${tower.name} (${tower.heightM}m · ${tower.radiusKm}km · ${tower.beamwidthDeg}°)`,
+        `${escapeHtml(tower.name)} (${tower.heightM}m · ${tower.radiusKm}km · ${tower.beamwidthDeg}°)`,
         { direction: 'top', offset: [0, -28] }
       );
     }
@@ -551,7 +552,7 @@ export const IspTowerMapModule: React.FC<IspTowerMapModuleProps> = ({
       })
         .addTo(group)
         .bindTooltip(
-          `${customerPin.label || (isAr ? 'موقع الزبون' : 'Customer')} (${customerPin.lat.toFixed(5)}, ${customerPin.lng.toFixed(5)})`,
+          `${escapeHtml(customerPin.label || (isAr ? 'موقع الزبون' : 'Customer'))} (${customerPin.lat.toFixed(5)}, ${customerPin.lng.toFixed(5)})`,
           { direction: 'top', offset: [0, -28] }
         );
 

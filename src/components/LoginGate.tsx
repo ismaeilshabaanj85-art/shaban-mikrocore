@@ -9,39 +9,26 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  UserCheck,
 } from 'lucide-react';
 import { Language, SessionUser } from '../types/mikrocore';
 import { useT } from '../i18n/translations';
 import {
-  ADMIN_MAX_LOGIN_ATTEMPTS,
   MAX_LOGIN_ATTEMPTS,
-  createEmptyAdminLockoutState,
-  evaluateAdminLoginFailure,
   evaluateLoginFailure,
-  formatLockoutCountdown,
   getRemainingLockoutSeconds,
-  mergeAdminLockoutStates,
   sanitizeInput,
 } from '../utils/security';
 import {
   appendAuditLog,
-  authenticateUser,
-  clearAdminLockoutState,
+  authenticateUnifiedUser,
   clearLockoutState,
-  loadAdminLockoutState,
   loadLockoutState,
   loadSubscriptionSettings,
-  saveAdminLockoutState,
   saveLockoutState,
 } from '../utils/storage';
 import {
-  cloudClearAdminRateLimit,
   cloudFetchAdminCredentials,
-  cloudFetchAdminRateLimit,
   cloudInitializeAdminCredentials,
-  cloudLogAdminFailedAttempt,
-  cloudSaveAdminRateLimit,
 } from '../utils/firebaseCloud';
 import { BrandLogo } from './BrandLogo';
 
@@ -58,29 +45,21 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   onToggleLang,
   onAuthenticated,
   sessionExpiredNotice,
-  defaultAdminMode = false,
 }) => {
   const t = useT(lang);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [isSuperAdminMode, setIsSuperAdminMode] = useState(defaultAdminMode);
-  const [logoClickCount, setLogoClickCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Customer lockout state
+  // Unified login lockout state
   const [lockout, setLockout] = useState(() => loadLockoutState());
   const [lockSeconds, setLockSeconds] = useState(() =>
     getRemainingLockoutSeconds(loadLockoutState())
   );
 
-  // Admin hardened rate-limit + first-run setup state
-  const [adminLockout, setAdminLockout] = useState(() => loadAdminLockoutState());
-  const [adminLockSeconds, setAdminLockSeconds] = useState(() =>
-    getRemainingLockoutSeconds(loadAdminLockoutState())
-  );
+  // First-run setup state (shown ONLY if /admin_security/credentials is empty/missing)
   const [adminSetupRequired, setAdminSetupRequired] = useState(false);
-  const [adminCheckingCloud, setAdminCheckingCloud] = useState(false);
   const [setupUsername, setSetupUsername] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirm, setSetupConfirm] = useState('');
@@ -90,50 +69,24 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   useEffect(() => {
     const timer = setInterval(() => {
       setLockSeconds(getRemainingLockoutSeconds(lockout));
-      setAdminLockSeconds(getRemainingLockoutSeconds(adminLockout));
     }, 1000);
     return () => clearInterval(timer);
-  }, [lockout, adminLockout]);
+  }, [lockout]);
 
-  // Sync Firebase Admin rate-limit & check whether admin_security/credentials is provisioned
+  // Silently check whether admin_security/credentials is initialized; never expose any toggle otherwise
   useEffect(() => {
-    if (!isSuperAdminMode) return;
     let cancelled = false;
-    setAdminCheckingCloud(true);
     (async () => {
-      const [credsRes, rateRes] = await Promise.all([
-        cloudFetchAdminCredentials(),
-        cloudFetchAdminRateLimit(),
-      ]);
+      const credsRes = await cloudFetchAdminCredentials();
       if (cancelled) return;
-      setAdminCheckingCloud(false);
-
       if (credsRes.ok) {
         setAdminSetupRequired(!credsRes.credentials);
-      }
-
-      if (rateRes.ok) {
-        const merged = mergeAdminLockoutStates(loadAdminLockoutState(), rateRes.state);
-        saveAdminLockoutState(merged);
-        setAdminLockout(merged);
-        setAdminLockSeconds(getRemainingLockoutSeconds(merged));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [isSuperAdminMode]);
-
-  const handleLogoTap = () => {
-    const next = logoClickCount + 1;
-    if (next >= 5) {
-      setIsSuperAdminMode((prev) => !prev);
-      setLogoClickCount(0);
-      setErrorMsg('');
-    } else {
-      setLogoClickCount(next);
-    }
-  };
+  }, []);
 
   const handleFirstRunAdminSetup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,72 +155,6 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (isSuperAdminMode) {
-      // Re-check merged client + Firebase rate-limit before evaluating credentials
-      const remoteRate = await cloudFetchAdminRateLimit();
-      const effectiveLockState = remoteRate.ok
-        ? mergeAdminLockoutStates(adminLockout, remoteRate.state)
-        : adminLockout;
-      if (remoteRate.ok) {
-        saveAdminLockoutState(effectiveLockState);
-        setAdminLockout(effectiveLockState);
-      }
-      const remAdmin = getRemainingLockoutSeconds(effectiveLockState);
-      if (remAdmin > 0) {
-        setAdminLockSeconds(remAdmin);
-        return;
-      }
-
-      if (!username.trim() || !password) {
-        setErrorMsg(t.errInvalidCreds);
-        return;
-      }
-
-      setSubmitting(true);
-      setErrorMsg('');
-      const result = await authenticateUser(username, password, true);
-      setSubmitting(false);
-
-      if (result.ok) {
-        clearAdminLockoutState();
-        setAdminLockout(createEmptyAdminLockoutState());
-        setAdminLockSeconds(0);
-        void cloudClearAdminRateLimit();
-        onAuthenticated(result.user);
-        return;
-      }
-
-      if (result.reason === 'admin_unconfigured') {
-        setAdminSetupRequired(true);
-        return;
-      }
-
-      if (result.reason === 'network') {
-        setErrorMsg(
-          lang === 'ar'
-            ? 'تعذر التحقق من بيانات الإدارة عبر سحابة Firebase — تحقق من الاتصال.'
-            : 'Unable to reach Firebase security service — check connectivity.'
-        );
-        return;
-      }
-
-      const failureTs = Date.now();
-      const updatedAdminLock = evaluateAdminLoginFailure(effectiveLockState, failureTs);
-      saveAdminLockoutState(updatedAdminLock);
-      setAdminLockout(updatedAdminLock);
-      setAdminLockSeconds(getRemainingLockoutSeconds(updatedAdminLock, failureTs));
-      void Promise.all([
-        cloudSaveAdminRateLimit(updatedAdminLock),
-        cloudLogAdminFailedAttempt({
-          timestamp: failureTs,
-          attemptsCount: updatedAdminLock.failedAttempts,
-          lockedUntil: updatedAdminLock.lockedUntil,
-        }),
-      ]);
-      setErrorMsg(t.errInvalidCreds);
-      return;
-    }
-
     const rem = getRemainingLockoutSeconds(lockout);
     if (rem > 0) {
       setLockSeconds(rem);
@@ -281,7 +168,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
     setSubmitting(true);
     setErrorMsg('');
-    const result = await authenticateUser(username, password, false);
+    const result = await authenticateUnifiedUser(username, password);
     setSubmitting(false);
 
     if (result.ok) {
@@ -307,14 +194,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     }
   };
 
-  const isLocked = isSuperAdminMode ? adminLockSeconds > 0 : lockSeconds > 0;
-  const attemptsLeft = isSuperAdminMode
-    ? Math.max(0, ADMIN_MAX_LOGIN_ATTEMPTS - adminLockout.failedAttempts)
-    : Math.max(0, MAX_LOGIN_ATTEMPTS - lockout.failedAttempts);
-  const lastFailedLabel =
-    isSuperAdminMode && adminLockout.lastFailedAt
-      ? new Date(adminLockout.lastFailedAt).toLocaleTimeString()
-      : null;
+  const isLocked = lockSeconds > 0;
+  const attemptsLeft = Math.max(0, MAX_LOGIN_ATTEMPTS - lockout.failedAttempts);
 
   const waText = encodeURIComponent(
     'السلام عليكم أستاذ إسماعيل، أرغب في طلب حساب واشتراك شهري في منصة Shaban MikroCore'
@@ -343,16 +224,14 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       </div>
 
       <div className="relative z-10 w-full max-w-md space-y-5">
-        {/* Clickable Brand Header (Always "Shaban MikroCore" + Developer Badge) */}
+        {/* Brand Header (Always "Shaban MikroCore" + Developer Badge — no hidden gesture) */}
         <div className="flex flex-col items-center text-center">
-          <button
-            type="button"
-            onClick={handleLogoTap}
-            className="group mb-3 flex h-16 w-16 items-center justify-center rounded-2xl border border-cyan-400/45 bg-[#0B142B]/90 shadow-[0_0_36px_rgba(0,229,255,0.28)] transition hover:scale-105 cursor-pointer"
+          <div
+            className="mb-3 flex h-16 w-16 items-center justify-center rounded-2xl border border-cyan-400/45 bg-[#0B142B]/90 shadow-[0_0_36px_rgba(0,229,255,0.28)]"
             aria-label="Shaban MikroCore Logo"
           >
-            <BrandLogo className="h-10 w-10 transition group-hover:scale-105" />
-          </button>
+            <BrandLogo className="h-10 w-10" />
+          </div>
           <h1
             dir="ltr"
             className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white drop-shadow-[0_0_16px_rgba(0,229,255,0.25)]"
@@ -365,34 +244,22 @@ export const LoginGate: React.FC<LoginGateProps> = ({
           </div>
         </div>
 
-        {/* Main Secured Login Card */}
+        {/* Unified Secured Login Card */}
         <div className="noc-glass rounded-3xl p-6 sm:p-8 shadow-2xl">
           <div className="mb-6 flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-white">
-                {isSuperAdminMode ? t.superAdminLoginTitle : t.loginTitle}
-              </h2>
+              <h2 className="text-lg font-bold text-white">{t.loginTitle}</h2>
               <p className="mt-1 text-xs text-slate-400">{t.loginSubtitle}</p>
             </div>
-            <div
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-                isSuperAdminMode
-                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
-                  : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
-              }`}
-            >
-              {isSuperAdminMode ? (
-                <UserCheck className="h-5 w-5" />
-              ) : (
-                <Lock className="h-5 w-5" />
-              )}
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
+              <Lock className="h-5 w-5" />
             </div>
           </div>
 
           {sessionExpiredNotice && (
             <div
               role="status"
-              data-testid="admin-session-timeout-notice"
+              data-testid="session-notice"
               className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-400/45 bg-amber-500/15 p-3.5 text-xs text-amber-200"
             >
               <Clock className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" />
@@ -403,32 +270,21 @@ export const LoginGate: React.FC<LoginGateProps> = ({
           {isLocked && (
             <div
               role="alert"
-              data-testid={isSuperAdminMode ? 'admin-lockout-banner' : 'customer-lockout-banner'}
+              data-testid="login-lockout-banner"
               className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-500/45 bg-rose-500/12 p-3.5 text-xs text-rose-200"
             >
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-bold">
-                  {isSuperAdminMode
-                    ? lang === 'ar'
-                      ? 'تم قفل دخول الإدارة لمدة 15 دقيقة بسبب تجاوز 3 محاولات فاشلة. المتبقي:'
-                      : 'Admin login locked for 15 minutes after 3 failed attempts. Remaining:'
-                    : t.lockoutMessage}{' '}
+                  {t.lockoutMessage}{' '}
                   <span
                     data-testid="lockout-countdown"
                     className="font-mono text-rose-100 tabular-nums font-black"
                     dir="ltr"
                   >
-                    {isSuperAdminMode
-                      ? formatLockoutCountdown(adminLockSeconds)
-                      : `${lockSeconds} ${t.seconds}`}
+                    {lockSeconds} {t.seconds}
                   </span>
                 </p>
-                {lastFailedLabel && (
-                  <p className="text-[11px] text-rose-300/90 font-mono" dir="ltr">
-                    Last failed attempt logged: {lastFailedLabel}
-                  </p>
-                )}
               </div>
             </div>
           )}
@@ -445,7 +301,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
             </div>
           )}
 
-          {isSuperAdminMode && adminSetupRequired ? (
+          {adminSetupRequired ? (
             <form onSubmit={handleFirstRunAdminSetup} className="space-y-4">
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" />
@@ -577,38 +433,20 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
               <button
                 type="submit"
-                disabled={isLocked || submitting || (isSuperAdminMode && adminCheckingCloud)}
-                className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition cursor-pointer disabled:opacity-50 ${
-                  isSuperAdminMode
-                    ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:brightness-110'
-                    : 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 hover:brightness-110'
-                }`}
+                disabled={isLocked || submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:brightness-110 cursor-pointer disabled:opacity-50"
               >
                 <KeyRound className="h-4 w-4" />
-                <span>{isSuperAdminMode ? t.signInAdmin : t.signIn}</span>
+                <span>{t.signIn}</span>
               </button>
             </form>
           )}
 
-          <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-[11px] text-slate-400">
+          <div className="mt-5 flex items-center justify-center gap-2 border-t border-slate-800/80 pt-4 text-[11px] text-slate-400">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              <span>
-                {isSuperAdminMode
-                  ? 'Salted SHA-256 · 3-Try Lockout'
-                  : 'SHA-256 · Multi-Tenant'}
-              </span>
+              <span>SHA-256 · Multi-Tenant</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIsSuperAdminMode((prev) => !prev);
-                setErrorMsg('');
-              }}
-              className="text-cyan-400/90 hover:text-cyan-300 underline-offset-4 hover:underline cursor-pointer whitespace-nowrap"
-            >
-              {isSuperAdminMode ? t.backToCustomerLogin : t.adminPortalHint}
-            </button>
           </div>
 
           <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-500">

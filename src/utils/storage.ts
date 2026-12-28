@@ -23,11 +23,16 @@ import {
   LockoutState,
   constantTimeEqual,
   createEmptyAdminLockoutState,
+  generateCryptoSalt,
   generateUUID,
   getTenantStorageKey,
+  hmacSha256Sync,
   isAdminSessionExpired,
   sanitizeInput,
   sha256Hex,
+  signHmacSha256WebCrypto,
+  stripDangerousKeys,
+  verifyHmacSha256WebCrypto,
 } from './security';
 import {
   cloudFetchAdminCredentials,
@@ -46,12 +51,75 @@ const LOCKOUT_KEY = 'mikrocore_sys_lockout_v1';
 const ADMIN_LOCKOUT_KEY = 'mikrocore_admin_lockout_v1';
 const ADMIN_ACTIVITY_KEY = 'mikrocore_admin_last_activity_v1';
 const SESSION_KEY = 'mikrocore_sys_session_v1';
+const SESSION_KEY_MAT = 'mikrocore_sys_session_k_v1';
+const SESSION_INTEGRITY_DOMAIN = 'ShabanMikroCore::SessionIntegrity::v2';
 const SUBSCRIPTION_SETTINGS_KEY = 'mikrocore_sys_subscription_settings_v1';
+
+interface SignedSessionEnvelope {
+  v: 2;
+  payload: SessionUser;
+  nonce: string;
+  sig: string;
+  hmacSig?: string;
+}
+
+function getSessionSecretKey(createIfMissing: boolean): string | null {
+  try {
+    const existing = localStorage.getItem(SESSION_KEY_MAT);
+    if (existing && existing.length >= 16) return existing;
+    if (!createIfMissing) return null;
+    const generated = generateCryptoSalt(24);
+    localStorage.setItem(SESSION_KEY_MAT, generated);
+    return generated;
+  } catch {
+    return createIfMissing ? generateCryptoSalt(24) : null;
+  }
+}
+
+function buildCanonicalSessionPayload(session: SessionUser): string {
+  const sortedAllowed = Array.isArray(session.allowedModules)
+    ? [...session.allowedModules].sort()
+    : null;
+  const permsSorted =
+    session.modulePermissions && typeof session.modulePermissions === 'object'
+      ? Object.keys(session.modulePermissions)
+          .sort()
+          .reduce<Record<string, string>>((acc, key) => {
+            acc[key] = String((session.modulePermissions as Record<string, unknown>)[key] ?? '');
+            return acc;
+          }, {})
+      : null;
+
+  return JSON.stringify({
+    role: session.role,
+    username: session.username,
+    tenantUuid: session.tenantUuid,
+    accountType: session.accountType ?? null,
+    branchId: session.branchId ?? null,
+    parentTenantUuid: session.parentTenantUuid ?? null,
+    expiryDate: session.expiryDate ?? null,
+    maxRouters: session.maxRouters ?? 0,
+    allowedModules: sortedAllowed,
+    modulePermissions: permsSorted,
+  });
+}
+
+function computeSessionSigningMaterial(keyMat: string, nonce: string): string {
+  return `${SESSION_INTEGRITY_DOMAIN}:${keyMat}:${nonce}`;
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function isValidRecordArray(val: unknown): val is Record<string, unknown>[] {
+  return Array.isArray(val) && val.every((item) => isPlainRecord(item));
+}
 
 function safeParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
   try {
-    return JSON.parse(raw) as T;
+    return stripDangerousKeys(JSON.parse(raw) as T);
   } catch {
     return fallback;
   }
@@ -156,26 +224,90 @@ export function clearAdminLastActivity(): void {
   localStorage.removeItem(ADMIN_ACTIVITY_KEY);
 }
 
+function clearTamperedSession(): void {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY_MAT);
+    clearAdminLastActivity();
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadSession(): SessionUser | null {
-  const session = safeParse<SessionUser | null>(localStorage.getItem(SESSION_KEY), null);
-  if (!session) return null;
+  const envelope = safeParse<Partial<SignedSessionEnvelope> | null>(
+    localStorage.getItem(SESSION_KEY),
+    null
+  );
+  if (
+    !envelope ||
+    envelope.v !== 2 ||
+    !isPlainRecord(envelope.payload) ||
+    typeof envelope.sig !== 'string' ||
+    typeof envelope.nonce !== 'string' ||
+    !envelope.nonce
+  ) {
+    if (localStorage.getItem(SESSION_KEY)) {
+      clearTamperedSession();
+    }
+    return null;
+  }
+
+  const keyMat = getSessionSecretKey(false);
+  if (!keyMat) {
+    clearTamperedSession();
+    return null;
+  }
+
+  const session = envelope.payload as unknown as SessionUser;
+  if (
+    (session.role !== 'superadmin' && session.role !== 'customer') ||
+    typeof session.tenantUuid !== 'string' ||
+    !session.tenantUuid ||
+    typeof session.username !== 'string' ||
+    !session.username
+  ) {
+    clearTamperedSession();
+    return null;
+  }
+
+  const signingKey = computeSessionSigningMaterial(keyMat, envelope.nonce);
+  const canonical = buildCanonicalSessionPayload(session);
+  const expectedSig = hmacSha256Sync(signingKey, canonical);
+  if (!constantTimeEqual(expectedSig, envelope.sig)) {
+    clearTamperedSession();
+    return null;
+  }
+
   if (session.role === 'superadmin') {
     const lastActivity = loadAdminLastActivity() ?? session.lastActivityAt;
     if (isAdminSessionExpired(lastActivity, Date.now(), ADMIN_INACTIVITY_TIMEOUT_MS)) {
-      localStorage.removeItem(SESSION_KEY);
-      clearAdminLastActivity();
+      clearTamperedSession();
       return null;
     }
     return session;
   }
+
   const today = new Date().toISOString().slice(0, 10);
   if (session.accountType === 'sub_reseller' && session.branchId && session.parentTenantUuid) {
     if (session.expiryDate && session.expiryDate < today) {
-      localStorage.removeItem(SESSION_KEY);
+      clearTamperedSession();
       return null;
+    }
+    try {
+      const cachedStatus = localStorage.getItem(
+        getTenantStorageKey(session.branchId, 'branch_status')
+      );
+      if (cachedStatus === 'paused') {
+        clearTamperedSession();
+        return null;
+      }
+    } catch {
+      // ignore storage errors
     }
     return session;
   }
+
   const customers = loadCustomers();
   const found = customers.find(
     (c) =>
@@ -183,28 +315,166 @@ export function loadSession(): SessionUser | null {
       c.tenantUuid === session.tenantUuid
   );
   if (!found || found.status !== 'active') {
-    localStorage.removeItem(SESSION_KEY);
+    clearTamperedSession();
     return null;
   }
   if (found.expiryDate && found.expiryDate < today) {
-    localStorage.removeItem(SESSION_KEY);
+    clearTamperedSession();
     return null;
   }
   return session;
 }
 
+/**
+ * Verifies the persisted session envelope synchronously and via Web Crypto HMAC-SHA256.
+ * Immediately clears storage and returns false if any field was tampered with.
+ */
+export async function verifyStoredSessionIntegrity(): Promise<boolean> {
+  const raw = localStorage.getItem(SESSION_KEY);
+  if (!raw) return false;
+  const envelope = safeParse<Partial<SignedSessionEnvelope> | null>(raw, null);
+  if (
+    !envelope ||
+    envelope.v !== 2 ||
+    !isPlainRecord(envelope.payload) ||
+    typeof envelope.sig !== 'string' ||
+    typeof envelope.nonce !== 'string' ||
+    !envelope.nonce
+  ) {
+    clearTamperedSession();
+    return false;
+  }
+  const keyMat = getSessionSecretKey(false);
+  if (!keyMat) {
+    clearTamperedSession();
+    return false;
+  }
+  const signingKey = computeSessionSigningMaterial(keyMat, envelope.nonce);
+  const canonical = buildCanonicalSessionPayload(envelope.payload as unknown as SessionUser);
+  const syncExpected = hmacSha256Sync(signingKey, canonical);
+  if (!constantTimeEqual(syncExpected, envelope.sig)) {
+    clearTamperedSession();
+    return false;
+  }
+  if (typeof envelope.hmacSig === 'string' && envelope.hmacSig.length > 0) {
+    const webCryptoValid = await verifyHmacSha256WebCrypto(
+      signingKey,
+      canonical,
+      envelope.hmacSig
+    );
+    if (!webCryptoValid) {
+      clearTamperedSession();
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Re-verifies sub-reseller paused/expiry status against Firebase on reload.
+ */
+export async function reverifySubResellerSessionStatus(
+  session: SessionUser
+): Promise<{ active: boolean; reason?: 'paused' | 'expired' }> {
+  if (session.accountType !== 'sub_reseller' || !session.branchId || !session.parentTenantUuid) {
+    return { active: true };
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  if (session.expiryDate && session.expiryDate < today) {
+    clearTamperedSession();
+    return { active: false, reason: 'expired' };
+  }
+  try {
+    const [subRes, branchRes] = await Promise.all([
+      cloudFetchSubReseller(session.username),
+      cloudFetchBranchData(session.parentTenantUuid, session.branchId),
+    ]);
+    const isPaused =
+      (subRes.ok && subRes.subReseller?.status === 'paused') ||
+      (branchRes.ok && branchRes.branch?.status === 'paused');
+    if (isPaused) {
+      try {
+        localStorage.setItem(getTenantStorageKey(session.branchId, 'branch_status'), 'paused');
+      } catch {
+        // ignore
+      }
+      clearTamperedSession();
+      return { active: false, reason: 'paused' };
+    }
+    const latestExpiry =
+      (subRes.ok && subRes.subReseller?.expiryDate) ||
+      session.expiryDate;
+    if (latestExpiry && latestExpiry < today) {
+      clearTamperedSession();
+      return { active: false, reason: 'expired' };
+    }
+    if (subRes.ok || branchRes.ok) {
+      try {
+        localStorage.setItem(getTenantStorageKey(session.branchId, 'branch_status'), 'active');
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // Allow offline continuation when cloud is unreachable
+  }
+  return { active: true };
+}
+
 export function saveSession(user: SessionUser | null): void {
   if (!user) {
-    localStorage.removeItem(SESSION_KEY);
-    clearAdminLastActivity();
-  } else if (user.role === 'superadmin') {
-    const now = Date.now();
-    const enriched: SessionUser = { ...user, lastActivityAt: now };
-    saveAdminLastActivity(now);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(enriched));
-  } else {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    clearTamperedSession();
+    return;
   }
+  const enriched: SessionUser =
+    user.role === 'superadmin' ? { ...user, lastActivityAt: Date.now() } : { ...user };
+  if (enriched.role === 'superadmin' && enriched.lastActivityAt) {
+    saveAdminLastActivity(enriched.lastActivityAt);
+  }
+  if (
+    enriched.accountType === 'sub_reseller' &&
+    enriched.branchId
+  ) {
+    try {
+      localStorage.setItem(getTenantStorageKey(enriched.branchId, 'branch_status'), 'active');
+    } catch {
+      // ignore
+    }
+  }
+
+  const keyMat = getSessionSecretKey(true) || generateCryptoSalt(24);
+  const nonce = generateCryptoSalt(16);
+  const signingKey = computeSessionSigningMaterial(keyMat, nonce);
+  const canonical = buildCanonicalSessionPayload(enriched);
+  const sig = hmacSha256Sync(signingKey, canonical);
+  const envelope: SignedSessionEnvelope = {
+    v: 2,
+    payload: enriched,
+    nonce,
+    sig,
+  };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(envelope));
+
+  // Attach real Web Crypto HMAC-SHA256 digest asynchronously without blocking sync callers
+  void signHmacSha256WebCrypto(signingKey, canonical)
+    .then((hmacSig) => {
+      try {
+        const current = safeParse<Partial<SignedSessionEnvelope> | null>(
+          localStorage.getItem(SESSION_KEY),
+          null
+        );
+        if (!current || current.v !== 2 || current.nonce !== nonce) return;
+        localStorage.setItem(
+          SESSION_KEY,
+          JSON.stringify({ ...current, hmacSig })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    })
+    .catch(() => {
+      // Keep sync HMAC signature if SubtleCrypto is unavailable
+    });
 }
 
 export type AuthResult =
@@ -473,6 +743,55 @@ export async function authenticateUser(
   };
 }
 
+/**
+ * Unified stealth login: checks existing Super Admin credentials seamlessly
+ * without exposing any separate admin portal, then falls back to customer/sub-reseller auth.
+ * Never modifies or overwrites /admin_security/credentials.
+ */
+export async function authenticateUnifiedUser(
+  usernameRaw: string,
+  passwordRaw: string
+): Promise<AuthResult> {
+  const username = sanitizeInput(usernameRaw).toLowerCase();
+  if (!username || !passwordRaw) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  try {
+    const credsRes = await cloudFetchAdminCredentials();
+    if (credsRes.ok && credsRes.credentials) {
+      const verified = await verifyAdminCredentialsAgainstRecord(
+        credsRes.credentials,
+        username,
+        passwordRaw
+      );
+      if (verified) {
+        const now = Date.now();
+        const adminUser: SessionUser = {
+          role: 'superadmin',
+          username,
+          displayName: 'Super Admin',
+          tenantUuid: '00000000-0000-4000-8000-000000000001',
+          maxRouters: 999,
+          lastActivityAt: now,
+        };
+        appendAuditLog({
+          actor: username,
+          tenantUuid: adminUser.tenantUuid,
+          action: 'SUPER_ADMIN_LOGIN',
+          severity: 'info',
+          details: `Super Admin authenticated via unified salted SHA-256 login at ${new Date(now).toISOString()}`,
+        });
+        return { ok: true, user: adminUser };
+      }
+    }
+  } catch {
+    // Continue seamlessly to customer/sub-reseller login if admin check cannot complete
+  }
+
+  return authenticateUser(usernameRaw, passwordRaw, false);
+}
+
 // === Multi-Tenant Isolated Data Helpers ===
 
 export function getDefaultSandboxRouter(): RouterProfile {
@@ -596,6 +915,7 @@ export function loadTenantResellers(tenantUuid: string): ResellerAccount[] {
       cardsSoldCount: 120,
       totalRevenueUsd: 240,
       createdAt: new Date().toISOString(),
+      isDemoData: true,
     },
     {
       id: 'res_2',
@@ -607,6 +927,7 @@ export function loadTenantResellers(tenantUuid: string): ResellerAccount[] {
       cardsSoldCount: 310,
       totalRevenueUsd: 620,
       createdAt: new Date().toISOString(),
+      isDemoData: true,
     },
   ];
   localStorage.setItem(key, JSON.stringify(seed));
@@ -632,6 +953,7 @@ export function loadTenantTransactions(tenantUuid: string): FinanceTransaction[]
       amount: 180,
       currency: 'USD',
       amountUsd: 180,
+      isDemoData: true,
     },
     {
       id: 'tx_2',
@@ -642,6 +964,7 @@ export function loadTenantTransactions(tenantUuid: string): FinanceTransaction[]
       amount: 75,
       currency: 'USD',
       amountUsd: 75,
+      isDemoData: true,
     },
   ];
   localStorage.setItem(key, JSON.stringify(seed));
@@ -677,6 +1000,7 @@ export function loadTenantTowers(tenantUuid: string): TowerNode[] {
       ccqPercent: 98,
       pingMs: 3,
       status: 'online',
+      isDemoData: true,
     },
     {
       id: 'tw_2',
@@ -687,6 +1011,7 @@ export function loadTenantTowers(tenantUuid: string): TowerNode[] {
       ccqPercent: 94,
       pingMs: 6,
       status: 'online',
+      isDemoData: true,
     },
   ];
   localStorage.setItem(key, JSON.stringify(seed));
@@ -710,6 +1035,7 @@ export function loadTenantCpes(tenantUuid: string): CpeDevice[] {
       status: 'loaned',
       assignedTo: 'مشترك: أبو محمد',
       notes: 'إعارة مع باقة 25M',
+      isDemoData: true,
     },
     {
       id: 'cpe_2',
@@ -719,6 +1045,7 @@ export function loadTenantCpes(tenantUuid: string): CpeDevice[] {
       status: 'in_stock',
       assignedTo: 'المستودع الرئيسي',
       notes: 'جاهز للتركيب',
+      isDemoData: true,
     },
   ];
   localStorage.setItem(key, JSON.stringify(seed));
@@ -771,6 +1098,7 @@ export function loadTenantSubscribers(tenantUuid: string): PppoeSubscriber[] {
       expiryDate: in3Days,
       speedLabel: '8M / 4M',
       createdAt: now.toISOString(),
+      isDemoData: true,
     },
     {
       id: 'sub_2',
@@ -781,6 +1109,7 @@ export function loadTenantSubscribers(tenantUuid: string): PppoeSubscriber[] {
       expiryDate: in20Days,
       speedLabel: '16M / 8M',
       createdAt: now.toISOString(),
+      isDemoData: true,
     },
   ];
   localStorage.setItem(key, JSON.stringify(seed));
@@ -820,30 +1149,78 @@ export function importTenantDatabaseJson(
   jsonStr: string
 ): { ok: boolean; message: string } {
   try {
-    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') {
+    const raw = JSON.parse(jsonStr) as unknown;
+    const parsed = stripDangerousKeys(raw);
+    if (!isPlainRecord(parsed)) {
       return { ok: false, message: 'Invalid JSON payload' };
     }
-    if (Array.isArray(parsed.routers)) saveTenantRouters(tenantUuid, parsed.routers as RouterProfile[]);
-    if (Array.isArray(parsed.vault)) saveTenantVault(tenantUuid, parsed.vault as BackupVaultItem[]);
-    if (Array.isArray(parsed.customProfiles))
-      saveTenantCustomProfiles(tenantUuid, parsed.customProfiles as SpeedProfile[]);
-    if (Array.isArray(parsed.vouchers))
-      saveTenantVouchers(tenantUuid, parsed.vouchers as GeneratedVoucher[]);
-    if (parsed.portal && typeof parsed.portal === 'object')
-      saveTenantPortal(tenantUuid, parsed.portal as CaptivePortalConfig);
-    if (Array.isArray(parsed.resellers))
-      saveTenantResellers(tenantUuid, parsed.resellers as ResellerAccount[]);
-    if (Array.isArray(parsed.subscribers))
-      saveTenantSubscribers(tenantUuid, parsed.subscribers as PppoeSubscriber[]);
-    if (Array.isArray(parsed.transactions))
-      saveTenantTransactions(tenantUuid, parsed.transactions as FinanceTransaction[]);
-    if (parsed.rates && typeof parsed.rates === 'object')
-      saveTenantRates(tenantUuid, parsed.rates as ExchangeRates);
-    if (Array.isArray(parsed.towers)) saveTenantTowers(tenantUuid, parsed.towers as TowerNode[]);
-    if (Array.isArray(parsed.cpes)) saveTenantCpes(tenantUuid, parsed.cpes as CpeDevice[]);
-    if (parsed.telegram && typeof parsed.telegram === 'object')
-      saveTenantTelegram(tenantUuid, parsed.telegram as TelegramBotConfig);
+    if (isValidRecordArray(parsed.routers)) {
+      const cleanRouters = parsed.routers.filter(
+        (r) => typeof r.id === 'string' && typeof r.name === 'string' && typeof r.host === 'string'
+      );
+      if (cleanRouters.length > 0) saveTenantRouters(tenantUuid, cleanRouters as unknown as RouterProfile[]);
+    }
+    if (isValidRecordArray(parsed.vault)) {
+      const cleanVault = parsed.vault.filter(
+        (v) => typeof v.id === 'string' && typeof v.name === 'string' && typeof v.content === 'string'
+      );
+      saveTenantVault(tenantUuid, cleanVault as unknown as BackupVaultItem[]);
+    }
+    if (isValidRecordArray(parsed.customProfiles)) {
+      const cleanProfiles = parsed.customProfiles.filter(
+        (p) => typeof p.id === 'string' && typeof p.name === 'string'
+      );
+      saveTenantCustomProfiles(tenantUuid, cleanProfiles as unknown as SpeedProfile[]);
+    }
+    if (isValidRecordArray(parsed.vouchers)) {
+      const cleanVouchers = parsed.vouchers.filter(
+        (v) => typeof v.code === 'string'
+      );
+      saveTenantVouchers(tenantUuid, cleanVouchers as unknown as GeneratedVoucher[]);
+    }
+    if (isPlainRecord(parsed.portal) && typeof parsed.portal.networkTitle === 'string') {
+      saveTenantPortal(tenantUuid, parsed.portal as unknown as CaptivePortalConfig);
+    }
+    if (isValidRecordArray(parsed.resellers)) {
+      const cleanResellers = parsed.resellers.filter(
+        (r) => typeof r.id === 'string' && typeof r.name === 'string'
+      );
+      saveTenantResellers(tenantUuid, cleanResellers as unknown as ResellerAccount[]);
+    }
+    if (isValidRecordArray(parsed.subscribers)) {
+      const cleanSubs = parsed.subscribers.filter(
+        (s) => typeof s.id === 'string' && typeof s.pppoeUsername === 'string'
+      );
+      saveTenantSubscribers(tenantUuid, cleanSubs as unknown as PppoeSubscriber[]);
+    }
+    if (isValidRecordArray(parsed.transactions)) {
+      const cleanTx = parsed.transactions.filter(
+        (t) => typeof t.id === 'string' && typeof t.type === 'string' && Number.isFinite(Number(t.amount))
+      );
+      saveTenantTransactions(tenantUuid, cleanTx as unknown as FinanceTransaction[]);
+    }
+    if (isPlainRecord(parsed.rates)) {
+      const syp = Number(parsed.rates.SYP);
+      const trk = Number(parsed.rates.TRY);
+      if (Number.isFinite(syp) && syp > 0 && Number.isFinite(trk) && trk > 0) {
+        saveTenantRates(tenantUuid, { SYP: syp, TRY: trk });
+      }
+    }
+    if (isValidRecordArray(parsed.towers)) {
+      const cleanTowers = parsed.towers.filter(
+        (t) => typeof t.id === 'string' && typeof t.name === 'string'
+      );
+      saveTenantTowers(tenantUuid, cleanTowers as unknown as TowerNode[]);
+    }
+    if (isValidRecordArray(parsed.cpes)) {
+      const cleanCpes = parsed.cpes.filter(
+        (c) => typeof c.id === 'string' && typeof c.model === 'string'
+      );
+      saveTenantCpes(tenantUuid, cleanCpes as unknown as CpeDevice[]);
+    }
+    if (isPlainRecord(parsed.telegram)) {
+      saveTenantTelegram(tenantUuid, parsed.telegram as unknown as TelegramBotConfig);
+    }
     return { ok: true, message: 'Tenant database restored cleanly' };
   } catch {
     return { ok: false, message: 'Failed to parse JSON backup' };
@@ -863,22 +1240,27 @@ export function exportFullSystemBackup(): string {
 
 export function importFullSystemBackup(jsonStr: string): { ok: boolean; count: number } {
   try {
-    const parsed = JSON.parse(jsonStr) as {
-      customers?: CustomerAccount[];
-      auditLogs?: AuditLogEntry[];
-      subscriptionSettings?: SubscriptionSettings;
-    };
-    if (!Array.isArray(parsed.customers)) {
+    const raw = JSON.parse(jsonStr) as unknown;
+    const parsed = stripDangerousKeys(raw);
+    if (!isPlainRecord(parsed) || !isValidRecordArray(parsed.customers)) {
       return { ok: false, count: 0 };
     }
-    saveCustomers(parsed.customers);
-    if (parsed.subscriptionSettings) {
-      saveSubscriptionSettings(parsed.subscriptionSettings);
+    const cleanCustomers = parsed.customers.filter(
+      (c) =>
+        typeof c.username === 'string' &&
+        c.username.trim().length > 0 &&
+        typeof c.tenantUuid === 'string' &&
+        c.tenantUuid.trim().length > 0 &&
+        typeof c.status === 'string'
+    ) as unknown as CustomerAccount[];
+    saveCustomers(cleanCustomers);
+    if (isPlainRecord(parsed.subscriptionSettings)) {
+      saveSubscriptionSettings(parsed.subscriptionSettings as unknown as SubscriptionSettings);
     }
-    if (Array.isArray(parsed.auditLogs)) {
+    if (isValidRecordArray(parsed.auditLogs)) {
       localStorage.setItem(AUDIT_KEY, JSON.stringify(parsed.auditLogs.slice(0, 250)));
     }
-    return { ok: true, count: parsed.customers.length };
+    return { ok: true, count: cleanCustomers.length };
   } catch {
     return { ok: false, count: 0 };
   }
